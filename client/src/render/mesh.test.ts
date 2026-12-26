@@ -116,7 +116,6 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
     const fields = [
       7,
       0,
-      0,
       1,
       ...defaults,
       +bind << 16,
@@ -131,7 +130,6 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
       0,
       7,
       ...defaults,
-      0,
       0,
       7,
       1,
