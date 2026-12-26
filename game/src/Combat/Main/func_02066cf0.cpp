@@ -1,4 +1,3 @@
-#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "Graphics/VRAMStaging.h"
 
@@ -37,7 +36,7 @@ extern "C" void func_020654b8(void* arg0, int arg1, void* arg2, short arg3, shor
 extern "C" void DrawGlyphToBuffer_02045864(int arg0, int arg1, void* arg2, void* arg3, int arg4, int arg5, int arg6, unsigned char arg7);
 extern "C" void DrawGlyphQuad_020417b0(void* glyphSlot, unsigned short textColor, void* textBounds, int textAlpha);
 extern "C" void func_0204459c(void* arg0, int arg1);
-extern "C" void func_020653e4(int arg0, int arg1);
+extern "C" void DrawMessageTexture(unsigned texture, unsigned palette);
 
 extern short data_020e7e54[];
 extern short data_020e7e3c[];
@@ -299,50 +298,5 @@ extern "C" ARM void DrawMessageWindowContents_02066cf0(Struct_02066cf0_3* window
     void* textureArena = window->pTextureArena_1e28_;
     if (!textureArena) return;
 
-    unsigned int textureAddress = *(int*)((char*)textureArena + 0x50) << 16;
-
-    Draw::push();
-    Draw::translate(0, 0x74000, 0x400000);
-    Draw::scale(0x1000, 0x1000, 0x1000);
-
-    Draw::push();
-    Draw::translate(0, 0x80000, 0);
-    Draw::scale(0x1000, 0xfffff000, 0x1000);
-
-    Draw::push();
-    Draw::diffuse(0x7fffffff);
-    Draw::specular(0x4210);
-    Draw::texture(0x6e500000u | (textureAddress >> 16));
-    Draw::palette((unsigned int)gMessageGlyphPaletteAddress_021077fc >> 4);
-    Draw::polygon(0x3e1f00c0);
-
-    Draw::scale(0x100000, 0x80000, 0x1000);
-
-    Draw::begin(1);
-    Draw::colour(0x7fff);
-
-    int textureHeight = 0x80;
-    float topFraction = 0.0f;
-    int textureTop = (int)(textureHeight * topFraction);
-    float heightFraction = 1.0f - topFraction;
-    textureTop = textureTop << 12;
-    func_020653e4(0, textureTop);
-
-    unsigned int upperLeftVertexXY = ((unsigned int)(unsigned short)(int)(4096.0f * heightFraction)) << 16;
-    Draw::vertex(upperLeftVertexXY, 0);
-    func_020653e4(0x100000, textureTop);
-
-    unsigned int upperRightVertexXY = ((unsigned int)(unsigned short)(int)(4096.0f * heightFraction)) << 16;
-    upperRightVertexXY |= 0x1000;
-    Draw::vertex(upperRightVertexXY, 0);
-    func_020653e4(0x100000, 0x80000);
-
-    Draw::vertex(0x1000, 0);
-    func_020653e4(0, 0x80000);
-
-    Draw::vertex(0, 0);
-    Draw::end();
-    Draw::pop(1);
-    Draw::pop(1);
-    Draw::pop(1);
+    DrawMessageTexture(*(unsigned*)((char*)textureArena + 0x50) & 0xffff, gMessageGlyphPaletteAddress_021077fc);
 }

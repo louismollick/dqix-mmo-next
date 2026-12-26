@@ -397,3 +397,52 @@ test.skipIf(!debug)("sky fades follow the horizon across the midpoint and past t
   expect(colours(2048, 2048)).toEqual([15855, 15, 15855]);
   expect(colours(-512)).toEqual([32767, 31, ((249 << 10) | (249 << 5) | 31) & 65535]);
 });
+
+test.skipIf(!debug)(
+  "the advance arrow precedes the message texture and leaves its saved transforms readable",
+  () => {
+    if (!program) throw Error("Missing debug program");
+    const c = new Console(program, { bootTime });
+    const chip = c.game as typeof c.game & {
+      StartGeometry(): void;
+      gDrawing: WebAssembly.Global;
+      DrawMessageWindowContents_02066cf0(window: number, pass: number): void;
+      runMatrixCommand(command: number, words: number): void;
+      func_020c54fc(out: number): number;
+    };
+    chip.StartGeometry();
+    const draw = c.view.getUint32(chip.gDrawing.value, true);
+    const start = c.view.getUint32(draw, true);
+    const window = 0x02300000,
+      arena = window + 0x2000;
+    c.memory.fill(0, window, arena + 0x54);
+    // Open, with one code already scrolled off the top.
+    for (const offset of [0x998, 0x54, 0x58, 0x6c, 0x74, 0x78]) c.view.setUint32(window + offset, 1, true);
+    c.memory[window + 0x19af] = 1;
+    c.memory[window + 0x19ce] = 1;
+    new Int16Array(c.memory.buffer, window + 0x914, 4).set([-40, 20, 61, -211]);
+    c.view.setUint32(window + 0x1e28, arena, true);
+    c.view.setUint32(arena + 0x50, 0xdead9234, true);
+    c.view.setUint32(0x021077fc, 0x345f, true);
+    chip.DrawMessageWindowContents_02066cf0(window, 0);
+    expect(c.view.getUint32(window + 0x40, true)).toBe(1);
+    const raw = new Uint32Array(c.memory.buffer, draw + 4 + 4 * start, c.view.getUint32(draw, true) - start);
+    expect(raw.slice(-3)).toEqual(Uint32Array.of(0x2fb, 0x9234, 0x345f));
+    // All 96 words from the original pair of draws, including the flip and vertex order.
+    expect(createHash("sha256").update(decodeDrawing(raw).drawing).digest("hex")).toBe(
+      "b7baa86daee2901946a815678c816ae62aeb95e21e7df244176e1f2afed643a0",
+    );
+    for (const [slot, y] of [
+      [0, 0],
+      [1, 116],
+      [2, 244],
+    ] as const) {
+      c.view.setUint32(arena, slot, true);
+      chip.runMatrixCommand(0x14, arena);
+      chip.func_020c54fc(arena);
+      const clip = new Int32Array(c.memory.buffer, arena, 16);
+      expect(clip[5]).toBe(slot === 2 ? -4096 : 4096);
+      expect([...clip.slice(12)]).toEqual([0, y << 12, slot ? 0x400000 : 0, 4096]);
+    }
+  },
+);

@@ -296,6 +296,16 @@ test("reject oversized browser drawings before sending, including sparse fade an
   for (let i = 3; i < view.drawing.length; i += 4) view.drawing[i] = 31;
   expect(() => encoder.background(view)).toThrow("Oversized drawing");
 
+  // 2047 message textures leave room for two translucent fades but only until one turns opaque.
+  view.drawing = new Uint32Array(2047 * 3 + 8);
+  for (let i = 0; i < 2047 * 3; i += 3) view.drawing[i] = 0x2fb;
+  view.drawing.set([0x3f6, 0, 0, 30, 0x3f6, 0, 0, 30], 2047 * 3);
+  encoder.invalidateDrawing();
+  encoder.background(view);
+  encoder.invalidateDrawing();
+  view.drawing[view.drawing.length - 1] = 31;
+  expect(() => encoder.background(view)).toThrow("Oversized drawing");
+
   view.drawing = new Uint32Array(228 * 23);
   for (let i = 0; i < view.drawing.length; i += 23) view.drawing[i] = 0x16f9;
   encoder.invalidateDrawing();

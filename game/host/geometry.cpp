@@ -506,13 +506,13 @@ void DrawFromMemory(const void* list, unsigned int length)
     copyWords(words, 3);
 }
 
-// Leave the three saved slots exactly as a glyph draw would. A later
+// Leave the three saved slots exactly as a message draw would. A later
 // matrix restore can still read them after the matching pops. The identity
 // scale and the final scale inside the last push affect no saved matrix.
-void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top)
+static void saveMessageMatrices(int x, int y, int z, int height)
 {
     const int origin[] = { x << 12, y << 12, (z + 1024) << 12 };
-    const int offset[] = { 0, 16 << 12, 0 };
+    const int offset[] = { 0, height << 12, 0 };
     const int flip[] = { 4096, -4096, 4096 };
     const int one = 1;
     runMatrixCommand(0x11, nullptr);
@@ -522,7 +522,19 @@ void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int pa
     runMatrixCommand(0x1b, flip);
     runMatrixCommand(0x11, nullptr);
     for (int i = 0; i < 3; i++) runMatrixCommand(0x12, &one);
+}
 
+extern "C" void DrawMessageTexture(unsigned texture, unsigned palette)
+{
+    saveMessageMatrices(0, 116, 0, 128);
+    write(0xfb | 2 << 8);
+    write(texture);
+    write(palette);
+}
+
+void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top)
+{
+    saveMessageMatrices(x, y, z, 16);
     // In display order, using only the already visible letter's parameters.
     write(0xf3 | 8 << 8);
     write(x);

@@ -14,6 +14,7 @@ export const DRAW_FADE = 0xf6;
 export const TEXTURE_TRANSFORM = 0xf8;
 export const DRAW_WINDOW = 0x16f9;
 export const DRAW_BILLBOARD = 0xfa;
+export const DRAW_MESSAGE = 0x2fb;
 export const DRAW_SKY = 0xfc;
 export const DRAW_NPC_PIECE = 0xfd;
 
@@ -34,7 +35,8 @@ export const COMMANDS: Record<number, Kind> = {
   [DRAW_SKY]: { args: 3, size: () => 44, draw: sky },
   [DRAW_BILLBOARD]: { args: 7, size: () => 25, draw: billboard },
   [DRAW_WINDOW & 255]: { args: DRAW_WINDOW >>> 8, size: windowSize, draw: drawWindow },
-  [DRAW_GLYPH]: { args: 8, size: () => 64, draw: (r, i, out, to) => out.set(glyph(r, i), to) },
+  [DRAW_GLYPH]: { args: 8, size: () => 64, draw: drawGlyph },
+  [DRAW_MESSAGE & 255]: { args: 2, size: () => 64, draw: drawMessage },
   [MODEL_CONFIG & 255]: config,
   [TEXTURE_TRANSFORM]: texture,
   [DRAW_SPRITE]: { args: 7, size: () => 42, draw: (r, i, out, to) => out.set(sprite(r, i), to) },
@@ -237,34 +239,56 @@ export function expandCommands(raw: Uint32Array, commands: readonly Command[]) {
   return out;
 }
 
+// A precomposed message already has its texture offset in eight-byte units.
+function drawMessage(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
+  const texture = 0x6e500000 | (raw[at + 1] ?? 0);
+  out.set(messageQuad(0, 116, 0, 256, 128, texture, raw[at + 2] ?? 0, 0x7fff, 31, 0), to);
+}
+
 /** One visible 16x16 message letter. The texture and palette are offsets
  * in the viewer's display banks, populated from the viewer's own ROM. */
-function glyph(raw: Uint32Array, at: number) {
+function drawGlyph(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
   const x = raw[at + 1] ?? 0;
   const y = (raw[at + 2] ?? 0) | 0;
   const z = raw[at + 3] ?? 0;
-  const texture = raw[at + 4] ?? 0;
+  const texture = 0x6c900000 | ((raw[at + 4] ?? 0) >>> 3);
   const palette = raw[at + 5] ?? 0;
   const colour = raw[at + 6] ?? 0;
   const alpha = raw[at + 7] ?? 0;
   const top = (raw[at + 8] ?? 0) | 0;
-  // Scroll clips both the texture (4 fractional bits) and the unit
-  // quad (12 fractional bits), anchored at its bottom edge.
   const hidden = Math.max(0, Math.min(16, top - y));
-  const v = hidden << 20;
-  const height = (16 - hidden) << 24;
+  out.set(messageQuad(x, y, z, 16, 16, texture, palette, colour, alpha, hidden), to);
+}
+
+// Scroll clips the texture and the unit quad, anchored at its bottom edge.
+function messageQuad(
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  texture: number,
+  palette: number,
+  colour: number,
+  alpha: number,
+  hidden: number,
+) {
+  const top = hidden << 20,
+    right = w << 4,
+    bottom = h << 20;
+  const height = (((h - hidden) * 4096) / h) << 16;
   // biome-ignore format: one transform or vertex per line
   return [
     0x11, 0x31c, x << 12, y << 12, (z + 1024) << 12, 0x31b, 4096, 4096, 4096,
-    0x11, 0x31c, 0, 65536, 0, 0x31b, 4096, -4096, 4096,
+    0x11, 0x31c, 0, h << 12, 0, 0x31b, 4096, -4096, 4096,
     0x11, 0x130, 0x7fffffff, 0x131, 0x4210,
-    0x12a, 0x6c900000 | (texture >>> 3), 0x12b, palette >>> 4,
-    0x129, 0x3e0000c0 | (alpha << 16), 0x31b, 65536, 65536, 4096,
+    0x12a, texture, 0x12b, palette >>> 4,
+    0x129, 0x3e0000c0 | (alpha << 16), 0x31b, w << 12, h << 12, 4096,
     0x140, 1, 0x120, colour,
-    0x122, v, 0x223, height, 0,
-    0x122, v | 256, 0x223, height | 4096, 0,
-    0x122, 0x1000100, 0x223, 4096, 0,
-    0x122, 0x1000000, 0x223, 0, 0,
+    0x122, top, 0x223, height, 0,
+    0x122, top | right, 0x223, height | 4096, 0,
+    0x122, bottom | right, 0x223, 4096, 0,
+    0x122, bottom, 0x223, 0, 0,
     0x41, 0x112, 1, 0x112, 1, 0x112, 1,
   ];
 }

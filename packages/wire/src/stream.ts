@@ -17,6 +17,7 @@ import {
   COMMANDS,
   type Command,
   configArgs,
+  DRAW_MESSAGE,
   DRAW_WINDOW,
   expandCommands,
   expandedScene,
@@ -390,11 +391,12 @@ export class Encoder {
     // Sparse changes preserve every command header and mesh reference.
     // The bytes behind each address can still change.
     // Opacity and border visibility can increase the expanded size without
-    // changing headers. Only windows (576/23) expand more than fades (54/4).
+    // changing headers. Windows (576/23) and messages (64/3) can exceed fades (54/4).
     if (
       !sparse ||
       drawing.length * 54 > MAX_DRAWING * 4 ||
-      (drawing.length * 576 > MAX_DRAWING * 23 && drawing.includes(DRAW_WINDOW))
+      (drawing.length * 576 > MAX_DRAWING * 23 &&
+        (drawing.includes(DRAW_WINDOW) || drawing.includes(DRAW_MESSAGE)))
     ) {
       this.#active.clear();
       for (const [address, length] of drawn(drawing)) {
