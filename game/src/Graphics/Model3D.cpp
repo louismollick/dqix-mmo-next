@@ -11,11 +11,6 @@
 #include <globaldefs.h>
 
 
-extern "C"
-{
-    int func_020c56b0(int*);
-}
-
 void Model3D::Clear()
 {
     unknown_flags_a8_0_ = false;
@@ -303,53 +298,6 @@ bool Model3D::DrawMeshWithMaterial(bool applyClipping, unsigned int material, un
 
     Nitro3D_RenderMeshWithMaterial(rawInternalModel_, material, mesh, bind);
     return true;
-}
-
-int Model3D::TestVisible()
-{
-    GXFIFO_MATRIX_PUSH = 0;
-    int scale = rawInternalModel_->scale;
-    // presumably 3 times for each of the components
-    GXFIFO_MATRIX_SCALE = scale;
-    GXFIFO_MATRIX_SCALE = scale;
-    GXFIFO_MATRIX_SCALE = scale;
-    // respectively, these mean
-    // render 1-dot polygons behind DISP_1DOT_DEPTH (?)
-    // render polygons intersecting the far-plane
-    // render front surface
-    // render back surface
-    // enable light 0 (but not 1, 2 or 3)
-    GXFIFO_POLYGON_ATTRIBUTES = (1 << 13) | (1 << 12) | (1 << 7) | (1 << 6) | (1 << 0);
-    GXFIFO_POLYGON_BEGIN = 0;
-    GXFIFO_POLYGON_END = 0;
-    Nitro3DModel* model = rawInternalModel_;
-
-    union {
-        Nitro3DBoundingBox box;
-        struct {
-            uint32_t a;
-            uint32_t b;
-            uint32_t c;
-        } u32s;
-    } boxparams;
-
-    boxparams.box.xMin = model->bounds.xMin;
-    boxparams.box.yMin = model->bounds.yMin;
-    boxparams.box.zMin = model->bounds.zMin;
-    boxparams.box.xSize = model->bounds.xSize;
-    boxparams.box.ySize = model->bounds.ySize;
-    boxparams.box.zSize = model->bounds.zSize;
-
-    // we pass two parameters at a time here
-    // (xmin, ymin), (zmin, xsize), (ysize, zsize)
-    GXFIFO_TEST_BOX = boxparams.u32s.a;
-    GXFIFO_TEST_BOX = boxparams.u32s.b;
-    GXFIFO_TEST_BOX = boxparams.u32s.c;
-
-    int result;
-    while (func_020c56b0(&result) != 0) {}
-    GXFIFO_MATRIX_POP = 1;
-    return result;
 }
 
 int Model3D::GetBoneIndex(const char *boneName)

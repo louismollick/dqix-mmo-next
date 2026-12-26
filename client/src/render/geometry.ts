@@ -5,7 +5,7 @@
  * Numbers are the DS's own fixed-point ones (1.0 is 4096), so that a flat window drawn in 3D lands exactly
  * where the game put it.
  */
-import { COMMAND_WORDS, DRAW_FROM_MEMORY } from "@dqix/wire/picture";
+import { COMMAND_WORDS, DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
 
 /** Bits of a polygon's `attributes` that others need. */
 export const POLYGON = {
@@ -295,11 +295,16 @@ export class Geometry {
       case 0x34:
         for (let i = 0; i < 128; i++) this.shine[i] = (words[at + (i >> 2)] ?? 0) >> ((i & 3) * 8);
         break;
+      case MODEL_BOUNDS:
+        // The temporary scale is popped without emitting vertices. A later
+        // matrix restore can still read the slot, and the empty triangle
+        // changes both the current and pending polygon attributes.
+        this.save(this.depth & 31);
+        this.nextAttributes = 0x30c1;
+        this.begin(0);
+        break;
       case 0x40:
-        this.shape = word & 3;
-        this.attributes = this.nextAttributes;
-        this.waitingCount = 0;
-        this.isOdd = false;
+        this.begin(word & 3);
         break;
       case 0x50:
         this.polygons.mode = word & 3;
@@ -311,6 +316,13 @@ export class Geometry {
         break;
       }
     }
+  }
+
+  private begin(shape: number) {
+    this.shape = shape;
+    this.attributes = this.nextAttributes;
+    this.waitingCount = 0;
+    this.isOdd = false;
   }
 
   // Matrices ------------------------------------------------------------------------------------------

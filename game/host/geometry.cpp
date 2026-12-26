@@ -422,6 +422,25 @@ extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned in
     }
 }
 
+// A model's box is tested after placement, before any material or mesh.
+// The saved stack slot and the visibility bit remain readable by the game.
+int Model3D::TestVisible()
+{
+    const int scale = rawInternalModel_->scale;
+    const int factors[] = { scale, scale, scale };
+    int box[3];
+    __builtin_memcpy(box, &rawInternalModel_->bounds, sizeof box);
+    const int one = 1;
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x1b, factors);
+    geometry.visible = isBoxInView(box);
+    runMatrixCommand(0x12, &one);
+
+    // Only the saved slot and the empty primitive affect later draws.
+    write(0xf7);
+    return geometry.visible ? 2 : 0;
+}
+
 // These five material commands have no matrix or visibility side effects.
 // Record them directly, in the same order as the packed FIFO submission.
 void DrawMaterial(unsigned int diffuse, unsigned int specular, unsigned int polygon,
