@@ -1,6 +1,6 @@
 import { DRAW_BILLBOARD, MODEL_CONFIG, REUSE_LIGHTING, TEXTURE_TRANSFORM } from "../commands.ts";
 import type { ModelRecord } from "../model.ts";
-import { DRAW_FROM_MEMORY, MAX_DRAWING } from "../picture.ts";
+import { DRAW_FROM_MEMORY, MAX_DRAWING, MODEL_BOUNDS } from "../picture.ts";
 import {
   get,
   type Joint,
@@ -70,6 +70,11 @@ export class ModelPlayer {
       this.matrices.mode = 2;
       this.matrices.current.position.set(this.#view);
       this.matrices.current.normal.set(this.#view);
+    } else if (h === MODEL_BOUNDS) {
+      // The bounds test pushes and pops the current position. Its slot
+      // remains readable by a later restore, even when the draw was culled.
+      this.matrices.store(this.matrices.level & 31);
+      this.material.polygon = 0x30c1;
     } else if (h === 0x130) this.material.diffuse = get(words, at + 1);
     else if (h === 0x131) this.material.specular = get(words, at + 1);
     else if (h === 0x129) this.material.polygon = get(words, at + 1);

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { MODEL, readModel } from "../model.ts";
+import { MODEL_BOUNDS } from "../picture.ts";
 import { ModelPlayer } from "./player.ts";
 
 // A single translated joint, one material and one mesh. Synthetic offsets
@@ -104,4 +105,16 @@ test("visibility bits span frames without padding and hide the mesh after bindin
   expect(player.words(r)).toEqual(visible.slice(0, -3));
   layer.tracks[0] = 260;
   expect(player.words(r)).toEqual(visible);
+});
+
+test("an intervening bounds test preserves stack depth and overwrites the next slot", () => {
+  const player = new ModelPlayer(() => undefined);
+  player.command(Uint32Array.of(0x11), 0);
+  player.command(Uint32Array.of(0x31c, 4096, 0, 0), 0);
+  player.command(Uint32Array.of(MODEL_BOUNDS), 0);
+  expect(player.matrices.level).toBe(1);
+  player.command(Uint32Array.of(0x112, 1), 0);
+  expect(player.matrices.current.position[9]).toBe(0);
+  player.command(Uint32Array.of(0x114, 1), 0);
+  expect(player.matrices.current.position[9]).toBe(4096);
 });

@@ -104,12 +104,12 @@ export class Matrices {
     const { position, normal } = this.current;
     switch (op) {
       case 0x11:
-        this.store(this.level);
-        this.level = (this.level + 1) & 31;
+        this.store(this.level & 31);
+        this.level = (this.level + 1) & 63;
         break;
       case 0x12:
-        this.level = (this.level - n) & 31;
-        this.restore(this.level);
+        this.level = (this.level - n) & 63;
+        this.restore(this.level & 31);
         break;
       case 0x13:
         this.store(n & 31);
