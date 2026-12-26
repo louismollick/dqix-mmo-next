@@ -62,7 +62,7 @@ export class Online {
   readonly #asks = new Map<string, Invitation>();
   readonly #restoring = new Map<string, Promise<Visit>>();
   readonly #friends: Friends;
-  readonly #visibility = new Map<string, boolean>();
+  readonly #visibility = new Map<string, Map<string, boolean>>();
 
   constructor(
     private readonly sockets: Map<string, Socket>,
@@ -79,11 +79,17 @@ export class Online {
   }
 
   #visible(viewer: string, other: string) {
-    const key = `${viewer}:${other}`;
-    const cached = this.#visibility.get(key);
+    // Each viewer checks every nearby Hero every tick. Use the existing
+    // IDs directly instead of building and hashing a new key for each pair.
+    let peers = this.#visibility.get(viewer);
+    if (!peers) {
+      peers = new Map();
+      this.#visibility.set(viewer, peers);
+    }
+    const cached = peers.get(other);
     if (cached !== undefined) return cached;
     const visible = this.#friends.visible(viewer, other);
-    this.#visibility.set(key, visible);
+    peers.set(other, visible);
     return visible;
   }
 
