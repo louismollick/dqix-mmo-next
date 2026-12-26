@@ -219,6 +219,20 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   expect(snapshot()).toBeUndefined();
 });
 
+// The palette of this armour stops after 48 of its format's 256 colours.
+withSaves("a Hero in armour with a short palette stays visible", () => {
+  const program = loadProgram(DQIX_ROM);
+  const save = fixture("f1.sav");
+  for (const at of [0, SLOT]) {
+    save.writeUInt16LE(13172, at + 488);
+    save.writeUInt32LE(crc32(save.subarray(at + 136, at + 28644)), at + 132);
+  }
+  const c = new Console(program, { save, bootTime: 1760000000 });
+  for (let i = 0; i < 1500; i++) c.frame({ buttons: i >= 600 && i % 200 < 5 ? BUTTONS.a : 0 });
+  expect(fieldHero(c)).toBeDefined();
+  expect(new FieldModels().get(c).ghost("other")).toBeDefined();
+});
+
 withSaves("field Heroes use the same commands across movement, camera turns, menus and reconnects", () => {
   const program = loadProgram(DQIX_ROM);
   function open(changeGear = false) {

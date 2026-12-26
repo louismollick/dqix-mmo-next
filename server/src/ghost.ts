@@ -142,14 +142,18 @@ export function modelOf(source: Uint32Array, other: Console): Ghost | undefined 
   const textures: Binding[] = [];
   let last = 0;
   for (const [from, end] of [...needed].sort(([a], [b]) => a - b)) {
-    if (end <= last) continue;
-    last = Math.max(last, from);
-    for (const piece of select(bindings, last, end)) {
-      if (piece.start !== last) return;
-      textures.push(piece);
-      last = piece.end;
+    // Some of the game's palettes stop before their format's last colour, as
+    // on body armour 13172. An image must be whole, a palette must have a start.
+    const pieces = select(bindings, from, end);
+    if (pieces[0]?.start !== from) return;
+    let bound = from;
+    for (const piece of pieces) {
+      if (from < PALETTES && piece.start !== bound) return;
+      bound = piece.end;
+      if (piece.end > last) textures.push(...select([piece], Math.max(last, piece.start), piece.end));
+      last = Math.max(last, piece.end);
     }
-    if (last !== end) return;
+    if (from < PALETTES && bound !== end) return;
   }
   return { drawing, textures };
 }
