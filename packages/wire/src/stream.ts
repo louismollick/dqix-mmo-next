@@ -24,6 +24,8 @@ import {
   MODEL_CONFIG,
 } from "./commands.ts";
 import { type Ghost, PALETTES, type ProjectedGhost, reproject } from "./ghost.ts";
+import { ModelDrawing } from "./model/drawing.ts";
+import { MODEL } from "./model.ts";
 import type { MovieCue } from "./movies.ts";
 import {
   COMMAND_WORDS,
@@ -118,7 +120,8 @@ function* drawn(drawing: Uint32Array, begin = 0, end = 0, commands?: Command[]):
     const op = header & 255;
     const kind = op > DRAW_FROM_MEMORY ? COMMANDS[op] : undefined;
     const count = op === (MODEL_CONFIG & 255) ? configArgs(drawing, i - 1) : header >>> 8;
-    const expected = op === DRAW_FROM_MEMORY ? 2 : (kind?.args ?? COMMAND_WORDS[op]);
+    const expected =
+      op === MODEL && !commands ? count : op === DRAW_FROM_MEMORY ? 2 : (kind?.args ?? COMMAND_WORDS[op]);
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
     if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
       throw Error("Local pose splits a command");
@@ -452,6 +455,7 @@ export class Decoder {
   // rendering, portraits and Ghost projection.
   #raw = new Uint32Array(0);
   #commands: Command[] = [];
+  readonly #models: ModelDrawing;
   #drawing: Uint32Array = new Uint32Array(0);
   #ghosts: ModelState[] = [];
   #projected: Ghost[] = [];
@@ -462,6 +466,7 @@ export class Decoder {
 
   constructor(art: ArtReader) {
     this.#art = art;
+    this.#models = new ModelDrawing(art);
   }
 
   decode(message: Uint8Array): Update {
@@ -507,7 +512,8 @@ export class Decoder {
         end = begin + full.length;
         this.#drawing = replace(raw, begin, begin + size, full);
       } else this.#drawing = raw;
-      const decoded = decodeDrawing(this.#drawing, begin, end);
+      const full = this.#models.expand(this.#drawing, (address, data) => this.#lists.set(address, data));
+      const decoded = decodeDrawing(full, begin, end);
       this.#drawing = decoded.drawing;
       this.#commands = decoded.commands;
       this.#lists.use(decoded.lists);
@@ -530,7 +536,7 @@ export class Decoder {
     // this viewer's camera, which can move even while a Ghost stands still.
     if (local && (this.#scene.hero?.[0] !== begin || this.#scene.hero[1] !== end))
       throw Error("Local pose outside Hero");
-    const scene = expandedScene(this.#scene, this.#commands);
+    const scene = expandedScene(this.#models.scene(this.#scene), this.#commands);
     const hero = scene.hero;
     if (hero && this.#ghosts.length) {
       const camera = this.#drawing.subarray(...hero);
@@ -641,7 +647,7 @@ class Sparse {
     let last = -1;
     for (let at = 0; at < now.length; ) {
       const head = now[at] ?? 0;
-      if (head !== old[at]) return;
+      if (head !== old[at] || (head & 255) === MODEL) return;
       const count = head >>> 8;
       let mask = 0;
       for (let j = 0; j < count; j++) if (now[at + 1 + j] !== old[at + 1 + j]) mask |= 1 << j;
