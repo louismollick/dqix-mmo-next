@@ -119,7 +119,9 @@ function clip(data: Uint8Array) {
         j = (i + 1) % count,
         f = t & 4095,
         a = get(keys, i);
-      if (!f) return a;
+      // Exact keys keep both stored rows. Only a sampled pivot needs
+      // its third row normalized. Constant pivots stay untouched.
+      if (!f) return u(start + 2 * i) & 0x8000 ? [...a.slice(0, 6), ...normalize(a.slice(6))] : a;
       const b = get(keys, j);
       const v = a.map((x, k) => x + Math.floor(((get(b, k) - x) * f) / 4096));
       const x = normalize(v.slice(0, 3)),

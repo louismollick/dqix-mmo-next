@@ -130,3 +130,19 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     expect(() => expand(program.rom, invalid)).toThrow("Invalid pose joint");
   },
 );
+
+test.skipIf(!DQIX_ROM)("exact pivot keys normalize only their third axis", () => {
+  const { rom } = loadProgram(DQIX_ROM);
+  const model = new PlayerModel(rom);
+  // A run cycle with an exactly sampled pivot during the town crowd test.
+  // Compare to the game's integer vector normalization, including rounding.
+  const parts = model.pose(["6449.293.72.4808", "6448.98.3152.1888", 3 * 4096, 0, 0, 0], "6449.1307.72.4400");
+  const matrix = parts[11];
+  if (!matrix) throw Error("Missing joint");
+  const [a, b] = [matrix[4] ?? 0, matrix[5] ?? 0];
+  const sum = a * a + b * b;
+  const scale = (2n ** 56n / BigInt(sum)) * BigInt(Math.floor(2 * Math.sqrt(sum)));
+  const normalized = [0, -b, a].map((x) => Number((BigInt(x) * scale + (1n << 44n)) >> 45n));
+  expect(normalized).not.toEqual([0, -b, a]);
+  expect(matrix.slice(6, 9)).toEqual(normalized);
+});
