@@ -5,7 +5,7 @@ import { fit } from "../render/present.ts";
 import type { Box } from "../render/windows.ts";
 
 const pixels = ["front", "back", "bareFront", "bareBack", "order"] as const;
-const layers = [...pixels, "layers", "borders"] as const;
+const layers = [...pixels, "layers", "brushes"] as const;
 const X = 1024;
 const B = 2;
 const DIRECTIONS = [16, 32, 64, 128];

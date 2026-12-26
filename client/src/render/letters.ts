@@ -56,7 +56,8 @@ export class Fonts {
       });
       if (count === shape.ink) letters.push(letter);
     }
-    return letters;
+    // Overlapping strokes blend in reading order, independent of the first row with ink.
+    return letters.sort((a, b) => a.y - b.y || a.x - b.x);
   }
 
   /**

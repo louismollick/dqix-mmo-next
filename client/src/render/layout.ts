@@ -6,7 +6,7 @@
  * Everything here is measured in the DS's pixels.
  */
 import { type Movie, OVERLAY, type Scene } from "@dqix/wire/picture";
-import { type FlatPicture, HEIGHT, HOW, WIDTH } from "./flat.ts";
+import { BRUSH, type FlatPicture, HEIGHT, HOW, WIDTH } from "./flat.ts";
 import type { Polygons } from "./geometry.ts";
 import { type FlatParts, findFlatParts, findWorldParts, type WorldParts } from "./windows.ts";
 
@@ -74,12 +74,6 @@ const TITLE_MOVIE = "TD_nouhin_DS_form.mods";
 
 /** The background a battle's command windows are drawn on. */
 const COMMANDS = 1 << 2;
-const grey = (v: number) => (v >> 2) * 0x010101;
-const PANEL_LINE = grey(0x51);
-const PANEL_FRAME = grey(0xfb);
-const WINDOW_FILL = grey(0x30);
-const WINDOW_EDGE = grey(0x41);
-
 const same = (a: Mode, b: Mode) =>
   a.name === b.name && (a.name !== "single" || b.name !== "single" || a.isTop === b.isTop);
 
@@ -227,53 +221,18 @@ export class Layout {
    */
   private findBattle({ main, second, isMainOnTop, scene }: Shown): boolean {
     this.commands = this.notice = undefined;
-    if (!main.hasWorld || !isMainOnTop) return false;
-    const { front, layers } = second;
-    const colour = (x: number, y: number) => (front[y * WIDTH + x] ?? 0) & 0xffffff;
-    const count = (y: number, to: number, ...of: number[]) => {
-      let n = 0;
-      for (let x = 0; x < to; x++) if (of.includes(colour(x, y))) n++;
-      return n;
-    };
-    // the panels lie one below the other, with grey lines between them
-    const isLine = Array.from({ length: HEIGHT }, (_, y) => count(y, 100, PANEL_LINE) > 80);
-    if (!isLine.includes(true)) {
-      // A fresh client may first see the experience award, long after the last command.
-      if (!scene.overlays.includes(OVERLAY.BATTLE)) return false;
-      const box = bounds((i) => ((front[i] ?? 0) & 0xffffff) === WINDOW_FILL);
-      if (box && box.w > 100 && box.h > 40 && box.count >= box.w * box.h * 0.7) {
-        const [x, y] = [Math.max(0, box.x - 3), Math.max(0, box.y - 3)];
-        const [right, bottom] = [Math.min(256, box.x + box.w + 3), Math.min(192, box.y + box.h + 3)];
-        this.notice = { x, y, w: right - x, h: bottom - y };
-      }
-      return false;
+    if (!main.hasWorld || !isMainOnTop || !scene.overlays.includes(OVERLAY.BATTLE)) return false;
+    const { layers, brushes } = second;
+    // The party's names and numbers are sprites. They stay up until the
+    // last command window closes, even after the active member is cleared.
+    const panels = !!scene.vitals?.battle && brushes.includes(BRUSH.SPRITE_TEXT);
+    const commandLayer = (i: number) => (((layers[i] ?? 0) >> 4) & COMMANDS) !== 0;
+    if (panels) this.commands = bounds(commandLayer);
+    else {
+      const box = bounds((i) => commandLayer(i) && brushes[i] === BRUSH.BORDER);
+      if (box && box.w > 100 && box.h > 40) this.notice = box;
     }
-    let panels = 0;
-    let isChoosing = false;
-    for (let y = 0; y < HEIGHT; ) {
-      const top = y;
-      while (y < HEIGHT && !isLine[y]) y++;
-      let bottom = y++;
-      if (bottom - top < 8) continue;
-      if (bottom - top > 80 && panels === 0) {
-        // alone in the party: no line below the panel, it ends at its white edge
-        let edge = top + 30;
-        while (edge < top + 80 && edge < HEIGHT && count(edge, 100, PANEL_FRAME) <= 80) edge++;
-        if (edge < top + 80 && edge < HEIGHT) {
-          for (let row = edge + 1; row < HEIGHT; row++)
-            if (count(row, WIDTH, PANEL_FRAME, WINDOW_FILL, WINDOW_EDGE) > 20) isChoosing = true;
-          bottom = edge + 1;
-          if (isChoosing) y = HEIGHT;
-        }
-      }
-      if (count((top + bottom) >> 1, 16, PANEL_FRAME) === 0) continue; // the wood around them
-      if (bottom - top < 30 || bottom - top > 80) return false;
-      if (bottom - top >= 50) isChoosing = true;
-      panels++;
-    }
-    if (panels === 0) return false;
-    if (isChoosing) this.commands = bounds((i) => (((layers[i] ?? 0) >> 4) & COMMANDS) !== 0);
-    return true;
+    return panels;
   }
 
   /** Places the pieces. */
@@ -352,9 +311,9 @@ function isLit(picture: FlatPicture): boolean {
   return lit >= count / 100;
 }
 
-/** The rectangle around all pixels that are something, and how many there are. */
-function bounds(is: (i: number) => boolean): (Rect & { count: number }) | undefined {
-  let [left, right, top, bottom, count] = [WIDTH, -1, HEIGHT, -1, 0];
+/** The rectangle around the visible part of a layer. */
+function bounds(is: (i: number) => boolean): Rect | undefined {
+  let [left, right, top, bottom] = [WIDTH, -1, HEIGHT, -1];
   for (let i = 0; i < WIDTH * HEIGHT; i++) {
     if (!is(i)) continue;
     const x = i & 255;
@@ -362,7 +321,6 @@ function bounds(is: (i: number) => boolean): (Rect & { count: number }) | undefi
     right = Math.max(right, x);
     top = Math.min(top, i >> 8);
     bottom = i >> 8;
-    count++;
   }
-  return count ? { x: left, y: top, w: right - left + 1, h: bottom - top + 1, count } : undefined;
+  return right >= 0 ? { x: left, y: top, w: right - left + 1, h: bottom - top + 1 } : undefined;
 }
