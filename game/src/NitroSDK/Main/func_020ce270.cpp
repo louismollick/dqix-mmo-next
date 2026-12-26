@@ -1,10 +1,6 @@
 #include <globaldefs.h>
 #include "NitroSDK/IPC.h"
 
-void InitializeInterProcessorCommunication(void);
-bool IsIPCCommandHandlerRegistered(int command, IPCSide side);
-void SetArm9IPCCommandHandler(int command, IPCCommandHandler handler);
-extern "C" void WaitByLoop(int);
 extern "C" void func_020ce308(unsigned int, unsigned int, unsigned int);
 
 struct Struct_021117ec_3 {
@@ -26,11 +22,6 @@ extern "C" ARM void func_020ce270(void) {
     gPowerControl_021117ec.isBusy_1c_ = 0;
     gPowerControl_021117ec.unknown_20_ = 0;
     InitializeInterProcessorCommunication();
-    if (IsIPCCommandHandlerRegistered(8, IPCSide_Arm7) == 0) {
-        do {
-            WaitByLoop(0x64);
-        } while (IsIPCCommandHandlerRegistered(8, IPCSide_Arm7) == 0);
-    }
     SetArm9IPCCommandHandler(8, (IPCCommandHandler)func_020ce308);
     int var0 = *(int*)0x27ffc3c;
     gPowerControl_021117ec.unknown_8_ = var0;

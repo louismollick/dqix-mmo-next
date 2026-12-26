@@ -32,9 +32,7 @@ extern "C" ARM void UpdateLidSleep_02012de8(void) {
         if (!func_02046708(globalFlags, 0x80)) {
             func_020bbdcc(0);
             SleepUntilWoken_020ce89c(0xc, 0, 0);
-            if (func_020d1198() == 0) {
-                func_020bbdcc(0x7f);
-            }
+            func_020bbdcc(0x7f);
             return;
         }
     skipFirst:

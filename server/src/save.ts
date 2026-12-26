@@ -106,7 +106,7 @@ export function savedMap(save: Uint8Array, o = 0): number {
 }
 
 /** What the Hero list shows of a save. */
-export interface HeroSummary {
+interface HeroSummary {
   name: string;
   /** The game's vocation number (vocationName in the site). */
   vocation: number;

@@ -14,7 +14,6 @@ extern "C" ARM int SendWirelessCommand_020d40bc(int command, unsigned short para
 {
     __builtin_va_list params;
     int i;
-    int sendResult;
     unsigned long* commandBuffer;
     commandBuffer = (unsigned long*)PopFreeWirelessCommandBuffer_020d4064();
     if (commandBuffer == NULL)
@@ -25,9 +24,6 @@ extern "C" ARM int SendWirelessCommand_020d40bc(int command, unsigned short para
         commandBuffer[i + 1] = __builtin_va_arg(params, unsigned long);
     __builtin_va_end(params);
     CleanCacheRange(commandBuffer, 0x100);
-    sendResult = SendCommandToArm7(10, (int)commandBuffer, false);
     EnqueueValue_020c7e0c(&data_021142e8, commandBuffer, 1);
-    if (sendResult < 0)
-        return 8;
     return 2;
 }

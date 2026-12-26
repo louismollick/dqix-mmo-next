@@ -46,7 +46,7 @@ void OverlayLoaded(int overlayId);
 struct DrawList { unsigned int length, words[0x20000]; };
 void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top);
 /** The numbered lines to the ARM7. */
-enum Channel { CLOCK = 5, TOUCH = 6, SOUND = 7, POWER = 8, MICROPHONE = 9, WIRELESS = 10, SAVE = 11, RESET = 12, CARTRIDGE_SLOT = 13, CARD = 14 };
+enum Channel { SOUND = 7, POWER = 8 };
 /** An answer of the ARM7, for when the game next takes interrupts. */
 void Reply(unsigned int channel, unsigned int argument);
 /** Run pending sound commands in order before the game reuses their files. */

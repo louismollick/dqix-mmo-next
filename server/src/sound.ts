@@ -13,7 +13,7 @@ const ARCHIVES: readonly ArchiveName[] = ["bgm", "se_btl", "se_norm"];
 /** Half of host.h's CYCLES_PER_FRAME: the channels' clock runs at half the bus clock. */
 const CLOCKS_PER_FRAME = 280095;
 
-export type SoundState = { driver: DriverState; untilUpdate: number };
+type SoundState = { driver: DriverState; untilUpdate: number };
 
 export class Sound {
   /** What the client has to be told since the frame started. */
