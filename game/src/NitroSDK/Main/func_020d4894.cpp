@@ -1,7 +1,7 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
 extern "C" void* GetWirelessDriver_020d41d8(void);
-extern "C" int CheckWirelessState_020d424c(int, int, int);
 extern "C" void InvalidateDataCacheRange(const void* addr, unsigned int size);
 
 struct Struct_020d4894 {

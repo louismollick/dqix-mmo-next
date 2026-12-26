@@ -1,7 +1,6 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
-extern "C" int CheckWirelessState_020d424c(int, int);
-extern "C" int SendWirelessCommand_020d40bc(int command, unsigned short paramCount, ...);
 extern "C" void SetWirelessCommandCallback_020d404c(int command, int callback);
 
 // USA: ShutDownWirelessDriver_020d503c

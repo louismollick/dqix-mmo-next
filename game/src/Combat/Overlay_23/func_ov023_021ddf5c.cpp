@@ -21,6 +21,7 @@ extern "C" void func_ov023_021db3c0(void* arg0, int arg1, short arg2, float arg3
 extern "C" void SetLayoutGroupNumber_ov023_021e24b0(void* layout, int groupId, int number, unsigned char fontSize, unsigned char colorIndex, unsigned char isRightAligned, unsigned char digitCount, unsigned char hasPlusSign, unsigned char isZeroPadded);
 extern "C" void DrawLayoutElements_ov023_021e257c(void* layout);
 extern "C" void* SetLayoutGroupPosition_ov023_021db544(void* layout, void* groupId, int x, int y);
+extern "C" int GetItemDataId_020de56c(void* itemData);
 extern "C" int IsItemEquippedByPartyMember_020dd718(int memberIndex, int itemId);
 extern "C" int GetEquipRestrictions_020dd4c4(int memberIndex, void* item);
 extern "C" int LoadTextWindowToItemInfoPanelBG_ov023_021ddc98(void* textWindow, int characterDataOffset, unsigned short paletteIndex, int isMainBG1);
@@ -72,8 +73,6 @@ struct Struct_ov023_021ddf5c_2 {
     struct Struct_ov023_021ddf5c* pEquipData_0_;
     int unknown_4_;
     unsigned int category_8_0_ : 4;
-    char unknown_9_[0x18 - 0xc];
-    short itemId_16_;
 };
 
 struct Struct_ov023_021ddf5c_3 {
@@ -195,7 +194,7 @@ extern "C" ARM void DrawItemInfoPanelStats_ov023_021ddf5c(struct Struct_ov023_02
         FlushList(panel, textWindow);
         SetLayoutGroupPosition_ov023_021db544(panel->layout_cc_, (void*)0xb, groupX, groupY);
         SetEntryOff(panel, 0xb);
-    } else if (IsItemEquippedByPartyMember_020dd718(panel->memberIndex_77a_, panel->pItemData_4c_->itemId_16_)) {
+    } else if (IsItemEquippedByPartyMember_020dd718(panel->memberIndex_77a_, GetItemDataId_020de56c(panel->pItemData_4c_))) {
         short rowGroupId;
         int statStringId;
         float statValue;
@@ -314,7 +313,7 @@ extern "C" ARM void DrawItemInfoPanelStats_ov023_021ddf5c(struct Struct_ov023_02
         GetEquipStatValues_ov023_021dbc58((void*)memberIndex, (Struct_ov023_021dbc58_2*)candidateStats, (int)itemData);
         struct Struct_ov023_021ddf5c* equipData = 0;
         __clear(isStatShown, 0xc);
-        if (itemData && itemData->itemId_16_ > 0) equipData = itemData->pEquipData_0_;
+        if (itemData && GetItemDataId_020de56c(itemData) > 0) equipData = itemData->pEquipData_0_;
         if (equipData) {
             if (equipData->attack_8_0_) isStatShown[0] = 1;
             if (equipData->defense_9_2_) isStatShown[1] = 1;
