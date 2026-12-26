@@ -275,7 +275,7 @@ export class Pose {
       }
       if (parent)
         for (let k = 0; k < 6; k++)
-          this.#parent[k] = get(this.#parent, k) + Math.floor((get(parent, k) * weight) / 4096);
+          this.#parent[k] = get(this.#parent, k) + (Math.imul(get(parent, k), weight) >> 12);
       for (let k = 0; k < 18; k++)
         m[k] = get(m, k) + Math.floor((get(this.#sample.values, k) * weight) / 4096);
     }
