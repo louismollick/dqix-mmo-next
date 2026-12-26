@@ -10,7 +10,6 @@ const localTables: [string, string, number, number, number][] = [
   ["Graphics/BGLayer", "setPriorityLookup$832", 8, 0, 4],
   ["Graphics/AtmosphericEffect", "effectScriptOpcodes", 10, 4, 8],
   ["Graphics/LightingInfo", "s_lightingOpcodes", 7, 4, 8],
-  ["NitroSDK/Graphics3D/RenderCommands", "s_renderCommands", 14, 0, 4],
 ];
 
 const direct: [string, number, number[]][] = [
@@ -47,6 +46,20 @@ export function clearedPointer(
 ): string | undefined {
   if (module !== p.module) return;
   if (module === "main") {
+    const commands = symbols.get("s_renderCommands");
+    if (commands !== undefined) {
+      const index = (p.from - commands) / 4;
+      const fn = `RenderCommand_${index}`;
+      if (
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index < 14 &&
+        name === `_Z${fn.length}${fn}P27Nitro3DRenderCommandHandleri` &&
+        !usedData.has("s_renderCommands") &&
+        !usedData.has(`data_${p.from.toString(16).padStart(8, "0")}`)
+      )
+        return "browser model commands";
+    }
     // Retired dispatch tables. An alias for any original slot keeps the entire table live.
     for (const [table, start, targets] of direct) {
       const index = (p.from - start) / 4;

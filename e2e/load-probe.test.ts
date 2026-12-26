@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { type Ghost, PALETTES } from "../packages/wire/src/ghost.ts";
+import { PALETTES } from "../packages/wire/src/ghost.ts";
 import { DRAW_FROM_MEMORY } from "../packages/wire/src/picture.ts";
 import { Commits, probe } from "./load-probe.ts";
 import { appearance, checkActors } from "./load-validation.ts";
@@ -28,8 +28,9 @@ test("the slowest player and whole seconds without commits count even if polling
 
 test("decoded identities must each carry the corresponding fixture's mesh and gear", () => {
   const actor = (mesh: number, colour: number) => ({
-    drawing: Uint32Array.of(0x12a, 2 << 26, 0x12b, 0, 0x200 | DRAW_FROM_MEMORY, 1, 4),
-    lists: new Map([[1, new Uint8Array(4).fill(mesh)]]),
+    drawing: Uint32Array.of(0x12a, 2 << 26, 0x12b, 0, 0x200 | DRAW_FROM_MEMORY, 1, 20),
+    lists: new Map([[1, new Uint8Array(Uint32Array.of(0x24242440, 0, 0, mesh, 1024).buffer)]]),
+    models: new Map(),
     textures: new Map([
       [0, new Uint8Array(16)],
       [PALETTES, new Uint8Array(8).fill(colour)],
@@ -37,12 +38,7 @@ test("decoded identities must each carry the corresponding fixture's mesh and ge
   });
   const a = actor(1, 2),
     b = actor(3, 4);
-  const look = (model: Ghost) =>
-    appearance(
-      model.drawing,
-      (key) => model.lists.get(key),
-      (key) => model.textures.get(key),
-    );
+  const look = (model: typeof a) => appearance(model, (key) => model.textures.get(key));
   const expected = new Map([
     ["a", look(a)],
     ["b", look(b)],

@@ -13,7 +13,7 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
   const c = new Console(program, { bootTime });
   const chip = c.game as typeof c.game & {
     StartGeometry(): void;
-    SubmitDrawList(at: number, bytes: number): void;
+    _Z18SubmitModelCommandjPKv(command: number, at: number): void;
     GeometrySeedBits(): number;
     gDrawing: WebAssembly.Global<"i32">;
     func_020c54fc(out: number): void;
@@ -32,7 +32,7 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
   const list = new Uint32Array(c.memory.buffer, 0x02310000, 2);
   const send = (command: number, value: number) => {
     list.set([command, value]);
-    chip.SubmitDrawList(list.byteOffset, list.byteLength);
+    chip._Z18SubmitModelCommandjPKv(command, list.byteOffset + 4);
   };
   const sprite = 0x02300000,
     textures = sprite + 0x88,

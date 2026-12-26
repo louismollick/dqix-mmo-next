@@ -1,4 +1,3 @@
-import { reproject } from "@dqix/wire/ghost";
 import { FRAME_MS } from "@dqix/wire/messages";
 import type { Update } from "@dqix/wire/stream";
 
@@ -34,45 +33,30 @@ function model({ scene, drawing, frame, movie }: Update) {
   )
     return;
   const camera = Math.atan2(words[28] ?? 0, words[22] ?? 0);
-  return { begin: scene.hero[0], source, words, camera, facing: Math.atan2(words[65] ?? 0, words[59] ?? 0) };
+  return {
+    begin: scene.hero[0],
+    source,
+    camera,
+    facing: Math.atan2(words[65] ?? 0, words[59] ?? 0),
+  };
 }
 
-/** Rotate only the Hero's view about their feet. The same transform must
- * reach equipment and bones already expressed in camera coordinates. */
+/** Rotate matching body and equipment roots before evaluating the model.
+ * Skin matrices are then built about the new facing, still at the same feet. */
 function rotate(update: Update, hero: NonNullable<ReturnType<typeof model>>, angle: number) {
-  const { source, words } = hero;
-  const target = source.slice(0, 34);
-  const camera = new Int32Array(target.buffer);
-  const c = Math.cos(angle);
-  const s = Math.sin(angle);
-  const x = words[68] ?? 0;
-  const z = words[70] ?? 0;
-  for (let i = 0; i < 3; i++) {
-    const a = words[22 + i] ?? 0;
-    const b = words[28 + i] ?? 0;
-    const right = Math.round(c * a - s * b);
-    const forward = Math.round(s * a + c * b);
-    camera[22 + i] = right;
-    camera[28 + i] = forward;
-    camera[31 + i] = (words[31 + i] ?? 0) + Math.round(((a - right) * x + (b - forward) * z) / 4096);
-  }
-  // Only the blended bones need the virtual camera. Use the actual camera
-  // for the lights and shadow, and turn each matching root (body and gear).
-  const projected = reproject(target, source);
+  const { source } = hero;
+  const drawing = update.drawing.slice();
+  const raw = drawing.subarray(hero.begin, hero.begin + source.length);
   const yaw = hero.facing + angle;
   const cos = Math.round(4096 * Math.cos(yaw));
   const sin = Math.round(4096 * Math.sin(yaw));
-  const matches = (at: number, ref: number) =>
-    source.subarray(at, at + 12).every((value, i) => value === source[ref + i]);
-  for (let i = 0; i < source.length; ) {
-    const header = source[i] ?? 0;
-    if (header === 0xc17 && matches(i + 1, 22)) projected.set(source.subarray(22, 34), i + 1);
-    if (header === 0xc19 && matches(i + 1, 59)) projected.set([cos, 0, -sin, 0, 4096, 0, sin, 0, cos], i + 1);
+  for (let i = 0; i < raw.length; ) {
+    const header = raw[i] ?? 0;
+    if (header === 0xc19 && source.subarray(59, 71).every((value, j) => value === raw[i + 1 + j]))
+      raw.set([cos, 0, -sin, 0, 4096, 0, sin, 0, cos], i + 1);
     i += 1 + (header >>> 8);
   }
-  const drawing = update.drawing.slice();
-  drawing.set(projected, hero.begin);
-  return { drawing, lists: update.lists };
+  return { drawing, lists: update.lists, models: update.models };
 }
 
 /** Begin turning on a D-pad edge. Never extrapolate travel, even on a

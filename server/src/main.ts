@@ -186,7 +186,7 @@ export function start(
             () => {
               missingArt++;
             },
-            url.searchParams.get("poses") === "1" && (url.searchParams.get("local") === "1" ? "local" : true),
+            "local",
           ),
           innTick: innPhase,
           listen: true,
@@ -392,12 +392,10 @@ export function start(
       if (!game || sockets.get(data.hero) !== socket) continue;
       try {
         const sound = game.console.sound;
-        const shown = shownBy(game.console, game.frame, data.encoder.local ? art : undefined, models);
+        const shown = shownBy(game.console, game.frame, models);
         const stage = !data.visit && game.skippable;
         if (stage) shown.scene.skip = stage;
-        const ghosts = data.online
-          ? models.visible(game.console, otherWorlds(socket), data.encoder.compact ? art : undefined)
-          : [];
+        const ghosts = data.online ? models.visible(game.console, otherWorlds(socket)) : [];
         if (ghosts.length) shown.scene.ghosts = ghosts.map((g) => g.hero);
         const packet = data.encoder.encode(
           shown,

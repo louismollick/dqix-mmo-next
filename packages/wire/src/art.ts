@@ -11,6 +11,7 @@ import type { Rom } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
 import type { Reader, Writer } from "./bytes.ts";
 import { MeshIndex, readMesh } from "./meshes.ts";
+import type { ModelResource } from "./model.ts";
 import { Movies } from "./movies.ts";
 import { MAX_STAMPS, type Tile, Tiles } from "./tiles.ts";
 
@@ -144,6 +145,10 @@ export class ArtIndex {
   readonly #links: Uint32Array;
 
   /** ROM archive offset to file and member IDs for field animation. */
+  readonly models = new Map<
+    number,
+    { file: number; member: number; part: number; start: number; data: Uint8Array }[]
+  >();
   readonly members = new Map<number, string>();
   constructor(readonly rom: Rom) {
     this.movies = new Movies(rom);
@@ -163,7 +168,8 @@ export class ArtIndex {
           start: decodedOffset ?? start,
         });
       }).forEach((parts, member) => {
-        const refs = parts().map((data, part) => {
+        const dataParts = parts();
+        const refs = dataParts.map((data, part) => {
           if (isAnimation(data)) return undefined;
           const ref = { file, member, part, at, size: data.length };
           this.#parts.push(ref);
@@ -177,6 +183,12 @@ export class ArtIndex {
             (path === "data/pack_lv5/chara_pc.gp2" || path === "data/pack_lv5/chara_mp.gp2")
           )
             this.members.set(location.archive, `${file}.${member}`);
+          const data = dataParts[location.part];
+          if (data && data[0] === 66) {
+            const models = this.models.get(location.archive) ?? [];
+            models.push({ file, member, part: location.part, start: location.start, data });
+            this.models.set(location.archive, models);
+          }
           const part = refs[location.part];
           if (!part) continue;
           const list = this.#sources.get(location.archive) ?? [];
@@ -541,6 +553,40 @@ export class ArtReader {
     this.#rom = rom;
     for (const [path, id] of rom.paths) if (!NOT_ART.test(path)) this.#artFiles.add(id);
     this.#members = new Kept(most, (parts) => parts.reduce((sum, part) => sum + part.length, 0));
+  }
+
+  /** Resolve a newly bound MODEL handle. A private copy keeps patches local
+   * to this instance and avoids pinning the entire archive in the player. */
+  model({ file, member, part, offset, length, changes }: ModelResource) {
+    const data = this.#member(file, member)[part];
+    if (
+      data?.[0] !== 66 ||
+      data[3] !== 48 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(length) ||
+      length <= 0 ||
+      length % 4 ||
+      offset + length > data.length ||
+      changes.length % 2
+    )
+      throw Error("Invalid model resource");
+    const result = new Uint8Array(data.subarray(offset, offset + length));
+    const words = new Uint32Array(result.buffer);
+    for (let i = 0; i < changes.length; i += 2) {
+      const index = changes[i],
+        value = changes[i + 1];
+      if (
+        index === undefined ||
+        value === undefined ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= words.length
+      )
+        throw Error("Invalid model patch");
+      words[index] = value;
+    }
+    return result;
   }
 
   mesh(from: Reader, size: number) {

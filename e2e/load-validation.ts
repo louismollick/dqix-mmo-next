@@ -1,9 +1,9 @@
+import { Geometry } from "../client/src/render/geometry.ts";
 import { ArtReader } from "../packages/wire/src/art.ts";
 import {
   BITS,
   COLOURS,
   formatOf,
-  type Ghost,
   heightOf,
   PALETTES,
   texturePaletteSlots,
@@ -11,8 +11,8 @@ import {
   widthOf,
 } from "../packages/wire/src/ghost.ts";
 import { type ClientMessage, DISPLAY_VERSION } from "../packages/wire/src/messages.ts";
-import { DRAW_FROM_MEMORY } from "../packages/wire/src/picture.ts";
-import { Decoder } from "../packages/wire/src/stream.ts";
+import { type Drawing, ModelResources } from "../packages/wire/src/model/drawing.ts";
+import { Decoder, type DisplayGhost, decodeDrawing } from "../packages/wire/src/stream.ts";
 import { BUTTONS, type Program } from "../server/src/console.ts";
 import type { Game } from "../server/src/game.ts";
 import type { Socket } from "../server/src/main.ts";
@@ -25,37 +25,23 @@ export function direction(phase: number, index: number) {
 
 // Compare the meshes and materials actually referenced, in draw order. Camera,
 // joint matrices and mesh addresses differ between local and remote drawings.
-export function appearance(
-  drawing: Uint32Array,
-  mesh: (id: number, size: number) => Uint8Array | undefined,
-  texture: (key: number, size: number) => Uint8Array | undefined,
-) {
+export function appearance(picture: Drawing, texture: (key: number, size: number) => Uint8Array | undefined) {
   let hash = 0n,
-    image = 0,
     meshes = 0;
   function add(data: Uint8Array | undefined, size: number) {
     if (!data || !size || data.length < size) throw Error("Incomplete appearance");
     hash = Bun.hash(data.subarray(0, size), hash);
   }
-  for (let i = 0; i < drawing.length; ) {
-    const header = drawing[i] ?? 0;
-    const value = drawing[i + 1] ?? 0;
-    if (header === (0x200 | DRAW_FROM_MEMORY)) {
-      const size = drawing[i + 2] ?? 0;
-      add(mesh(value, size), size);
-      meshes++;
-    }
-    if (header === 0x12a) {
-      image = value;
-      const size = (widthOf(image) * heightOf(image) * (BITS[formatOf(image)] ?? 0)) / 8;
-      if (size) add(texture((image & 0xffff) << 3, size), size);
-    }
-    if (header === 0x12b) {
-      const format = formatOf(image);
-      const size = (COLOURS[format] ?? 0) * 2;
-      if (size) add(texture(PALETTES + ((value & 0x1fff) << (format === 2 ? 3 : 4)), size), size);
-    }
-    i += 1 + (header >>> 8);
+  for (const draw of new Geometry().run(picture).meshes) {
+    if (!draw) continue;
+    const { mesh, image, palette } = draw;
+    hash = Bun.hash(JSON.stringify([mesh.vertices, mesh.corners]), hash);
+    meshes++;
+    const format = formatOf(image);
+    const size = (widthOf(image) * heightOf(image) * (BITS[format] ?? 0)) / 8;
+    if (size) add(texture((image & 0xffff) << 3, size), size);
+    const length = (COLOURS[format] ?? 0) * 2;
+    if (length) add(texture(PALETTES + (palette << (format === 2 ? 3 : 4)), length), length);
   }
   if (!meshes) throw Error("No visible meshes");
   return hash;
@@ -69,7 +55,9 @@ export function localLook({ console: c, frame }: Game, picture = shownBy(c, fram
   const dots = textureSlots(control),
     colours = texturePaletteSlots(control);
   const read = (at: number, size: number) => c.memory.subarray(at, at + size);
-  return appearance(drawing.subarray(...scene.hero), read, (key, size) => {
+  const hero = decodeDrawing(drawing.subarray(...scene.hero)).drawing;
+  const models = new ModelResources(new ArtReader(c.models.program.rom)).resolve(hero);
+  return appearance({ drawing: hero, models, lists: new Map() }, (key, size) => {
     const palette = key >= PALETTES;
     const span = palette ? 0x4000 : 0x20000;
     const offset = palette ? key - PALETTES : key;
@@ -83,7 +71,7 @@ export function localLook({ console: c, frame }: Game, picture = shownBy(c, fram
 export function checkActors(
   expected: ReadonlyMap<string, bigint>,
   ids: readonly string[],
-  ghosts: readonly Ghost[],
+  ghosts: readonly DisplayGhost[],
 ) {
   if (ids.length !== expected.size || ghosts.length !== ids.length) throw Error("Missing or extra actor");
   const seen = new Set<string>();
@@ -91,11 +79,7 @@ export function checkActors(
     const model = ghosts[i];
     if (!model || seen.has(id) || !expected.has(id)) throw Error("Duplicate or unauthorized actor");
     seen.add(id);
-    const look = appearance(
-      model.drawing,
-      (key) => model.lists.get(key),
-      (key) => model.textures.get(key),
-    );
+    const look = appearance(model, (key) => model.textures.get(key));
     if (look !== expected.get(id)) throw Error(`Wrong appearance at slot ${i}`);
   }
 }
@@ -172,8 +156,7 @@ export async function validate({
   let appearances: number[] = [];
   let decoded = 0,
     transitionFrames = 0,
-    animated = 0,
-    ordinary = 0;
+    actors = 0;
   function connect(i: number) {
     const user = users[i];
     if (!user) throw Error("Missing fixture");
@@ -226,17 +209,14 @@ export async function validate({
           visible.set(other, look);
         }
         checkActors(visible, update.scene.ghosts ?? [], update.ghosts);
-        const poses = update.ghosts.filter((actor) => actor.pose).length;
-        if (poses !== probe.sampled.get(hero)) throw Error("Compact/ordinary count mismatch");
+        if (update.ghosts.length !== probe.sampled.get(hero)) throw Error("Actor count mismatch");
         probe.sampled.set(hero, -1);
-        if (plain && poses) throw Error("Unexpected compact actor");
         if (tick <= warmup || tick > warmup + size) {
           transitionFrames++;
           return;
         }
         decoded++;
-        animated += poses;
-        ordinary += update.ghosts.length - poses;
+        actors += update.ghosts.length;
       } catch (error) {
         failure = Error(`Viewer ${i + 1}, tick ${tick}: ${error}`);
       }
@@ -311,11 +291,9 @@ export async function validate({
       size,
       true,
     );
-    const { checkpoints, quickSaves, motions, fallbacks } = probe;
+    const { checkpoints, quickSaves } = probe;
     const sampled = probe.sampled.size * size;
-    if (decoded !== sampled || animated + ordinary !== sampled * (groupSize - 1))
-      throw Error("Incomplete validation");
-    if (!plain && !motions) throw Error("No motion attempts in compact crowd");
+    if (decoded !== sampled || actors !== sampled * (groupSize - 1)) throw Error("Incomplete validation");
     const first = players[0];
     if (!first) throw Error("Missing viewer");
     first.send({ type: "privacy", audience: "nobody" });
@@ -346,10 +324,7 @@ export async function validate({
         ticks: size,
         decoded,
         transitionFrames,
-        motionCalls: motions,
-        motionFallbacks: fallbacks,
-        animated,
-        ordinary,
+        actors,
         checkpoints,
         quickSaves,
         reconnected: true,

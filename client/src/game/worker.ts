@@ -116,7 +116,7 @@ class Game {
   readonly #renderer: Renderer;
   readonly #play: ReturnType<typeof feed>;
   readonly #clock = new Clock();
-  readonly #turn = new FieldTurn();
+  readonly #turn: FieldTurn;
   readonly #menu = new FieldMenu();
   #showingMenuPreview = false;
   readonly #rate = new DrawRate();
@@ -139,26 +139,18 @@ class Game {
   constructor({ canvas, address, sound, isPhone }: Start, rom: Rom, fonts: GameFont[], labels?: Dictionary) {
     this.#canvas = canvas;
     this.#renderer = new Renderer(canvas, { mostScale: isPhone ? 4 : 12, fonts, rom, labels });
-    this.#decoder = new Decoder(new ArtReader(rom));
+    const art = new ArtReader(rom);
+    this.#decoder = new Decoder(art);
+    this.#turn = new FieldTurn();
     this.#play = feed(rom, sound);
     this.#socket = new WebSocket(address);
     this.#socket.binaryType = "arraybuffer";
     this.#socket.onopen = () => this.send({ type: "online" });
-    let resetDisplay = false;
     let tables: Tables | undefined;
     this.#socket.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
       if (typeof data !== "string") {
         if (this.#socket.readyState !== WebSocket.OPEN) return;
-        try {
-          return this.#receive(new Uint8Array(data));
-        } catch (error) {
-          if (new URL(address).searchParams.get("poses") !== "1") throw error;
-          // A fresh worker and plain stream discard both sides of the
-          // delta history. Don't retry a failing local decoder forever.
-          resetDisplay = true;
-          this.#socket.close(4010, "Reset display");
-          return;
-        }
+        return this.#receive(new Uint8Array(data));
       }
       const event: SocialEvent = JSON.parse(data);
       if (event.type === "treasure") {
@@ -172,7 +164,7 @@ class Game {
     const heartbeat = setInterval(() => this.send({ type: "heartbeat" }), 4000);
     this.#socket.onclose = ({ code, reason }) => {
       clearInterval(heartbeat);
-      page.postMessage({ type: "closed", code: resetDisplay ? 4010 : code, reason });
+      page.postMessage({ type: "closed", code, reason });
     };
     requestAnimationFrame(this.#draw);
   }

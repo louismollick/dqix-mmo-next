@@ -6,7 +6,7 @@
  *
  *   message: number of the frame, number of the last input the game has seen
  *            [region + 1][word][words][art or register/sprite data], then 0
- *            3D format, optional local pose span, changed meshes, drawing changes
+ *            3D format, changed meshes, drawing changes
  *            Ghost count, then each Hero’s drawing changes, meshes and textures
  *            the Extras that changed, as JSON; or nothing
  */
@@ -23,7 +23,9 @@ import {
   expandedScene,
   MODEL_CONFIG,
 } from "./commands.ts";
-import { type Ghost, PALETTES, type ProjectedGhost, reproject } from "./ghost.ts";
+import { type Ghost, PALETTES, type ProjectedGhost } from "./ghost.ts";
+import { type Drawing, ModelResources } from "./model/drawing.ts";
+import { MODEL } from "./model.ts";
 import type { MovieCue } from "./movies.ts";
 import {
   COMMAND_WORDS,
@@ -34,7 +36,6 @@ import {
   REGIONS,
   type Scene,
 } from "./picture.ts";
-import { expand, posed } from "./pose.ts";
 
 // Only the fixed display controls and sprite attributes carry direct words.
 // All palette, tile and texture memory (including Ghosts) needs art references.
@@ -46,12 +47,10 @@ const PIECE = 8;
 const KEPT = 600;
 const MAX_GHOSTS = 99;
 
-// Zero keeps the current picture. Only negotiated local streams may set
-// LOCAL (start and length in compact words) or use sparse argument changes.
+// Zero keeps the current picture.
 const PLANES = 1,
   SIGNED = 2,
-  SPARSE = 4,
-  LOCAL = 8;
+  SPARSE = 4;
 
 type Extras = {
   // Guests enter one at a time. Null retains a model at the same slot.
@@ -76,7 +75,6 @@ export type Shown = {
   /** The 3D commands, and a number that changes with every new 3D picture. */
   drawing: Uint32Array;
   drawingNumber: number;
-  pose?: () => Uint32Array | undefined;
   scene: Scene;
   movie: Movie | null;
 };
@@ -118,10 +116,10 @@ function* drawn(drawing: Uint32Array, begin = 0, end = 0, commands?: Command[]):
     const op = header & 255;
     const kind = op > DRAW_FROM_MEMORY ? COMMANDS[op] : undefined;
     const count = op === (MODEL_CONFIG & 255) ? configArgs(drawing, i - 1) : header >>> 8;
-    const expected = op === DRAW_FROM_MEMORY ? 2 : (kind?.args ?? COMMAND_WORDS[op]);
+    const expected = op === MODEL ? count : op === DRAW_FROM_MEMORY ? 2 : (kind?.args ?? COMMAND_WORDS[op]);
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
     if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
-      throw Error("Local pose splits a command");
+      throw Error("Drawing range splits a command");
     if (kind) {
       const size = kind.size(drawing, i - 1);
       expanded += size - count - 1;
@@ -146,15 +144,14 @@ export function decodeDrawing(raw: Uint32Array, begin = 0, end = 0) {
 export function writeModel(
   out: Writer,
   art: ArtIndex,
-  { drawing: full, pose, lists, textures, source }: ProjectedGhost,
+  { drawing, lists, textures, source }: ProjectedGhost,
   old?: Ghost,
   compact = false,
 ) {
-  for (const [id, size] of drawn(full)) {
+  for (const [id, size] of drawn(drawing)) {
     if (!size || lists.get(id)?.length !== size) throw new Error("Invalid Ghost mesh");
   }
-  const previous = old?.pose ?? old?.drawing;
-  const drawing = pose ?? full;
+  const previous = old?.drawing;
   if (previous && drawing.length === previous.length && next(drawing, previous, 0) === drawing.length)
     out.number(0);
   else {
@@ -318,30 +315,21 @@ export class Encoder {
     if (drawingNumber === this.#drawingNumber) out.number(0);
     else {
       this.#drawingNumber = drawingNumber;
-      const span = scene.hero;
-      const pose = this.local && span && "pose" in shown ? shown.pose?.() : undefined;
-      const raw = pose && span ? replace(drawing, span[0], span[1], pose) : drawing;
-      const patch = this.#sparse?.encode(this.#drawing, raw);
+      const patch = this.#sparse?.encode(this.#drawing, drawing);
       const format = patch ? SPARSE : this.compact ? SIGNED : PLANES;
-      out.number(format | (pose ? LOCAL : 0));
-      if (pose && span) {
-        out.number(span[0]);
-        out.number(pose.length);
-      }
+      out.number(format);
       this.#encodeLists("lists" in shown ? shown.lists : shown.memory, drawing, !!patch);
       if (patch) out.data(patch);
-      else writeChanges(out, compare(this.#drawing, raw), this.compact);
-      this.#drawing = raw === drawing ? drawing.slice() : raw;
+      else writeChanges(out, compare(this.#drawing, drawing), this.compact);
+      this.#drawing = drawing.slice();
     }
 
     if (ghosts.length > MAX_GHOSTS) throw new Error("Too many field actors");
-    // A fallback drawing may be shared by plain and compact streams.
     const mode = this.compact ? "compact" : "plain";
     // Keep the mode in the low bit so a larger crowd can use a second byte.
     out.number(ghosts.length * 2 + Number(this.compact));
     ghosts.forEach((ghost, i) => {
       const previous = this.#ghosts[i];
-      if (this.compact) out.number(previous?.pose ? 2 : previous ? 1 : 0);
       if (ghost === previous) {
         // This viewer already received this exact immutable snapshot.
         out.number(0); // drawing
@@ -426,12 +414,14 @@ export class Encoder {
 }
 
 /** What a client learns from a message. */
+export type DisplayGhost = Ghost & Drawing;
 export type Update = {
   frame: number;
   /** The number of the last input the game had seen. */
   input: number;
-  ghosts: Ghost[];
-  guests: Ghost[];
+  models: Drawing["models"];
+  ghosts: DisplayGhost[];
+  guests: DisplayGhost[];
   memory: { address: number; data: Uint8Array<ArrayBuffer> }[];
   /** The same array as before while the game has no new 3D picture. */
   drawing: Uint32Array;
@@ -441,8 +431,21 @@ export type Update = {
   sound: SoundMessage[];
 };
 
-// Even a plain model can have a compact configuration in its delta history.
-type ModelState = { raw: Uint32Array; model: Ghost };
+// A field Hero supplies placement, lighting and models. Substitute only
+// the viewer's camera before evaluating the joints and their skin matrices.
+function inCamera(raw: Uint32Array, camera: Uint32Array) {
+  if (camera[0] !== MODEL_CONFIG || raw[0] !== MODEL_CONFIG) throw Error("Missing field camera");
+  const result = raw.slice();
+  for (let at = 0; at < raw.length; ) {
+    const header = raw[at] ?? 0;
+    if (header === MODEL_CONFIG) {
+      configArgs(raw, at);
+      result.set(camera.subarray(1, 30), at + 1);
+    }
+    at += (header >>> 8) + 1;
+  }
+  return result;
+}
 
 /** The client's side: one for each connection. Every message must go through it, in order. */
 export class Decoder {
@@ -452,16 +455,20 @@ export class Decoder {
   // rendering, portraits and Ghost projection.
   #raw = new Uint32Array(0);
   #commands: Command[] = [];
+  readonly #resources: ModelResources;
+  #models: Drawing["models"] = new Map();
   #drawing: Uint32Array = new Uint32Array(0);
-  #ghosts: ModelState[] = [];
-  #projected: Ghost[] = [];
+  readonly #actors: ModelResources[] = [];
+  #ghosts: Ghost[] = [];
+  #projected: DisplayGhost[] = [];
   #camera?: Uint32Array;
-  #guests: Ghost[] = [];
+  #guests: DisplayGhost[] = [];
   #scene: Scene = { overlays: [], map: "", place: 0 };
   #movie: Movie | null = null;
 
   constructor(art: ArtReader) {
     this.#art = art;
+    this.#resources = new ModelResources(art);
   }
 
   decode(message: Uint8Array): Update {
@@ -485,15 +492,9 @@ export class Decoder {
         data: isArt(start) ? this.#art.read(from, bytes, address) : Uint8Array.from(from.data(bytes)),
       });
     }
-    const format = from.number();
-    const local = !!(format & LOCAL);
-    let begin = 0,
-      end = 0;
-    if (format) {
-      const kind = format & ~LOCAL;
-      if (format !== PLANES && kind !== SIGNED && kind !== SPARSE) throw Error("Unknown drawing format");
-      begin = local ? from.number() : 0;
-      const size = local ? from.number() : 0;
+    const kind = from.number();
+    if (kind) {
+      if (kind !== PLANES && kind !== SIGNED && kind !== SPARSE) throw Error("Unknown drawing format");
       for (let address = from.number(); address; address = from.number())
         this.#lists.set(address, this.#art.mesh(from, from.number() * 4));
       const raw =
@@ -501,13 +502,8 @@ export class Decoder {
           ? patch(this.#raw, from)
           : apply(this.#raw, readChanges(from, from.number(), kind === SIGNED));
       this.#raw = raw;
-      if (local) {
-        if (!size || begin + size > raw.length) throw Error("Invalid local pose span");
-        const full = expand(this.#art.rom, raw.subarray(begin, begin + size));
-        end = begin + full.length;
-        this.#drawing = replace(raw, begin, begin + size, full);
-      } else this.#drawing = raw;
-      const decoded = decodeDrawing(this.#drawing, begin, end);
+      const decoded = decodeDrawing(raw);
+      this.#models = this.#resources.resolve(decoded.drawing);
       this.#drawing = decoded.drawing;
       this.#commands = decoded.commands;
       this.#lists.use(decoded.lists);
@@ -517,37 +513,28 @@ export class Decoder {
     const compact = !!(header & 1);
     const count = header >>> 1;
     if (count > MAX_GHOSTS) throw Error("Too many field actors");
-    this.#ghosts = Array.from({ length: count }, (_, i) => {
-      const old = previous[i];
-      if (compact && from.number() !== (old?.model.pose ? 2 : old ? 1 : 0)) throw Error("Lost pose history");
-      return this.#model(from, old, compact);
-    });
+    this.#ghosts = Array.from({ length: count }, (_, i) => this.#model(from, previous[i], compact));
     const extras: Extras = from.isDone ? {} : JSON.parse(from.text());
     if (extras.guestModels) this.#guests = this.readGuests(extras.guestModels, this.#guests);
     if (extras.scene) this.#scene = extras.scene;
     if (extras.movie !== undefined) this.#movie = extras.movie && this.#art.movies.resolve(extras.movie);
-    // Keep source poses for the next delta. Only the displayed copy uses
-    // this viewer's camera, which can move even while a Ghost stands still.
-    if (local && (this.#scene.hero?.[0] !== begin || this.#scene.hero[1] !== end))
-      throw Error("Local pose outside Hero");
     const scene = expandedScene(this.#scene, this.#commands);
-    const hero = scene.hero;
-    if (hero && this.#ghosts.length) {
-      const camera = this.#drawing.subarray(...hero);
-      this.#projected = this.#ghosts.map((state, i) => {
-        const { model } = state;
-        const cached = this.#projected[i];
-        if (cached && previous[i] === state && this.#camera === this.#drawing) return cached;
-        return { ...model, drawing: reproject(camera, model.drawing) };
-      });
-      this.#camera = this.#drawing;
-    } else this.#projected = this.#ghosts.map((s) => s.model);
+    const camera = this.#scene.hero && this.#raw.subarray(...this.#scene.hero);
+    this.#actors.length = this.#ghosts.length;
+    this.#projected = this.#ghosts.map((model, i) => {
+      const cached = this.#projected[i];
+      if (cached && previous[i] === model && this.#camera === this.#raw) return cached;
+      this.#actors[i] ??= new ModelResources(this.#art);
+      return this.#display(model, this.#actors[i], camera);
+    });
+    this.#camera = this.#raw;
     return {
       frame,
       input,
       memory,
       drawing: this.#drawing,
       lists: this.#lists.all(),
+      models: this.#models,
       ghosts: this.#projected,
       guests: this.#guests,
       scene,
@@ -557,34 +544,36 @@ export class Decoder {
   }
 
   /** A packed picture has all guests. Live changes can retain individual slots. */
-  readGuests(packets: readonly (string | null)[], previous: readonly Ghost[] = []) {
+  readGuests(packets: readonly (string | null)[], previous: readonly DisplayGhost[] = []) {
     if (!Array.isArray(packets) || packets.length > 30) throw new Error("Invalid inn guest list");
     return packets.map((packet, i) => {
       const old = previous[i];
       if (packet === null && old) return old;
       if (typeof packet !== "string") throw new Error("Missing inn guest model");
       const reader = new Reader(Uint8Array.from(atob(packet), (c) => c.charCodeAt(0)));
-      const { model } = this.#model(reader);
+      const model = this.#model(reader);
       if (!reader.isDone) throw new Error("Invalid inn guest model");
-      return model;
+      return this.#display(model, new ModelResources(this.#art));
     });
   }
 
-  #model(from: Reader, state?: ModelState, allowPose = false): ModelState {
-    const old = state?.model;
+  #model(from: Reader, old?: Ghost, compact = false): Ghost {
     const size = from.number();
-    const previous = state?.raw ?? new Uint32Array();
-    const raw = size ? apply(previous, readChanges(from, size, allowPose)) : previous;
+    const previous = old?.drawing ?? new Uint32Array();
+    const drawing = size ? apply(previous, readChanges(from, size, compact)) : previous;
     const lists = this.#assets(from, old?.lists, true);
     const textures = this.#assets(from, old?.textures, false);
-    if (state && !size && lists === old?.lists && textures === old.textures) return state;
-    const pose = allowPose && posed(raw) ? raw : undefined;
-    const full = pose ? expand(this.#art.rom, pose) : raw;
+    if (old && !size && lists === old.lists && textures === old.textures) return old;
+    return { drawing, lists, textures };
+  }
+
+  #display(model: Ghost, resources: ModelResources, camera?: Uint32Array): DisplayGhost {
+    const raw = camera ? inCamera(model.drawing, camera) : model.drawing;
     const commands: Command[] = [];
-    for (const [id, bytes] of drawn(full, 0, full.length, commands))
-      if (!bytes || lists.get(id)?.length !== bytes) throw new Error("Missing model mesh");
-    const drawing = expandCommands(full, commands);
-    return { raw, model: { drawing, lists, textures, ...(pose && { pose }) } };
+    for (const [id, bytes] of drawn(raw, 0, raw.length, commands))
+      if (!bytes || model.lists.get(id)?.length !== bytes) throw new Error("Missing model mesh");
+    const drawing = expandCommands(raw, commands);
+    return { ...model, drawing, models: resources.resolve(drawing) };
   }
 
   // Older pictures may still be waiting to be drawn. Never edit their maps.
@@ -614,17 +603,6 @@ function asWords(bytes: Uint8Array) {
     : new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
 }
 
-function replace(drawing: Uint32Array, begin: number, end: number, part: Uint32Array) {
-  const size = drawing.length - (end - begin) + part.length;
-  if (begin < 0 || begin >= end || end > drawing.length || size > MAX_DRAWING)
-    throw Error("Invalid local pose span");
-  const result = new Uint32Array(size);
-  result.set(drawing.subarray(0, begin));
-  result.set(part, begin);
-  result.set(drawing.subarray(end), begin + part.length);
-  return result;
-}
-
 // When headers and mesh references stay in place, send just the arguments
 // that changed. Each record is a positive gap in words from the last header
 // (initially -1), a bit per argument, then signed deltas. A zero gap ends it.
@@ -641,7 +619,7 @@ class Sparse {
     let last = -1;
     for (let at = 0; at < now.length; ) {
       const head = now[at] ?? 0;
-      if (head !== old[at]) return;
+      if (head !== old[at] || (head & 255) === MODEL) return;
       const count = head >>> 8;
       let mask = 0;
       for (let j = 0; j < count; j++) if (now[at + 1 + j] !== old[at + 1 + j]) mask |= 1 << j;

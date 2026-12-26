@@ -9,13 +9,12 @@ const { DQIX_ROM = "" } = process.env;
 const program = DQIX_ROM ? loadProgram(DQIX_ROM, "") : null;
 const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "StartGeometry");
 
-// Feed the same packed lists as a short mesh, outside the test model's memory.
 function drawList(c: Console) {
-  const chip = c.game as typeof c.game & { SubmitDrawList(at: number, bytes: number): void };
-  const words = new Uint32Array(c.memory.buffer, 0x02310000, 33);
-  return (commands: number, ...args: number[]) => {
-    words.set([commands, ...args]);
-    chip.SubmitDrawList(words.byteOffset, (args.length + 1) * 4);
+  const chip = c.game as typeof c.game & { _Z18SubmitModelCommandjPKv(command: number, at: number): void };
+  const words = new Uint32Array(c.memory.buffer, 0x02310000, 32);
+  return (command: number, ...args: number[]) => {
+    words.set(args);
+    chip._Z18SubmitModelCommandjPKv(command, words.byteOffset);
   };
 }
 
@@ -26,7 +25,6 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   const chip = c.game as typeof c.game & {
     DrawGlyphQuad_020417b0(slot: number, colour: number, bounds: number, alpha: number): void;
     _Z32Nitro3D_GetCurrentPosDirMatricesP9Matrix4x3P9Matrix3x3(position: number, direction: number): void;
-    ResolveBone(slot: number, bind: number, result: number): void;
     DrawWindowFrame_0202f404(frame: number, border: number, pass: number): void;
     StartGeometry(): void;
     GeometrySeedBits(): number;
@@ -74,31 +72,8 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   send(0x14, 0);
   read();
   expect([...clip.slice(12)]).toEqual([0, 0, 0, one]);
-  // Compare direct bone reads with the former restore/multiply/readback
-  // sequence. A bind transform must not replace the live matrices.
-  const bind = out + 256,
-    resolved = out + 384;
+  const resolved = out + 384;
   const pos = [0, one, 0, -one, 5, 0, 0, 0, one, -100, 200, 300];
-  const normal = [one, 7, -3, 5, one, 2, -1, 0, -one];
-  new Int32Array(c.memory.buffer, bind, 21).set([...pos, ...normal]);
-  send(0x17, one, 17, -31, -42, -one, 2, 3, 9, one, 700, -107, 3);
-  send(0x1b, one - 20, -one, one + 13);
-  send(0x13, 7);
-  send(0x15);
-  chip.ResolveBone(7, bind, resolved);
-  read();
-  expect([...clip]).toEqual([one, 0, 0, 0, 0, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one]);
-  expect([...direction]).toEqual([one, 0, 0, 0, one, 0, 0, 0, one]);
-  send(0x14, 7);
-  send(0x10, 1);
-  send(0x19, ...pos);
-  read();
-  expect(new Int32Array(c.memory.buffer, resolved, 16)).toEqual(clip);
-  send(0x10, 2);
-  send(0x1a, ...normal);
-  read();
-  expect(new Int32Array(c.memory.buffer, resolved + 64, 9)).toEqual(direction);
-  send(0x15);
   // Only the left edge is loaded. It stretches by (38 - 8) / 6 = 5,
   // then flips its 8-pixel tile inside the saved placement.
   const frame = out + 256,
@@ -185,39 +160,12 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   expect([...new Int32Array(c.memory.buffer, resolved + 48, 9)]).toEqual(pos.slice(0, 9));
   read();
   expect(clip[4]).toBe(-6 * one);
-  // Zero padding between operations, including an operation with no arguments.
-  send(0x1c001510, 2, 1, 2, 3);
+  send(0x10, 2);
+  send(0x15);
+  send(0x1c, 1, 2, 3);
   read();
   expect([...clip.slice(12)]).toEqual([2, 2, 3, one]);
-  expect(() => send(0x1c, 1, 2)).toThrow("the game halted (6)");
   expect(() => send(0x2c, 1)).toThrow("the game halted (6)");
-});
-
-test.skipIf(!debug)("non-map geometry preserves immediate matrix reads and the DMA threshold", () => {
-  if (!program) throw Error("Missing debug program");
-  const c = new Console(program, { bootTime });
-  const chip = c.game as typeof c.game & {
-    StartGeometry(): void;
-    _Z26Nitro3Di_SendRawDataToFifoPKjj(at: number, bytes: number): void;
-    func_020c54fc(out: number): number;
-    gDrawing: WebAssembly.Global<"i32">;
-  };
-  chip.StartGeometry();
-  const address = 0x02300000;
-  const list = new Uint32Array(c.memory.buffer, address, 64);
-  list.fill(0);
-  list.set([0x1c, 1, 2, 3]);
-  const drawing = c.view.getUint32(chip.gDrawing.value, true);
-  const length = () => c.view.getUint32(drawing, true);
-  const begin = length();
-  chip._Z26Nitro3Di_SendRawDataToFifoPKjj(address, 16);
-  const clip = address + 256;
-  expect(chip.func_020c54fc(clip)).toBe(0);
-  expect([...new Int32Array(c.memory.buffer, clip + 48, 4)]).toEqual([1, 2, 3, 4096]);
-  list.fill(0);
-  chip._Z26Nitro3Di_SendRawDataToFifoPKjj(address, 256);
-  const words = new Uint32Array(c.memory.buffer, drawing + 4 + 4 * begin, length() - begin);
-  expect([...words]).toEqual([0x31c, 1, 2, 3, 0x2f0, address, 256]);
 });
 
 test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the next buffer", () => {
@@ -225,19 +173,16 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   const c = new Console(program, { bootTime });
   const send = drawList(c);
   const chip = c.game as typeof c.game & {
-    BeginHero(body: number, cloth: number): void;
+    BeginHero(): void;
     EndHero(drawn: number): void;
     SubmitModelConfig(config: number): void;
-    SubmitJoint(model: number, joint: number, mode: number): void;
-    SubmitSkin(model: number, normal: number, position: number, slot: number): void;
+    ApplyJoint(joint: number, mode: number): void;
     func_020c54fc(out: number): number;
     func_020c552c(out: number): number;
   };
   const at = 0x02300000;
   const config = new Int32Array(c.memory.buffer, at, 63);
-  const model = at + 256,
-    body = at + 512,
-    joint = at + 768;
+  const joint = at + 768;
   const one = 4096,
     identity = [one, 0, 0, 0, one, 0, 0, 0, one];
   config.fill(0);
@@ -245,9 +190,6 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   config.set([...identity, 2, 3, 4], 19);
   config.set([...identity, 5, 6, 7], 47);
   config.set([2 * one, one, one], 59);
-  c.memory.fill(0, body, body + 128);
-  c.view.setUint32(body + 4, model, true);
-  c.view.setUint32(body + 16, body + 32, true);
   c.view.setUint32(joint, 0x19, true);
   new Int32Array(c.memory.buffer, joint + 40, 12).set([...identity, 9, 10, 11]);
   const read = () => {
@@ -258,14 +200,12 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   const swap = () => send(0x50, 0);
   chip.SubmitModelConfig(at);
   expect([...read().slice(12)]).toEqual([7, 9, 11, one, ...identity]);
-  chip.BeginHero(body, 0);
+  chip.BeginHero();
   chip.SubmitModelConfig(at);
-  chip.SubmitJoint(model, joint, 0);
+  chip.ApplyJoint(joint, 0);
   expect([...read().slice(12)]).toEqual([25, 19, 22, one, ...identity]);
-  chip.SubmitSkin(model, at + 19 * 4, at + 47 * 4, 7);
-  expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
   chip.EndHero(1);
-  chip.BeginHero(body, 0);
+  chip.BeginHero();
   chip.SubmitModelConfig(at);
   chip.EndHero(1);
   // A new placement can share the setup, a changed light cannot.
@@ -277,27 +217,24 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   swap();
   const drawn = () => c.view.getUint32(chip.gDrawn.value, true);
   const header = (i: number) => c.view.getUint32(drawn() + 4 + 4 * i, true);
-  expect(header(242)).toBe(0xfe);
-  expect(header(262)).toBe(0x10f4);
-  // The skin now owns its surrounding projection and bone store commands.
-  // Two setups, a joint and the complete 43-word blend precede the second Hero.
-  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([180, 242]);
-  send(0x14, 7); // Restore the blended bone after another model.
-  expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
+  expect(header(186)).toBe(0xfe);
+  expect(header(206)).toBe(0x10f4);
+  // A joint read writes no words to either Hero's command span.
+  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([124, 186]);
   chip.SubmitModelConfig(at);
   swap();
-  expect(header(2)).toBe(0x10f4);
+  expect(header(0)).toBe(0x10f4);
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
 });
 
-test.skipIf(!debug)("joint scale modes preserve submitted words and live clip and direction matrices", () => {
+test.skipIf(!debug)("joint scale modes preserve live clip and direction matrices", () => {
   if (!program) throw Error("Missing debug program");
   const c = new Console(program, { bootTime });
   const send = drawList(c);
   const chip = c.game as typeof c.game & {
     gDrawing: WebAssembly.Global;
     StartGeometry(): void;
-    SubmitJoint(model: number, joint: number, mode: number): void;
+    ApplyJoint(joint: number, mode: number): void;
     func_020c54fc(out: number): number;
     func_020c552c(out: number): number;
   };
@@ -318,68 +255,14 @@ test.skipIf(!debug)("joint scale modes preserve submitted words and live clip an
       send(0x15);
       data[0] = flags;
       const before = end();
-      chip.SubmitJoint(joint + 256, joint, mode);
+      chip.ApplyJoint(joint, mode);
       chip.func_020c54fc(joint + 128);
       chip.func_020c552c(joint + 192);
-      hash.update(c.memory.subarray(before, end()));
+      expect(end()).toBe(before);
       hash.update(c.memory.subarray(joint + 128, joint + 228));
     }
-  // Recorded using the three separate FIFO routines before retiring their dispatch table.
-  expect(hash.digest("hex")).toBe("e1812b1c8c24ed14f665cac88f92c5439e6ffe06efc86e84ef7730ac4bf4f033");
-});
-
-test.skipIf(!debug)("billboards preserve the saved projection and the next bone read", () => {
-  if (!program) throw Error("Missing debug program");
-  const c = new Console(program, { bootTime });
-  const send = drawList(c);
-  const chip = c.game as typeof c.game & {
-    StartGeometry(): void;
-    gDrawing: WebAssembly.Global;
-    func_020e2fdc(handler: number): void;
-    func_020c54fc(clip: number): number;
-    func_020c552c(normal: number): number;
-  };
-  const handler = 0x02300000,
-    context = handler + 256,
-    model = context + 256,
-    result = model + 256;
-  c.memory.fill(0, handler, result + 100);
-  c.view.setUint32(handler + 4, context, true);
-  c.view.setUint32(context + 4, model, true);
-  chip.StartGeometry();
-  const one = 4096;
-  send(0x10, 0);
-  send(0x1b, 2 * one, one, one);
-  send(0x10, 2);
-  send(0x17, 0, -one, 0, 2 * one, 0, 0, 0, 0, 3 * one, 7, -4, 42);
-  const draw = c.view.getUint32(chip.gDrawing.value, true);
-  const start = c.view.getUint32(draw, true);
-  chip.func_020e2fdc(handler);
-  const words = new Uint32Array(c.memory.buffer, draw + 4 + 4 * start, c.view.getUint32(draw, true) - start);
-  expect(words.length).toBe(8);
-  const matrix = [one, 0, 0, 0, 2 * one, 0, 0, 0, 3 * one, 7, -4, 42];
-  expect(decodeDrawing(words).drawing).toEqual(
-    Uint32Array.of(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2, 0xc17, ...matrix, 0x31b, one, one, one),
-  );
-  expect(c.view.getUint32(handler + 8, true)).toBe(0x40);
-  send(0x10, 0);
-  send(0x15);
-  send(0x14, 1);
-  chip.func_020c54fc(result);
-  chip.func_020c552c(result + 64);
-  // biome-ignore format: matrix rows
-  expect([...new Int32Array(c.memory.buffer, result, 16)]).toEqual([
-    2 * one, 0, 0, 0,
-    0, 2 * one, 0, 0,
-    0, 0, 3 * one, 0,
-    14, -4, 42, one,
-  ]);
-  expect([...new Int32Array(c.memory.buffer, result + 64, 9)]).toEqual(matrix.slice(0, 9));
-  c.view.setUint32(handler + 8, 0x100, true);
-  const end = c.view.getUint32(draw, true);
-  chip.func_020e2fdc(handler);
-  expect(c.view.getUint32(draw, true)).toBe(end);
-  expect(c.view.getUint32(handler + 8, true)).toBe(0x140);
+  // Live matrices recorded from the original server before removing the drawing words.
+  expect(hash.digest("hex")).toBe("e2691a08fe6c461e2ba45bc0dee4cd3224bd418cde143d8c595a98d750b00b1d");
 });
 
 test.skipIf(!debug)("sky fades follow the horizon across the midpoint and past the screen", () => {
