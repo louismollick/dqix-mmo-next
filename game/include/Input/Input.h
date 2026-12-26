@@ -1,11 +1,16 @@
 #pragma once
 
-#include "../NitroSDK/TouchScreen.h"
+#include <std_library_functions.h>
+
+struct TouchScreenSample
+{
+    unsigned short x, y, isHeld, missingCoordFlags;
+};
 
 // Input notation:
 // - 'held': the key is currently being held down, or the stylus is currently
 //   making physical contact with the screen, and it has been this way for some
-//   number of frmaes;
+//   number of frames;
 // - 'pressed': you just pressed the key/screen now, it wasn't held down last frame
 //   but this frame it is
 // - 'released': you just released the key/screen now, it was held down last frame
@@ -100,7 +105,8 @@ public:
     TouchScreenSample sampleBuffer_[4];
     // first two args are x and y coords
     TouchScreenSample currentReading_;
-    TouchScreenCalibration calibration_;
+    unsigned int sampleIndex_;
+    unsigned int reserved_; // preserve offsets read by the overlays
     int pressX_;
     int pressY_;
     int prevX_;

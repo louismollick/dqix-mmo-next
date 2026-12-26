@@ -93,6 +93,8 @@ static void writeClock()
 
 // ---- buttons and touch
 
+void SampleTouch();
+
 /** A frame starts: the buttons and the pen as they are now. */
 void ReadInput()
 {
@@ -101,12 +103,12 @@ void ReadInput()
     SHARED(unsigned short, 0x027fffa8) = ~(gInput.buttons >> 10) << 10 & 0x2c00;
     PassSoundAlarms();
     if (!gHost.isTouchSampled) return;
-    // The panel's own units; the calibration in StartGame turns them back into pixels.
+    SampleTouch();
+    // The random seed includes the last raw touch word, even after a fade.
     unsigned int sample = gInput.isTouched ? (gInput.touchX * 16) | (0x200 + gInput.touchY * 16) << 12 | 1 << 24 : 3 << 25;
     // Two halves: the word starts on a halfword boundary.
     SHARED(unsigned short, 0x027fffaa) = sample;
     SHARED(unsigned short, 0x027fffac) = sample >> 16;
-    Reply(TOUCH, 0x1000);
 }
 
 // ---- the save chip
@@ -142,11 +144,11 @@ extern "C" int func_020d0fc4(CardReadManager* manager, int command, int /*retrie
 
 IPCResult SendCommandToArm7(int channel, int argument, bool /*flag*/)
 {
-    // Touch and power requests are several words: bit 25 on the first, which
+    // Power requests are several words: bit 25 on the first, which
     // holds the command, and bit 24 on the last.
     static unsigned int multiWordCommand[32];
     unsigned int command = (argument & 0x7f00) >> 8;
-    if (channel == TOUCH || channel == POWER)
+    if (channel == POWER)
     {
         if (argument & 0x02000000) multiWordCommand[channel] = command;
         command = multiWordCommand[channel];
@@ -157,11 +159,6 @@ IPCResult SendCommandToArm7(int channel, int argument, bool /*flag*/)
     case CLOCK:
         writeClock();
         Reply(CLOCK, command << 8);
-        break;
-    case TOUCH:
-        if (command == 1) gHost.isTouchSampled = true;
-        if (command == 2) gHost.isTouchSampled = false;
-        Reply(TOUCH, 0x01000000 | command << 8);
         break;
     case POWER:
         Reply(POWER, command << 8);
