@@ -71,7 +71,7 @@ function textureKey(sets: Sets, image: number, palette: number) {
 }
 
 /** The dots as red, green, blue, alpha bytes, row by row. */
-export function decodeTexture(sets: Sets, image: number, palette: number): Uint32Array<ArrayBuffer> {
+function decodeTexture(sets: Sets, image: number, palette: number): Uint32Array<ArrayBuffer> {
   const format = formatOf(image);
   const width = widthOf(image);
   const count = width * heightOf(image);

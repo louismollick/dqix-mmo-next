@@ -333,7 +333,7 @@ static bool sameSetup(const Nitro3DRenderConfig* config)
 
 // Keep the game-visible matrix state, including direction before scale.
 // The browser supplies the fixed mode changes and light register commands.
-// Group parameters in chunks of at most 32 for sparse drawing deltas.
+// Separate headers let the encoder send signed parameter changes for just the affected commands.
 extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
 {
     if (sameSetup(config)) write(0xfe);

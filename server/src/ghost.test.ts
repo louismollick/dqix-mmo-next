@@ -2,16 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
-import {
-  BITS,
-  COLOURS,
-  formatOf,
-  heightOf,
-  PALETTES,
-  texturePaletteSlots,
-  textureSlots,
-  widthOf,
-} from "@dqix/wire/ghost";
+import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
 import { MODEL } from "@dqix/wire/model";
 import { type Drawing, ModelResources } from "@dqix/wire/model/drawing";
 import { REGIONS } from "@dqix/wire/picture";
@@ -23,6 +14,7 @@ import { BUTTONS, Console, loadProgram } from "./console.ts";
 import { FieldModels, fieldHero } from "./ghost.ts";
 import { shownBy, takePicture } from "./picture.ts";
 import { crc32, SLOT } from "./save.ts";
+import { texturePaletteSlots, textureSlots } from "./textures.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
 const withSaves = test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES);
@@ -108,7 +100,6 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     expect(update.memory).toEqual([]);
     // Physical addresses and source spans are private to the encoder.
     expect(sent[0]?.textures.length).toBeGreaterThan(0);
-    expect(sent[0]?.lists.size).toBe(0);
     expect(update.ghosts[0]?.models.size).toBeGreaterThan(0);
     expect(update.ghosts[0]?.textures.map(({ bytes, glyphs, ...name }) => name)).toEqual([
       ...(sent[0]?.textures ?? []),
@@ -154,19 +145,19 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const span = other.game.DrawnHero();
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
-  function display(raw: Uint32Array, lists: Map<number, Uint8Array>) {
+  function display(raw: Uint32Array) {
     const { drawing } = decodeDrawing(raw);
-    return { drawing, lists, models: new ModelResources(new ArtReader(program.rom)).resolve(drawing) };
+    return { drawing, models: new ModelResources(new ArtReader(program.rom)).resolve(drawing) };
   }
-  const original = display(source.drawing.subarray(begin, end), source.lists);
+  const original = display(source.drawing.subarray(begin, end));
   const native = projected(original);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
-  expect(native.vertexCount).not.toBe(projected(display(reverse.drawing, reverse.lists)).vertexCount);
+  expect(native.vertexCount).not.toBe(projected(display(reverse.drawing)).vertexCount);
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
-  const local = display(takePicture(viewer).drawing.subarray(localStart), new Map());
+  const local = display(takePicture(viewer).drawing.subarray(localStart));
   const dx =
     ((((local.drawing[31] ?? 0) | 0) - ((original.drawing[31] ?? 0) | 0)) * (original.drawing[3] ?? 0)) /
     4096;
@@ -274,7 +265,6 @@ withSaves("field Heroes use the same commands across movement, camera turns, men
         drawingNumber: -2,
         memory,
         drawing: shown.drawing,
-        lists: new Map(),
         scene: shown.scene,
         movie: null,
       },

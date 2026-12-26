@@ -16,8 +16,7 @@ export class GhostModel {
 
   show(ghost: Ghost) {
     if (ghost === this.previous) return false;
-    if (ghost.drawing !== this.previous?.drawing || ghost.lists !== this.previous.lists)
-      this.geometry.run(ghost);
+    if (ghost.drawing !== this.previous?.drawing) this.geometry.run(ghost);
     this.textures.bind(ghost.textures);
     this.previous = ghost;
     return true;

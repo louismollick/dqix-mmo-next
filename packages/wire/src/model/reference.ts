@@ -1,10 +1,11 @@
 /** Only the story and model tests compare against a command stream. */
-import { TEXTURE_TRANSFORM } from "../commands.ts";
 import { MODEL, type ModelRecord } from "../model.ts";
-import { COMMAND_WORDS, DRAW_FROM_MEMORY, MAX_DRAWING, type Scene } from "../picture.ts";
+import { COMMAND_WORDS, MAX_DRAWING, type Scene } from "../picture.ts";
 import type { Drawing, ModelDraw } from "./drawing.ts";
 import { get } from "./joints.ts";
 import { ModelPlayer } from "./player.ts";
+
+export const DRAW_FROM_MEMORY = 0xf0;
 
 class Words {
   readonly data = new Uint32Array(MAX_DRAWING);
@@ -54,7 +55,12 @@ export class ReferencePlayer extends ModelPlayer {
         },
         (m) => {
           out.emit(0x130, m.diffuse, 0x131, m.specular, 0x129, m.polygon, 0x12a, m.texture, 0x12b, m.palette);
-          if (m.transform) out.matrix(0x900 | TEXTURE_TRANSFORM, m.uv);
+          const matrix = m.textureMatrix;
+          if (matrix) {
+            out.emit(0x110, 3);
+            out.matrix(get(m.uv, 0) & 8 ? 0x1016 : 0x1018, matrix);
+            out.emit(0x110, 2);
+          }
         },
       );
       if (out.at > MAX_DRAWING) throw Error("Oversized model");
@@ -72,13 +78,12 @@ export class ModelDrawing {
   readonly #out = new Uint32Array(MAX_DRAWING);
   readonly #lists = new Map<number, Uint8Array>();
 
-  expand({ drawing: raw, models, scene, lists }: Drawing & { scene: Scene }) {
+  expand({ drawing: raw, models, scene }: Drawing & { scene: Scene }) {
     const out = this.#out;
     let from = 0,
       to = 0,
       begin = 0,
       end = 0;
-    for (const [id, bytes] of lists) this.#lists.set(id, bytes);
     for (let at = 0; at < raw.length; ) {
       if (at === scene.hero?.[0]) begin = to + at - from;
       if (at === scene.hero?.[1]) end = to + at - from;

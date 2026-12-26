@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { Rom } from "@dqix/rom/rom";
 import { rollGrotto, treasureTables } from "@dqix/rom/treasure";
 import { Accounts, openDatabase } from "../src/accounts.ts";
-import { announcement, readCollection, recordMaps, registry } from "../src/collection.ts";
+import { announcement, readCollection, recordProgress, registry } from "../src/collection.ts";
 import type { Console } from "../src/console.ts";
 import { Game } from "../src/game.ts";
 import { crc32, SLOT } from "../src/save.ts";
@@ -42,9 +42,9 @@ test("only an earlier unnamed map earns discovery, and a duplicate clear counts 
     expect(registry(db)[0]).toMatchObject({ discoverer: null, clears: 1 });
     const id = accounts.list(fresh.id)[0]?.id;
     if (!id) throw new Error("Missing Hero");
-    expect(recordMaps(db, id, save(entry(2)))).toMatchObject([{ discovery: true, clear: false }]);
+    expect(recordProgress(db, id, save(entry(2))).firsts).toMatchObject([{ discovery: true, clear: false }]);
     expect(registry(db)[0]).toMatchObject({ discoverer: "Ann", clears: 1 });
-    for (let i = 0; i < 2; i++) expect(recordMaps(db, id, save(entry(4)))).toEqual([]);
+    for (let i = 0; i < 2; i++) expect(recordProgress(db, id, save(entry(4))).firsts).toEqual([]);
     expect(registry(db)[0]).toMatchObject({ key: "g2-50", clears: 2, clearers: ["Ann", "Ann"] });
   } finally {
     db.close();
@@ -82,7 +82,7 @@ test("a failed frame publishes nothing and retrying the complete save earns both
     const firsts = game.advance({ buttons: 0 });
     expect(firsts).toMatchObject([{ hero, name: "Ann", discovery: true, clear: true }]);
     expect(game.advance({ buttons: 0 })).toBeUndefined();
-    expect(recordMaps(db, hero, complete)).toEqual([]);
+    expect(recordProgress(db, hero, complete).firsts).toEqual([]);
     expect(registry(db)[0]).toMatchObject({ discoverer: "Ann", clears: 1 });
   } finally {
     db.close();
@@ -95,13 +95,13 @@ test("a namesake copy beside an unnamed map gives no discovery and legacy clears
     const accounts = new Accounts(db);
     const id = accounts.create(accounts.provision().id)?.id;
     if (!id) throw new Error("Missing Hero");
-    expect(recordMaps(db, id, save(entry(1), entry(2), entry(1, 13, 0, 99)))).toEqual([]);
+    expect(recordProgress(db, id, save(entry(1), entry(2), entry(1, 13, 0, 99))).firsts).toEqual([]);
     const legacy = save(entry(4, 13, 0, 98), entry(4, 13, 0, 99));
-    expect(recordMaps(db, id, legacy)).toMatchObject([
+    expect(recordProgress(db, id, legacy).firsts).toMatchObject([
       { discovery: false, clear: true, map: { level: 98 } },
       { discovery: false, clear: true, map: { level: 99 } },
     ]);
-    expect(recordMaps(db, id, legacy)).toEqual([]);
+    expect(recordProgress(db, id, legacy).firsts).toEqual([]);
   } finally {
     db.close();
   }
@@ -160,9 +160,9 @@ test.skipIf(!DQIX_ROM)(
           entry(state, 13, 0, 89),
           entry(state, 13, 0, 90),
         );
-      recordMaps(db, id, maps(1));
+      recordProgress(db, id, maps(1));
       const publish = (save: Buffer) =>
-        recordMaps(db, id, save).flatMap((f) => announcement(tables, f) ?? []);
+        recordProgress(db, id, save).firsts.flatMap((f) => announcement(tables, f) ?? []);
       const notice = { type: "treasure", name: "Ann" } as const;
       const regular = { kind: "regular", quality: 248 } as const;
       // Level 99, level 93, and level 88 with a rare boss.

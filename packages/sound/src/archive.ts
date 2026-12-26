@@ -87,12 +87,9 @@ export class Archive {
     return Array.from({ length: count }, (_, id) => id).filter((id) => this.#record(kind, id) !== 0);
   }
 
-  /** The numbers the game knows songs by, those of its groups of effects, and those of its streams. */
+  /** The game's song and stream numbers. */
   get songs(): number[] {
     return this.#ids(SEQUENCES);
-  }
-  get effectGroups(): number[] {
-    return this.#ids(SEQUENCE_FILES);
   }
   get streams(): number[] {
     return this.#ids(STREAMS);

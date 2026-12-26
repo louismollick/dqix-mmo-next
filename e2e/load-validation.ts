@@ -48,9 +48,7 @@ export function localLook({ console: c, frame }: Game, picture = shownBy(c, fram
   const models = new ModelResources(reader).resolve(hero);
   const textures = new TextureReader(reader);
   const local = c.textures.bindings().map((s) => textures.resolve(s));
-  return appearance({ drawing: hero, models, lists: new Map() }, (key, size) =>
-    textureBytes(local, key, size),
-  );
+  return appearance({ drawing: hero, models }, (key, size) => textureBytes(local, key, size));
 }
 
 export function checkActors(

@@ -26,14 +26,12 @@ test("Ghost deltas keep queued frames intact as Heroes move, swap slots and leav
     drawingNumber: -2,
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     drawing: new Uint32Array(),
-    lists: new Map<number, Uint8Array>(),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
   };
   const show = (ghosts: Ghost[]) => decode.decode(encode.encode(view, [], 0, ghosts));
   const hero = (pose: number, colour: number): Ghost => ({
     drawing: Uint32Array.of(0x110, pose),
-    lists: new Map(),
     models: new Map(),
     textures: [solid(0, 32, 1), solid(PALETTES, 32, colour)],
   });
@@ -61,13 +59,11 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
     drawingNumber: -2,
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     drawing: new Uint32Array(),
-    lists: new Map<number, Uint8Array>(),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
   };
   const model = (pose: number): Ghost => ({
     drawing: Uint32Array.of(0x110, pose),
-    lists: new Map(),
     models: new Map(),
     textures: [solid(PALETTES, 32, pose)],
   });

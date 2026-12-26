@@ -4,9 +4,8 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
-import { expandedScene } from "@dqix/wire/commands";
 import { ModelDrawing } from "@dqix/wire/model/reference";
-import { Decoder, decodeDrawing, Encoder, type Update } from "@dqix/wire/stream";
+import { Decoder, Encoder, type Update } from "@dqix/wire/stream";
 import { type Binding, TextureReader, type Textures } from "@dqix/wire/textures";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";
@@ -14,7 +13,7 @@ import { hasQuickSave, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
 import { newDirectory } from "./library.ts";
 import { bootTime, referenceMovie } from "./replay.ts";
-import { inlineScenery, normalizeSetup } from "./scenery.ts";
+import { inlineScenery, normalizeSetup, type ReferencePicture } from "./scenery.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const windowSize = 360;
@@ -22,7 +21,7 @@ const windowSize = 360;
 // Reading the current bone temporarily replaces the projection with identity
 // and restores it without drawing. Match only whole commands at a boundary.
 const trackingRead = [0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2];
-export function withoutTrackingReads(picture: Update): Update {
+export function withoutTrackingReads(picture: ReferencePicture): ReferencePicture {
   const { drawing, scene } = picture;
   let out: Uint32Array | undefined;
   let to = 0,
@@ -116,8 +115,7 @@ export function comparePictures(program: Program) {
     tracked = new Encoder(program.art, missing);
   const reference = new ModelDrawing();
   const expandBanks = bankChanges(program);
-  const normal = new Decoder(new ArtReader(program.rom)),
-    browser = new Decoder(new ArtReader(program.rom));
+  const browser = new Decoder(new ArtReader(program.rom));
   return {
     get misses() {
       return misses;
@@ -133,18 +131,13 @@ export function comparePictures(program: Program) {
         const { video, ...full } = shown;
         const raw = complete.encode(full, c.sound.messages, frame);
         const packet = tracked.encode(shown, c.sound.messages, frame);
-        const legacy = normal.decode(raw);
+        if (!Bun.deepEquals(raw, packet)) throw Error(`Encoded pictures differ at tick ${frame}`);
         const current = browser.decode(packet);
-        if (!Bun.deepEquals(legacy, current)) throw Error(`Decoded pictures differ at tick ${frame}`);
-        const words = reference.expand(legacy);
-        const { drawing, commands } = decodeDrawing(words.drawing);
         return {
-          ...legacy,
-          memory: expandBanks(c, legacy),
-          drawing,
-          lists: words.lists,
+          ...current,
+          ...reference.expand(current),
+          memory: expandBanks(c, current),
           models: new Map(),
-          scene: expandedScene(words.scene, commands),
         };
       } catch (error) {
         throw new Error(`Picture at server tick ${frame}`, { cause: error });
@@ -179,8 +172,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
     const legacy = withoutTrackingReads(normalizeSetup(inlineScenery(viewers.check(c, frame), kept)));
     const state = 0x020f33d8;
     const player = c.view.getUint32(state + 8, true);
-    // The decoders can share a bug. Also compare what they produced with
-    // the previous release, independent of how the stream was compressed.
+    // Compare decoded content with the frozen build independently of packet encoding.
     const hash = createHash("sha256")
       .update(JSON.stringify([legacy.scene, legacy.movie, legacy.sound]))
       .update(legacy.drawing);
@@ -199,8 +191,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
     for (const input of inputs) tick(input);
     const portable = c.portable(save);
     match(portable ? digest(portable) : "busy");
-    // Fresh decoders are not needed. Keep both viewers through the restore
-    // and invalidate their drawing counters, just as on a session change.
+    // Keep the connection through a restore. Both encoders must resend the drawing.
     c.restore(start);
     viewers.restore();
     // Field control returns before the game accepts the first menu key.

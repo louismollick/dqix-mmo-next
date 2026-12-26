@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { faces, GLYPH_SIZE, glyphOrigin, glyphTextures, ROWS, readFont, SMALL_GLYPHS } from "@dqix/rom/glyph";
 import { LOADED_PALETTES, MENU_INKS, PALETTE_ORIGIN, SPRITE_TEXT } from "@dqix/rom/palettes";
 import { type Module, readProgram } from "@dqix/rom/program";
-import { latin1, Rom } from "@dqix/rom/rom";
+import { Rom } from "@dqix/rom/rom";
 import { Loader } from "@dqix/sound/load";
 import { ArtIndex } from "@dqix/wire/art";
 import { Writer } from "@dqix/wire/bytes";
@@ -20,14 +20,14 @@ import { readMap } from "./collection.ts";
 import { modelOf } from "./ghost.ts";
 import { Models } from "./models.ts";
 import { Origins } from "./origins.ts";
-import { hasQuickSave, keepsRoster, resumeSlot, SLOT, storable, summarize } from "./save.ts";
+import { hasQuickSave, keepsRoster, resumeSlot, SAVE_SIZE, SLOT, storable, summarize } from "./save.ts";
 import { readSales, type Sales, SHOP, shopWeek, stock } from "./shop.ts";
 import { Sound } from "./sound.ts";
 import { TextureSets } from "./textures.ts";
 import { readVitals } from "./vitals.ts";
 
 /** The build's list of where the original data points at functions: [address, index in ds_functions]. */
-type Build = { fixups: Record<string, [number, number][]>; functions: string[] };
+type Build = { fixups: Record<string, [number, number][]> };
 
 /** What all games share: the compiled code and the ROM. */
 export type Program = {
@@ -101,7 +101,7 @@ type Exports = {
   gDrawn: WebAssembly.Global<"i32">;
   gDrawnCount: WebAssembly.Global<"i32">;
   gMovie: WebAssembly.Global<"i32">;
-  DisplayPages?(): number;
+  DisplayPages(): number;
   DrawnHero(): number;
   party_field_ready(): number;
   write_portable(): number;
@@ -112,11 +112,11 @@ type Exports = {
   party_ready(joining: number): number;
   party_join(slot: number, mask: number, joining: number): number;
   party_pending(players: number): bigint;
-  party_recap?(advance: number): number;
+  party_recap(advance: number): number;
   party_suspend(pending: number, owner: number): void;
   party_record(): number;
   party_progress(): number;
-  party_progress_current?(): number;
+  party_progress_current(): number;
   party_progress_size(): number;
   party_return(): void;
   run_context(context: number): void;
@@ -143,8 +143,6 @@ export const BUTTONS = {
 
 /** The buttons held (a sum of BUTTONS) and the pen on the lower screen. */
 export type Input = { buttons: number; week?: number; touch?: { x: number; y: number } | undefined };
-
-export const SAVE_SIZE = 0x10000;
 
 /** Firmware order: English, French, German, Italian, Spanish. */
 export type Language = 1 | 2 | 3 | 4 | 5;
@@ -225,7 +223,7 @@ export class Halted extends Error {
 export class Console {
   receiveParty?: (to: number) => number;
   readonly memory: Uint8Array;
-  readonly video?: VideoWrites;
+  readonly video: VideoWrites;
   readonly view: DataView;
   readonly #program: Program;
   readonly game: Exports;
@@ -271,7 +269,7 @@ export class Console {
         host_read_rom: (offset: number, to: number, length: number) => {
           this.memory.set(program.rom.read(offset, length), to);
           // ROM reads bypass the compiled memory instructions.
-          if (length && this.video) this.video.pages.fill(1, to >>> 16, ((to + length - 1) >>> 16) + 1);
+          if (length) this.video.pages.fill(1, to >>> 16, ((to + length - 1) >>> 16) + 1);
           this.origins.read(to, length, offset);
         },
         host_unpack: (offset: number, to: number, length: number) => this.origins.read(to, length, 0, offset),
@@ -334,7 +332,7 @@ export class Console {
           const model = modelOf(new Uint32Array(this.memory.buffer, at + 4, size), this);
           if (!model) return -1;
           const out = new Writer();
-          writeModel(out, program.art, model);
+          writeModel(out, model);
           this.guestModels = [...this.guestModels, Buffer.from(out.bytes).toString("base64")];
           return this.guestModels.length - 1;
         },
@@ -373,12 +371,6 @@ export class Console {
           if (id >= 0) this.sound.command(id, new Int32Array(this.memory.buffer, values, 8));
           return this.sound.playing;
         },
-        host_log: (text: number, a: number, b: number) =>
-          console.log(
-            latin1(this.memory.subarray(text, this.memory.indexOf(0, text))),
-            a.toString(16),
-            b.toString(16),
-          ),
         host_halt: (reason: number) => {
           throw new Halted(reason);
         },
@@ -386,10 +378,8 @@ export class Console {
     });
     this.game = instance.exports as Exports;
     this.memory = new Uint8Array(this.game.memory.buffer);
-    if (this.game.DisplayPages) {
-      const start = this.game.DisplayPages();
-      this.video = { pages: this.memory.subarray(start, start + (this.memory.length >>> 16)) };
-    }
+    const start = this.game.DisplayPages();
+    this.video = { pages: this.memory.subarray(start, start + (this.memory.length >>> 16)) };
     this.view = new DataView(this.game.memory.buffer);
     this.view.setBigUint64(this.game.gInput.value, BigInt(options.bootTime), true);
     this.view.setUint32(this.game.gInput.value + 28, options.language ?? 1, true);
@@ -451,7 +441,7 @@ export class Console {
     const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
     if (Buffer.from(state.subarray(16, 48)).toString("hex") !== this.#program.version)
       throw new Error("a state of another build of the game");
-    if (this.video) delete this.video.reader;
+    delete this.video.reader;
     for (const at of this.#pieces()) this.memory.fill(0, at, at + PIECE);
     const count = view.getUint32(8, true);
     const metadataAt = STATE_HEADER + count * (4 + PIECE);

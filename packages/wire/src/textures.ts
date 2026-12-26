@@ -82,7 +82,7 @@ export function writeTextures(out: Writer, sets: readonly Binding[], previous: r
 }
 
 type Source = { bytes: Uint8Array; glyphs: MessageGlyph[] };
-export type Texture = Binding & Source;
+type Texture = Binding & Source;
 export type Textures = readonly Texture[];
 
 export class TextureReader {

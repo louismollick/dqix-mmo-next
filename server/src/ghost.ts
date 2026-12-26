@@ -71,7 +71,7 @@ class Field {
   }
 }
 
-/** Discard after each tick. Even unchanged commands can point at new mesh or texture bytes. */
+/** Discard after each tick. Even unchanged commands can refer to new texture bytes. */
 export class FieldModels {
   private readonly fields = new Map<Console, Field>();
 
@@ -147,5 +147,5 @@ export function modelOf(source: Uint32Array, other: Console): Ghost | undefined 
     textures.push(...select(bindings, start, end));
     last = end;
   }
-  return { drawing, lists: new Map(), textures };
+  return { drawing, textures };
 }

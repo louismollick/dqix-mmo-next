@@ -11,15 +11,14 @@ import {
  * Art goes over the wire as places in the ROM: which file, which member of
  * it, which part of that once unfolded, and which bytes. The server follows file loads, decompression
  * and bulk transfers and checks candidates against the current pixels. The
- * client reads matching bytes from the player's own copy. Meshes use verified references plus lighting
- * changes. An unknown image stops the frame before it reaches a player.
+ * client reads matching bytes from the player's own copy. Model bindings include any changes to
+ * the original words, including vertex colours. An unknown image stops the frame before it reaches a player.
  */
 import { PALETTE_ORIGIN, PALETTES, palettes } from "@dqix/rom/palettes";
 import type { Rom } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
 import type { Reader, Writer } from "./bytes.ts";
 import { Kept } from "./kept.ts";
-import { MeshIndex, readMesh } from "./meshes.ts";
 import type { ModelResource } from "./model.ts";
 import { Movies } from "./movies.ts";
 import { MAX_STAMPS, type Tile, Tiles } from "./tiles.ts";
@@ -137,7 +136,6 @@ export function firstEndingAfter(spans: readonly { end: number }[], at: number) 
 
 /** Server-side lookup from recorded file and archive offsets to the player's art. */
 export class ArtIndex {
-  readonly meshes = new MeshIndex();
   readonly movies: Movies;
   readonly #tiles: Tiles;
   readonly #sources = new Map<number, Source[]>();
@@ -146,8 +144,7 @@ export class ArtIndex {
     number,
     { file: number; member: number; part: number; start: number; data: Uint8Array }[]
   >();
-  readonly members = new Map<number, string>();
-  constructor(readonly rom: Rom) {
+  constructor(rom: Rom) {
     this.movies = new Movies(rom);
     this.#tiles = new Tiles(rom);
     for (const [path, file] of rom.paths) {
@@ -166,16 +163,9 @@ export class ArtIndex {
         const dataParts = parts();
         const refs = dataParts.map((data, part) => {
           if (isAnimation(data)) return undefined;
-          // Mesh commands are word-aligned relative to the start of the part.
-          this.meshes.add(file, member, part, data.byteOffset & 3 ? new Uint8Array(data) : data);
           return { file, member, part, data };
         });
         for (const location of locations) {
-          if (
-            location.archive &&
-            (path === "data/pack_lv5/chara_pc.gp2" || path === "data/pack_lv5/chara_mp.gp2")
-          )
-            this.members.set(location.archive, `${file}.${member}`);
           const data = dataParts[location.part];
           if (data && data[0] === 66) {
             const models = this.models.get(location.archive) ?? [];
@@ -384,34 +374,32 @@ export class ArtIndex {
 
 /** A 3D message letter and its offset in the named texture set. */
 export type MessageGlyph = { offset: number; font: number; glyph: number; style: number };
-export type Sheet = { address: number; sheet: string; offset: number; length: number; base?: Uint32Array };
+type Sheet = { address: number; sheet: string; offset: number; length: number; base?: Uint32Array };
 export type Paint = Sheet | { address: number; writers: Uint32Array };
 
 /** Reads what ArtIndex wrote, with the player's ROM. The client's side. */
 export class ArtReader {
   readonly movies: Movies;
   readonly #tiles: Tiles;
-  get rom() {
-    return this.#rom;
-  }
   readonly #rom: Rom;
   readonly #artFiles = new Set<number>();
   /** Files taken apart, and their unfolded members by "file/member". */
   readonly #files = new Kept<number, ReturnType<typeof unfold>>(8);
-  readonly #members: Kept<string, Uint8Array[]>;
+  readonly #members = new Kept<string, Uint8Array[]>(12 << 20, (parts) =>
+    parts.reduce((sum, part) => sum + part.length, 0),
+  );
 
-  /** `most` is how many bytes of unfolded art to keep for the next time. */
-  constructor(rom: Rom, most = 12 << 20) {
+  constructor(rom: Rom) {
     this.movies = new Movies(rom);
     this.#tiles = new Tiles(rom);
     this.#rom = rom;
     for (const [path, id] of rom.paths) if (!NOT_ART.test(path)) this.#artFiles.add(id);
-    this.#members = new Kept(most, (parts) => parts.reduce((sum, part) => sum + part.length, 0));
   }
 
   /** Resolve a newly bound MODEL handle. A private copy keeps patches local
    * to this instance and avoids pinning the entire archive in the player. */
   model({ file, member, part, offset, length, changes }: ModelResource) {
+    if (file === this.#rom.files.length) throw Error("Invalid model resource");
     const data = this.#member(file, member)[part];
     if (
       data?.[0] !== 66 ||
@@ -441,14 +429,6 @@ export class ArtReader {
       words[index] = value;
     }
     return result;
-  }
-
-  mesh(from: Reader, size: number) {
-    const file = from.number();
-    if (file === this.#rom.files.length) throw new Error("A palette is not a model");
-    const part = this.#member(file, from.number())[from.number()];
-    if (!part || isAnimation(part)) throw new Error("Missing model");
-    return readMesh(from, part, size);
   }
 
   read(

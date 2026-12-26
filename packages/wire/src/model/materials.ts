@@ -1,5 +1,4 @@
 import { latin1, view } from "@dqix/rom/rom";
-import { writeTextureMatrix } from "../commands.ts";
 import type { ModelRecord } from "../model.ts";
 import { get, key } from "./joints.ts";
 
@@ -41,6 +40,49 @@ export function textureSet(data: Uint8Array) {
   };
 }
 
+// Fixed-point products round down before wrapping to a signed register.
+// Large scale factors can exceed the exact integer range of a JS number.
+function product(a: number, b: number) {
+  const x = a * b;
+  if (Math.abs(x) <= Number.MAX_SAFE_INTEGER) return Math.floor(x / 4096) | 0;
+  return Number(BigInt.asIntN(32, (BigInt(a) * BigInt(b)) >> 12n));
+}
+
+function writeTextureMatrix(raw: Uint32Array, out: Int32Array) {
+  const flags = raw[0] ?? 0;
+  const size = raw[1] ?? 0;
+  const w = size & 65535,
+    h = size >>> 16;
+  const u = (raw[2] ?? 0) | 0,
+    v = (raw[3] ?? 0) | 0;
+  const sx = (raw[4] ?? 0) | 0,
+    sy = (raw[5] ?? 0) | 0;
+  const rotation = raw[6] ?? 0;
+  const sin = (rotation << 16) >> 16,
+    cos = rotation >> 16;
+  const x = (raw[7] ?? 0) | 0,
+    y = (raw[8] ?? 0) | 0;
+
+  out[15] = 4096;
+  const a = product(sx, cos),
+    b = product(sy, sin);
+  const c = product(sx, sin),
+    d = product(sy, cos);
+  // Lower-left pivot. Round the rotated offset before applying scale.
+  const dx = Math.floor((x * cos + y * sin) / 4096);
+  const dy = flags & 2 ? -y | 0 : Math.floor((x * sin - y * cos) / 4096);
+  const tx = Math.imul(w * 16, c - product(sx, dx));
+  const ty = Math.imul(h * 16, 4096 - d - product(sy, dy));
+
+  // Aspect correction uses a rounded ratio and a 32-bit product.
+  out[0] = product(a, u);
+  out[1] = product(Math.imul(b, Math.round((h * 4096) / w)) >> 12, u);
+  out[4] = product(Math.imul(-c, Math.round((w * 4096) / h)) >> 12, v);
+  out[5] = product(d, v);
+  out[12] = product(tx, u);
+  out[13] = product(ty, v);
+}
+
 type Defaults = Pick<ModelRecord, "diffuse" | "specular" | "polygon">;
 export class Material {
   diffuse = 0;
@@ -56,7 +98,7 @@ export class Material {
   /** Same 4x4 fixed-point texture transform as the draw list, without encoding it. */
   get textureMatrix() {
     if (!this.transform) return undefined;
-    writeTextureMatrix(this.uv, 0, this.#matrix.fill(0), 0);
+    writeTextureMatrix(this.uv, this.#matrix.fill(0));
     return this.#matrix;
   }
 

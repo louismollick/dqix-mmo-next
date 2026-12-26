@@ -438,7 +438,10 @@ function link(objects: Map<string, string>, config: ModuleConfig[]) {
     { encoding: "utf8" },
   );
   if (optimized.status !== 0) throw new Error(optimized.stderr.slice(0, 3000));
-  writeFileSync(join(OUT, "game.json"), JSON.stringify({ fixups, functions: functions.map((f) => f.name) }));
+  writeFileSync(
+    join(OUT, "game.json"),
+    JSON.stringify({ fixups, ...(DEBUG && { functions: functions.map((f) => f.name) }) }),
+  );
   console.log(`linked ${relative(process.cwd(), wasm)}: ${(readFileSync(wasm).length / 1e6).toFixed(1)} MB`);
 }
 

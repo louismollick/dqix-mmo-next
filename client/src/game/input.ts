@@ -1,6 +1,6 @@
 import { touchMode, touchPad } from "./touch";
 
-/** The DS's buttons, by their bit in the engine's key word (engine/runtime/input.c). */
+/** Bit positions in the input message. Match BUTTONS in server/src/console.ts. */
 export const DS_BIT = {
   a: 0,
   b: 1,

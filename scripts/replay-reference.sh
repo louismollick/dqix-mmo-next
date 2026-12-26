@@ -26,16 +26,8 @@ docker run --rm --network none --cap-drop ALL --security-opt=no-new-privileges \
   -v "$root:/reference:ro" -v "$DESMUME_SOURCE:/source.tar.gz:ro" -v "$DQIX_ROM:/rom.nds:ro" \
   -v "$DQIX_MOVIE_INPUT:/usa.dsm:ro" -v "$out:/out" ${resume[@]+"${resume[@]}"} -w /tmp node:24 \
   bash -euc '
-    sha256sum -c <<CHECK
-3ab34ba6cc009566245025c1dd94bf449b6a1b416d24387cb42e183c78e38896  /source.tar.gz
-43ead6237af124655ba16bfc10a0bf19b3d35f735f6a58fb2e5e79a71bf8a4a7  /usa.dsm
-CHECK
-    echo "c7c3014c237900c8281289b8bc76a781969b6278  /rom.nds" | sha1sum -c
-    tar xzf /source.tar.gz --strip-components=1 desmume-0.9.11/src
-    # C++11 treats the adjacent macro name as a literal suffix.
-    sed -i "s/\"__VA_ARGS__/\" __VA_ARGS__/g" src/wifi.cpp
-    mkdir build
-    make -s -j4 -C build -f /reference/Makefile
+    echo "43ead6237af124655ba16bfc10a0bf19b3d35f735f6a58fb2e5e79a71bf8a4a7  /usa.dsm" | sha256sum -c
+    bash /reference/build.sh
     build/runner
     test -s .config/desmume/rom.dsv
     build/runner "$@"

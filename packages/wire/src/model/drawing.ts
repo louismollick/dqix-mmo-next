@@ -5,15 +5,14 @@ import { MODEL, type ModelRecord, readModel } from "../model.ts";
 export type ModelDraw = { record: ModelRecord; resources: ReadonlyMap<number, Uint8Array> };
 export type Drawing = {
   drawing: Uint32Array;
-  lists: ReadonlyMap<number, Uint8Array>;
   /** MODEL commands by word offset in drawing. A handle can change even within one picture. */
   models: ReadonlyMap<number, ModelDraw>;
 };
 
-export function drawingRange({ drawing, lists, models }: Drawing, begin: number, end: number): Drawing {
+export function drawingRange({ drawing, models }: Drawing, begin: number, end: number): Drawing {
   const part = new Map<number, ModelDraw>();
   for (const [at, model] of models) if (at >= begin && at < end) part.set(at - begin, model);
-  return { drawing: drawing.subarray(begin, end), lists, models: part };
+  return { drawing: drawing.subarray(begin, end), models: part };
 }
 
 /** Parsed models and meshes are keyed by these immutable bytes. Handles can

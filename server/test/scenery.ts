@@ -1,5 +1,8 @@
-import { COMMAND_WORDS, DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
+import { DRAW_FROM_MEMORY } from "@dqix/wire/model/reference";
+import { COMMAND_WORDS, MODEL_BOUNDS } from "@dqix/wire/picture";
 import type { Update } from "@dqix/wire/stream";
+
+export type ReferencePicture = Update & { lists: Map<number, Uint8Array> };
 
 // Only vertex attributes and primitives are safe here. A matrix, visibility
 // test or other command would require keeping a server-side effect as well.
@@ -22,7 +25,10 @@ export function inlineMesh(data: Uint8Array, out: number[]) {
 // The reference game sent lists below the FIFO's DMA threshold inline.
 // Replay only these lists in place and undo the shift in the Hero's range.
 // Keep the original digests for every other byte, including cached long lists.
-export function inlineScenery(picture: Update, kept: Update["lists"] = new Map()): Update {
+export function inlineScenery(
+  picture: ReferencePicture,
+  kept: ReferencePicture["lists"] = new Map(),
+): ReferencePicture {
   const { drawing, lists, scene } = picture;
   const out: number[] = [];
   let begin = 0,
@@ -105,7 +111,7 @@ function afterBones(w: Uint32Array, i: number) {
 
 // Only collapse redundant bone calculations and the precise former
 // push/scale/empty triangle/test/pop sequence. Mesh decisions must match.
-export function normalizeSetup(picture: Update): Update {
+export function normalizeSetup(picture: ReferencePicture): ReferencePicture {
   const { drawing, scene } = picture;
   const out: number[] = [];
   let begin = 0,
