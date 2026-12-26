@@ -42,6 +42,7 @@ export type Program = {
   sales: Sales | null;
   letters: string[];
   code: WebAssembly.Module;
+  writeQuickSave(memory: Uint8Array): Uint8Array | undefined;
   build: Build;
   rom: Rom;
   readonly art: ArtIndex;
@@ -70,6 +71,7 @@ export function loadProgram(romPath: string, shopPath = process.env.DQIX_SHOP, b
       .sort())
       hash.update(file).update(readFileSync(join(source, file)));
   }
+  const module = new WebAssembly.Module(code);
   return {
     get art() {
       art ??= new ArtIndex(rom);
@@ -80,7 +82,8 @@ export function loadProgram(romPath: string, shopPath = process.env.DQIX_SHOP, b
       (g) => g.code,
     ),
     version: hash.digest("hex"),
-    code: new WebAssembly.Module(code),
+    code: module,
+    writeQuickSave: quickSaveWriter(module),
     build: JSON.parse(manifest.toString("utf8")),
     rom,
     modules: readProgram(rom),
@@ -164,16 +167,49 @@ const SLOT_STACK = 0x10000;
 const PIECE = 0x4000;
 const EMPTY_PIECE = new Uint8Array(PIECE);
 const GAME_RAM = [0x01f00000, 0x02c00000] as const;
+const REGISTERS = [0x04000000, 0x04004000] as const;
 const USED = [
   [0x00000000, 0x00200000], // the program's own stack and tables
   GAME_RAM, // the original's memory, then the program's own variables
   [SLOTS, SLOTS + SLOT_COUNT * SLOT_SIZE],
-  [0x04000000, 0x04004000], // registers
+  REGISTERS,
   [0x05000000, 0x05004000], // palettes
   [0x06000000, 0x068a4000], // video memory
   [0x07000000, 0x07004000], // sprite lists
 ] as const;
 const STATE_HEADER = 48;
+
+// Starting a whole game for every scheduled export stalls all the other
+// players. Give each build one synchronous writer. It runs no threads and
+// cannot call the host, except for discardable graphics copy notifications.
+function quickSaveWriter(code: WebAssembly.Module) {
+  const env = Object.fromEntries(
+    WebAssembly.Module.imports(code).map(({ name }) => [
+      name,
+      () => {
+        if (name !== "host_copy") throw Error(`Unexpected Quick Save import: ${name}`);
+      },
+    ]),
+  );
+  const create = () => new WebAssembly.Instance(code, { env }).exports as Exports;
+  let spare: Exports | undefined = create();
+  return (source: Uint8Array) => {
+    if (source.length < GAME_RAM[1]) throw Error("Incomplete Quick Save memory");
+    const writer = spare ?? create();
+    spare = undefined; // Never reuse a trapped instance.
+    const memory = new Uint8Array(writer.memory.buffer);
+    // Reset all writable state used by write_portable, including the DMA
+    // registers and the stack. The chip and heap are both inside GAME_RAM.
+    memory.fill(0, 0, writer.__stack_pointer.value);
+    memory.fill(0, ...REGISTERS);
+    memory.set(source.subarray(...GAME_RAM), GAME_RAM[0]);
+    const ok = writer.write_portable();
+    const at = writer.gSaveMemory.value;
+    const save = ok ? memory.slice(at, at + SAVE_SIZE) : undefined;
+    spare = writer;
+    return save;
+  };
+}
 
 /** Why the running context stopped: the frame is done, or another context goes on. */
 type Next = "frame" | { slot: number; isNew: boolean };
@@ -557,14 +593,12 @@ export class Console {
     // Slot 1 may be the only readable mirror of a damaged church log.
     if (latest && resumeSlot(latest) === SLOT && !hasQuickSave(latest)) return;
 
-    const copy = this.#scratch();
-    if (!copy.game.write_portable()) return;
-    const save = copy.save;
-    if (!hasQuickSave(save) || !storable(save, latest)) return;
+    const save = this.#program.writeQuickSave(this.memory);
+    if (!save || !hasQuickSave(save) || !storable(save, latest)) return;
     if (!keepsRoster(save, active, standby)) return;
     if (summarize(save)?.map !== this.view.getUint16(0x020fb3f0, true)) return;
     if (latest && Buffer.compare(save.subarray(0, SLOT), latest.subarray(0, SLOT))) return;
-    return save.slice();
+    return save;
   }
 
   // A generated grotto floor has 16x16 cells. Each names a 2x2 group of
