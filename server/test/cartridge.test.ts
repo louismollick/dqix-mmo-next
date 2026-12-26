@@ -118,9 +118,12 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
 function starts() {
   const prepared = new Map<number, string>();
   const cues: string[] = [];
+  const requests: string[] = [];
   return {
     cues,
+    requests,
     queue(op: number, player: number, id: string) {
+      if (op === 0 || op === 2) requests.push(id);
       if (op === 2) prepared.set(player, id);
       if (op === 0) cues.push(id);
       if (op === 3) {
@@ -229,8 +232,9 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
       const started = (events: string[]) => events.filter((entry) => entry !== "0 0");
       expect(started(triggers), route).toEqual(started(referenceTriggers));
       expect(actual, route).toEqual(expected);
-      // The text bleeps repeat as letters appear. Loading delays change
-      // how many play before the next button dismisses a dialogue page.
+      // The dialogue requests match exactly. At the end of a run the game
+      // can stop the last bleep before the sound update starts it.
+      expect(server.requests, route).toEqual(original.requests);
       const ordered = (cues: string[]) =>
         cues.filter((cue, i) => cue !== cues[i - 1] || !bleeps.includes(cue));
       expect(ordered(server.cues), route).toEqual(ordered(original.cues));
