@@ -51,6 +51,12 @@ function replay(program: Program, name: string) {
   const game = c.game as typeof c.game & {
     WriteSaveData_020a9eb8(progress: number, scratch: number, options: number, quick: number): number;
     ProcessCombatTurn(battle: number, allocator: number): void;
+    CollectObjectIndicesBySelector_ov000_021820bc(
+      battle: number,
+      action: number,
+      selector: number,
+      out: number,
+    ): number;
     UpdateBattleEndRewardsPhase_ov023_021edf54(scene: number): number;
     ReadLevelEntries_02082490(...args: number[]): number;
   };
@@ -77,6 +83,26 @@ function replay(program: Program, name: string) {
       compare("encounter", at + 0x81b0, 0x6c);
       compare("actions", at + 0x821c, 0xb40);
       compare("defeats and outcome", at + 0x8d5c, 0x158);
+      if (frame === "0010285") {
+        // The first actor is an enemy targeting the party. The battle script
+        // uses the returned count to visit the objects written by each selector.
+        const out = 0x027e2000;
+        const party = [0, 1];
+        const enemies = [0xc0, 0xc1, 0xc2];
+        for (const [selector, expected] of [
+          [0x26, party],
+          [0x27, enemies],
+          [0, enemies],
+          [1, party],
+          [2, party],
+          [3, enemies],
+        ] as const) {
+          c.memory.fill(0xff, out, out + 48);
+          const count = game.CollectObjectIndicesBySelector_ov000_021820bc(at, at + 0x821c, selector, out);
+          expect(count).toBe(expected.length);
+          expect(Array.from(new Int32Array(c.memory.buffer, out, count))).toEqual(expected);
+        }
+      }
       for (let i = 0; i < 0xe9; i++) {
         const actor = word(state + 8 + i * 4);
         if (actor && word(actor) & 0x80) compare(`combatant ${i} stats`, word(actor + 0x138), 0x5c);
