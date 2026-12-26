@@ -3,12 +3,12 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { unfold } from "@dqix/rom/unfold";
-import { meshes } from "@dqix/wire/meshes";
 import { DRAW_FROM_MEMORY } from "@dqix/wire/model/reference";
 import { MODEL_BOUNDS } from "@dqix/wire/picture";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { meshOf } from "../../client/src/render/mesh.ts";
 import { BUTTONS, Console, loadProgram } from "../src/console.ts";
+import { meshes } from "./meshes.ts";
 import { inlineMesh, inlineScenery, normalizeSetup } from "./scenery.ts";
 import { comparePictures, withoutTrackingReads } from "./story.ts";
 

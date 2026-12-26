@@ -3,15 +3,14 @@ import { faces, glyphOrigin, glyphTextures, SMALL_FONT, SMALL_GLYPHS, smallTiles
  * Art goes over the wire as places in the ROM: which file, which member of
  * it, which part of that once unfolded, and which bytes. The server follows file loads, decompression
  * and bulk transfers and checks candidates against the current pixels. The
- * client reads matching bytes from the player's own copy. Meshes use verified references plus lighting
- * changes. An unknown image stops the frame before it reaches a player.
+ * client reads matching bytes from the player's own copy. Model bindings include any changes to
+ * the original words, including vertex colours. An unknown image stops the frame before it reaches a player.
  */
 import { PALETTE_ORIGIN, PALETTES, palettes } from "@dqix/rom/palettes";
 import type { Rom } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
 import type { Reader, Writer } from "./bytes.ts";
 import { Kept } from "./kept.ts";
-import { MeshIndex, readMesh } from "./meshes.ts";
 import type { ModelResource } from "./model.ts";
 import { Movies } from "./movies.ts";
 import { MAX_STAMPS, type Tile, Tiles } from "./tiles.ts";
@@ -129,7 +128,6 @@ export function firstEndingAfter(spans: readonly { end: number }[], at: number) 
 
 /** Server-side lookup from recorded file and archive offsets to the player's art. */
 export class ArtIndex {
-  readonly meshes = new MeshIndex();
   readonly movies: Movies;
   readonly #tiles: Tiles;
   readonly #sources = new Map<number, Source[]>();
@@ -158,8 +156,6 @@ export class ArtIndex {
         const dataParts = parts();
         const refs = dataParts.map((data, part) => {
           if (isAnimation(data)) return undefined;
-          // Mesh commands are word-aligned relative to the start of the part.
-          this.meshes.add(file, member, part, data.byteOffset & 3 ? new Uint8Array(data) : data);
           return { file, member, part, data };
         });
         for (const location of locations) {
@@ -444,14 +440,6 @@ export class ArtReader {
       words[index] = value;
     }
     return result;
-  }
-
-  mesh(from: Reader, size: number) {
-    const file = from.number();
-    if (file === this.#rom.files.length) throw new Error("A palette is not a model");
-    const part = this.#member(file, from.number())[from.number()];
-    if (!part || isAnimation(part)) throw new Error("Missing model");
-    return readMesh(from, part, size);
   }
 
   read(from: Reader, bytes: number, address = 0): Uint8Array<ArrayBuffer> {
