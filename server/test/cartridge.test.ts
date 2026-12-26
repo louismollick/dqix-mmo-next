@@ -277,6 +277,7 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
           route,
         ).toBe(0);
       }
+      if (route === "command") checkActionPlayback(c, dump);
       if (route === "shop" || route === "stairs") {
         for (let i = 4; i < 0xe9; i++) {
           const ptr = state + 8 + i * 4;
@@ -291,6 +292,38 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
   },
   120000,
 );
+
+function checkActionPlayback(c: Console, dump: Buffer) {
+  const word = (at: number) => c.view.getUint32(at, true);
+  const manager = word(word(state) + 0x3718);
+  const scene = word(manager + 0x6ac);
+  const battle = word(manager + 0x6b0);
+  // Match the timestamp seed at the command menu once, before the first turn.
+  const seed = dump.readUInt32LE(battle - ram);
+  c.view.setUint32(battle, seed, true);
+  c.view.setUint32(scene + 0x6e40, seed, true);
+
+  // DeSmuME VBlanks from playback step 3 until the action index advances.
+  // A bad skip label truncates one action and runs extra commands in another.
+  const durations = [235, 126, 126, 237, 126, 160];
+  let start = 0;
+  let index = 0;
+  let completed = 0;
+  for (let tick = 1; tick <= 2000 && completed < durations.length; tick++) {
+    c.frame({ buttons: (tick - 1) % 60 < 4 ? 1 : 0 });
+    const current = word(scene + 0x55d8);
+    if (start && current !== index) {
+      expect(Math.abs(tick - start - (durations[completed] ?? 0))).toBeLessThanOrEqual(3);
+      completed++;
+      start = 0;
+    }
+    if (!start && word(scene + 0xea8) === 8 && word(scene + 0xeac) === 3) {
+      index = current;
+      start = tick;
+    }
+  }
+  expect(completed).toBe(durations.length);
+}
 
 test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("battle script branches pass the command label", () => {
   const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
