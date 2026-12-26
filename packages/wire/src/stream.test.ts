@@ -70,6 +70,16 @@ test("Ghost uploads stay in their texture or palette area", () => {
   }
 });
 
+test("misaligned texture slices fail in the decoder before rendering", () => {
+  const read = (start: number, length: number, offset: number, size: number) =>
+    decode(0, 0, 1, 0, PALETTES + start + 1, length, 7, offset, size, 0, size, 0, 0);
+  expect(read(2, 4, 2, 8).ghosts[0]?.textures[0]?.offset).toBe(2);
+  expect(() => read(1, 4, 0, 8)).toThrow("Invalid texture range");
+  expect(() => read(0, 3, 0, 8)).toThrow("Invalid texture range");
+  expect(() => read(0, 4, 1, 8)).toThrow("Invalid texture range");
+  expect(() => read(0, 4, 0, 7)).toThrow("Invalid texture range");
+});
+
 test("literal pixels cannot enter through a texture, a tile, or a Ghost", () => {
   for (const region of [6, 7, 8, 9, 10, 11]) {
     expect(() => decode(region, 0, 1, 8, 1, 2, 3, 4, 0, 0, 0)).toThrow("Literal art");

@@ -126,7 +126,10 @@ export class TextureReader {
       const header = from.number();
       const offset = header & 1 ? from.number() : 0,
         size = header & 1 ? from.number() : length;
-      if (size > LIMIT || offset + length > size) throw Error("Invalid texture range");
+      // Uploads are whole words. Palette colours and compressed texture
+      // indices are read as 16-bit values even after clipping.
+      if (size > LIMIT || size & 3 || (start | offset | length) & 1 || offset + length > size)
+        throw Error("Invalid texture range");
       const recipe = from.data(header >>> 1);
       let binary = "";
       for (const byte of recipe) binary += String.fromCharCode(byte);
