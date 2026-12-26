@@ -167,7 +167,6 @@ export class Geometry {
       ),
       texture: this.material.textureMatrix?.slice() ?? IDENTITY,
       lights: this.lights,
-      shine: SHINE,
     });
 
     this.depth = mesh.vertices.at(-1)?.z ?? this.depth;
@@ -542,8 +541,7 @@ export class Geometry {
   }
 }
 
-const IDENTITY = identity(),
-  SHINE = new Int32Array(32);
+const IDENTITY = identity();
 const scaled = (v: number, factor: number | undefined) => (factor === undefined ? v : fixed(v * factor));
 const at0 = (m: Matrix, i: number) => m[i] ?? 0;
 /** From a product of two fixed-point numbers back to one. */

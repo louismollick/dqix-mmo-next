@@ -38,7 +38,7 @@ export function geometryDigest(p: Polygons) {
           .digest("hex");
         meshes.set(draw.mesh, id);
       }
-      hash.update(id).update(draw.matrices).update(draw.material).update(draw.lights).update(draw.shine);
+      hash.update(id).update(draw.matrices).update(draw.material).update(draw.lights);
       if (textured && image >>> 30) hash.update(draw.texture);
     } else {
       const corners = p.corners.subarray(i * 4, i * 4 + 4);
