@@ -5,7 +5,8 @@
 static inline void track(const void* src, void* dst, unsigned int size)
 {
     unsigned int address = (unsigned int)dst;
-    if (size && ((address >= 0x02000000 && address < 0x02400000) ||
+    // Include scratch allocations below main RAM, but never the host stacks.
+    if (size && ((address >= 0x01000000 && address < 0x02400000) ||
                  (address >= 0x05000000 && address < 0x07000000)))
         host_copy(src, dst, size);
 }
