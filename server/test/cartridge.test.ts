@@ -49,6 +49,7 @@ function replay(program: Program, name: string) {
       );
   }
   const game = c.game as typeof c.game & {
+    IsConditionMet_0205faf4(flags: number, condition: number, extra: number): number;
     WriteSaveData_020a9eb8(progress: number, scratch: number, options: number, quick: number): number;
     ProcessCombatTurn(battle: number, allocator: number): void;
     CollectObjectIndicesBySelector_ov000_021820bc(
@@ -84,6 +85,19 @@ function replay(program: Program, name: string) {
       compare("actions", at + 0x821c, 0xb40);
       compare("defeats and outcome", at + 0x8d5c, 0x158);
       if (frame === "0010285") {
+        // The captured Hero's style scores tie for first at indices 0 and 2.
+        // Style 5 exceeds charm by 28 - 9.
+        const condition = 0x027e2000;
+        function check(...fields: number[]) {
+          new Uint16Array(c.memory.buffer, condition, fields.length).set(fields);
+          return game.IsConditionMet_0205faf4(0, condition, 0);
+        }
+        expect(check(45, 0)).toBe(1);
+        expect(check(45, 2)).toBe(1);
+        expect(check(45, 5)).toBe(0);
+        expect(check(46, 5, 18, 1)).toBe(0);
+        expect(check(46, 5, 19, 1)).toBe(1);
+
         // The first actor is an enemy targeting the party. The battle script
         // uses the returned count to visit the objects written by each selector.
         const out = 0x027e2000;
@@ -187,6 +201,8 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
       const c = new Console(program, { bootTime, save: readFileSync(join(dir, "input.sav")) });
       for (let i = 0; i < 2400 && !c.game.party_ready(0); i++) c.frame({ buttons: i % 24 < 4 ? 1 : 0 });
       expect(c.game.party_ready(0)).toBe(1);
+      if (route === "inn") checkMemberInfo(c.copy());
+      if (route === "inn") checkCanvassingTitle(c.copy());
       c.view.setBigUint64(0x02108ddc, 2n, true);
       const word = (at: number) => c.view.getUint32(at, true);
       const xyz = (at: number) => [word(at + 68) | 0, word(at + 72) | 0, word(at + 76) | 0];
@@ -277,7 +293,10 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
           route,
         ).toBe(0);
       }
-      if (route === "command") checkActionPlayback(c, dump);
+      if (route === "command") {
+        checkTransform(c.copy());
+        checkActionPlayback(c, dump);
+      }
       if (route === "shop" || route === "stairs") {
         for (let i = 4; i < 0xe9; i++) {
           const ptr = state + 8 + i * 4;
@@ -325,6 +344,22 @@ function checkActionPlayback(c: Console, dump: Buffer) {
   expect(completed).toBe(durations.length);
 }
 
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("breath resistance has its own five-turn timer", () => {
+  const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
+  const game = c.game as typeof c.game & {
+    ChangeBreathResistanceBuff_02087e6c(stats: number, stages: number): number;
+  };
+  c.memory.fill(0, ram, ram + 0x100);
+  c.memory[ram + 0x74] = 2;
+  c.memory[ram + 0x97] = 3;
+  c.memory[ram + 0x98] = 4;
+  expect(game.ChangeBreathResistanceBuff_02087e6c(ram, 1)).toBe(1);
+  expect(c.view.getUint16(ram + 0x74, true)).toBe(0x0502);
+  expect(c.view.getUint16(ram + 0x97, true)).toBe(3);
+  expect(game.ChangeBreathResistanceBuff_02087e6c(ram, -1)).toBe(0);
+  expect(c.memory[ram + 0x75]).toBe(0);
+});
+
 test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("battle script branches pass the command label", () => {
   const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
   const game = c.game as typeof c.game & {
@@ -371,3 +406,61 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
     expect(c.view.getUint32(buffer + 4, true)).toBe(0x1234);
   },
 );
+
+function checkTransform(c: Console) {
+  // At movie frame 1246583 the cartridge has loaded both the original
+  // monster (319) and the form named by its transformation action (751).
+  const word = (at: number) => c.view.getUint32(at, true);
+  const manager = word(word(state) + 0x3718);
+  const battle = word(manager + 0x6b0);
+  const game = c.game as typeof c.game & {
+    LoadBattleMonsters_ov000_02165490(scene: number): void;
+    FindMonsterBattleData_02070fd0(table: number, id: number): number;
+  };
+  c.view.setUint16(battle + 0x81b2, 319, true);
+  c.view.setUint16(battle + 0x81b4, 319, true);
+  c.memory[battle + 0x81b1] = (c.view.getUint8(battle + 0x81b1) & 0xcf) | 0x10;
+  game.LoadBattleMonsters_ov000_02165490(word(manager + 0x6ac));
+  const table = word(battle + 0x8e18) + 0x684;
+  for (const id of [319, 751]) expect(game.FindMonsterBattleData_02070fd0(table, id)).toBeTruthy();
+}
+
+function checkCanvassingTitle(c: Console) {
+  // Accept the default profile. Its title occupies bits 19..29 of the second word.
+  const reception = 0x027e2000;
+  const word = (at: number) => c.view.getUint32(at, true);
+  const message = word(0x0210781c);
+  const member = word(word(state + 8 + 4 * word(state + 0x3ac)) + 0x150);
+  const title = 700 + 50 * (word(member + 0x49c) & 1) + word(member + 0x950);
+  const profile = state + 0x569c;
+  const before = word(profile + 4);
+  c.memory.fill(0, reception, reception + 0x1400);
+  c.view.setUint16(reception + 6, 2, true);
+  c.view.setUint32(message + 0x954, 1, true);
+  c.view.setUint32(message + 0x9a0, 0, true);
+  const game = c.game as typeof c.game & { UpdateInnReceptionCanvassing_ov003_0216c00c(at: number): void };
+  game.UpdateInnReceptionCanvassing_ov003_0216c00c(reception);
+  expect(word(profile + 4)).toBe(((before & ~(2047 << 19)) | (title << 19)) >>> 0);
+}
+
+function checkMemberInfo(c: Console) {
+  // Give the original panel twelve text entries. The inn save has a real
+  // party and equipment, so the panel recalculates all the displayed stats.
+  const panel = 0x027e2000;
+  const layout = panel + 0x100;
+  const entries = panel + 0x200;
+  c.memory.fill(0, panel, panel + 0x500);
+  c.view.setUint32(panel + 0x10, layout, true);
+  c.view.setUint32(layout + 4, entries, true);
+  c.view.setUint16(layout + 8, 12, true);
+  for (let i = 0; i < 12; i++) c.view.setUint16(entries + 0x30 * i + 4, 0x13 + i, true);
+  const game = c.game as typeof c.game & { func_ov003_02167b34(panel: number): void };
+  game.func_ov003_02167b34(panel);
+  const word = (at: number) => c.view.getUint32(at, true);
+  const stats = word(word(state + 8) + 0x150);
+  for (let i = 0; i < 10; i++) {
+    const packed = word(stats + 4 * Math.floor(i / 3));
+    const row = i === 9 ? 11 : i; // Attack and defence precede style.
+    expect(word(entries + 0x30 * row)).toBe((packed >>> ((i % 3) * 10)) & 1023);
+  }
+}

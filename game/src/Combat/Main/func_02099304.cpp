@@ -1,16 +1,8 @@
 #include <globaldefs.h>
+#include "GameState/PlayerProfile.h"
 #include "Resource/Script.h"
 
 
-struct Struct_02099304 {
-    unsigned int birthYear_0_0_ : 12;
-    unsigned int birthMonth_1_4_ : 4;
-    unsigned int birthDay_2_0_ : 5;
-    unsigned int unknown1_2_5_ : 10;
-    unsigned int isAgeShown_3_7_ : 1;
-    int age_4_0_ : 9;
-    signed char messageText_6_;
-};
 
 struct MessageWindow_020465c0;
 struct Struct_02046574_2;
@@ -18,7 +10,7 @@ struct Struct_02046574_2;
 struct Struct_021098e8_2 {
     unsigned char textFlags_0_;
     void* pText_4_;
-    Struct_02099304* pProfile_8_;
+    PlayerProfile* pProfile_8_;
 };
 
 extern Struct_021098e8_2 data_021098e8;
@@ -35,7 +27,7 @@ extern "C" int CalculateAge_02098f20(int birthYear, int birthMonth, int birthDay
 extern "C" void SetMessageString_02046574(Struct_02046574_2* window, int index, char* text);
 
 // USA: BuildProfileText_02099304
-extern "C" ARM int BuildProfileText_02099304(Struct_02099304* profile, char* profileName, const void* profileScript, unsigned int profileScriptSize, void* profileText, int bufferSize, unsigned char profileTextFlags, char* locationText, char* titleText) {
+extern "C" ARM int BuildProfileText_02099304(PlayerProfile* profile, char* profileName, const void* profileScript, unsigned int profileScriptSize, void* profileText, int bufferSize, unsigned char profileTextFlags, char* locationText, char* titleText) {
     void* wireless = func_0202ae18();
     int today[4];
     Script script;
@@ -68,7 +60,7 @@ extern "C" ARM int BuildProfileText_02099304(Struct_02099304* profile, char* pro
                 }
             }
         }
-        if ((profileTextFlags & 1) && profile->messageText_6_ != 0) {
+        if ((profileTextFlags & 1) && profile->messageText_8_[0] != 0) {
             data_021098e8.textFlags_0_ |= 0x20;
         }
     }
@@ -80,7 +72,7 @@ extern "C" ARM int BuildProfileText_02099304(Struct_02099304* profile, char* pro
     SetMessageNumber_020465c0(messageWindow, 2, birthDay);
     if (profile->isAgeShown_3_7_) {
         int age;
-        if (profile->age_4_0_ < 0) {
+        if (profile->age_4_0_ >= 0x100) {
             age = 0;
         } else {
             age = CalculateAge_02098f20(profile->birthYear_0_0_, profile->birthMonth_1_4_, profile->birthDay_2_0_);
