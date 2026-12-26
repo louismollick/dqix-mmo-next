@@ -71,7 +71,7 @@ patch_copy game 'throw new Error("stale checkpoint");' 'throw new Error("stale c
 patch_copy game 'this.console.frame(input);' 'const sim = performance.now(); this.console.frame(input); probe.timings.add("simulation", sim);'
 patch_copy visit 'this.party.frame(inputs);' 'const sim = performance.now(); this.party.frame(inputs); probe.timings.add("simulation", sim);'
 patch_copy game 'this.checkpoint();' '{ const at = performance.now(); this.checkpoint(); probe.timings.add("checkpoint", at); }'
-patch_copy visit 'this.host.frame % 3600 === 0) this.save();' 'this.host.frame % 3600 === 0) { const at = performance.now(); this.save(); probe.timings.add("checkpoint", at); }'
+patch_copy visit 'this.host.frame % 3600 === this.host.phase % 3600) this.save();' 'this.host.frame % 3600 === this.host.phase % 3600) { const at = performance.now(); this.save(); probe.timings.add("checkpoint", at); }'
 patch_copy game 'let save: Uint8Array | undefined;' 'const at = performance.now(); let save: Uint8Array | undefined;'
 patch_copy game 'if (save) return this.#store(save, true);' 'try { if (save) { probe.quickSave(this.hero); return this.#store(save, true); } } finally { probe.timings.add("quickSave", at); }'
 for name in main game visit; do

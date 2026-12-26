@@ -107,7 +107,7 @@ export class Visit {
         this.host.db.query("DELETE FROM visits WHERE host=?").run(this.host.hero);
         this.host.checkpoint();
         this.seats.clear();
-      } else if (changed || this.host.frame % 3600 === 0) this.save();
+      } else if (changed || this.host.frame % 3600 === this.host.phase % 3600) this.save();
       return firsts;
     })();
   }

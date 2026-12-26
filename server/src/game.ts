@@ -66,7 +66,7 @@ async function boot(game: Console, pause: () => Promise<void>) {
 export class Game {
   frame = 0;
   #profile = "";
-  readonly #phase: number;
+  readonly phase: number;
   title: TitleId | null;
   #pressed = JSON.stringify({ buttons: 0 });
   #save: Uint8Array | null;
@@ -80,7 +80,7 @@ export class Game {
     // Heroes started together would otherwise all compress their snapshots
     // and export their Quick Saves during the same tick. The ID is stable
     // across reconnects and independent of the game's random state.
-    this.#phase = Number.parseInt(hero.slice(0, 6), 16) || 0;
+    this.phase = Number.parseInt(hero.slice(0, 6), 16) || 0;
     this.#save = save;
     this.title = (save && readCollection(save)?.titles[0]) ?? null;
   }
@@ -277,7 +277,7 @@ export class Game {
       // Guest cards come from other games and cannot be replayed from keys.
       // Take the first periodic snapshot 15–55 seconds into play, away
       // from boot and the first minute's export. Keep the 3600-tick period.
-      if (added || this.frame % 3600 === 900 + (this.#phase % 2400)) this.checkpoint();
+      if (added || this.frame % 3600 === 900 + (this.phase % 2400)) this.checkpoint();
       return firsts;
     })();
   }
@@ -285,7 +285,7 @@ export class Game {
   // Only solo play comes through advance(). Retry once a second when due,
   // even if the player closed the tab or spent the last minute in a battle.
   #autosave() {
-    if (this.frame < 60 || this.frame % 60 !== this.#phase % 60) return;
+    if (this.frame < 60 || this.frame % 60 !== this.phase % 60) return;
     if (this.#save) {
       const last = this.db
         .query<{ frame: number }, [string]>("SELECT frame FROM portable WHERE hero=?")
