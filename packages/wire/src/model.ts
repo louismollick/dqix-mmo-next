@@ -44,7 +44,7 @@ export function readModel(
         weight = next() | 0,
         texture = next();
       const count = next();
-      if (count > 64) throw Error("Invalid track count");
+      if (count > 255 || count > 2 * (end - i)) throw Error("Invalid track count");
       const tracks = new Uint16Array(words.buffer, words.byteOffset + i * 4, count);
       i += (count + 1) >> 1;
       return { handle, time, weight, texture, tracks };

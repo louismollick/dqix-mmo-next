@@ -37,12 +37,21 @@ function clip(x: number, y: number) {
     Uint32Array.of(0x4341004a, 0x10003, 3, 44, 44, 24, 0x270, 0x40020000, 44, 0, 0, x, y).buffer,
   );
 }
-function command() {
+function command(tracks = Uint16Array.of(256)) {
   const defaults = [0x123, 0x456, 0x1f0080];
-  const layers = [2, 4096, 1024, 0, 1, 256, 3, 4096, 3072, 0, 1, 256];
+  const packed = new Uint32Array(Math.ceil(tracks.length / 2));
+  new Uint16Array(packed.buffer).set(tracks);
+  const layers = [2, 4096, 1024, 0, tracks.length, ...packed, 3, 4096, 3072, 0, 1, 256];
   const fields = [1, 0, 8, 0, ...defaults, -1, 0, 0, 0, 4096, 0, 0, 0, 1, 2, ...layers, 1, ...defaults, 0, 0];
   return readModel(Uint32Array.of(MODEL | (fields.length << 8), ...fields));
 }
+
+test("a full byte of track entries leaves the next clip aligned", () => {
+  const tracks = Uint16Array.from({ length: 255 }, (_, i) => 256 + i);
+  const [first, second] = command(tracks).joints.clips;
+  expect(first?.tracks).toEqual(tracks);
+  expect(second?.tracks).toEqual(Uint16Array.of(256));
+});
 
 test("compressed keys and both layer weights affect the exact draw and the stored slot", () => {
   const resources = [undefined, shape(), clip(12, 20), clip(-8, 12)];
