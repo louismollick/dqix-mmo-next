@@ -11,7 +11,7 @@
  *            the Extras that changed, as JSON; or nothing
  */
 import type { SoundMessage } from "@dqix/sound/messages";
-import { type ArtIndex, type ArtReader, UnclassifiedArt } from "./art.ts";
+import { type ArtIndex, type ArtReader, type Paint, UnclassifiedArt } from "./art.ts";
 import { Reader, Writer } from "./bytes.ts";
 import {
   COMMANDS,
@@ -395,7 +395,7 @@ export type Update = {
   models: Drawing["models"];
   ghosts: DisplayGhost[];
   guests: DisplayGhost[];
-  memory: { address: number; data: Uint8Array<ArrayBuffer> }[];
+  memory: { address: number; data: Uint8Array<ArrayBuffer>; paint?: Paint[] }[];
   /** The same array as before while the game has no new 3D picture. */
   drawing: Uint32Array;
   lists: Map<number, Uint8Array>;
@@ -459,10 +459,11 @@ export class Decoder {
       if (!bytes || address < previousEnd || address + bytes > start + size)
         throw new Error("Invalid display span");
       previousEnd = address + bytes;
-      memory.push({
-        address,
-        data: isArt(start) ? this.#art.read(from, bytes, address) : Uint8Array.from(from.data(bytes)),
-      });
+      const paint: Paint[] = [];
+      const data = isArt(start)
+        ? this.#art.read(from, bytes, address, paint)
+        : Uint8Array.from(from.data(bytes));
+      memory.push(paint.length ? { address, data, paint } : { address, data });
     }
     const size = from.number();
     if (size) {

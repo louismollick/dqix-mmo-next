@@ -261,7 +261,7 @@ class Game {
       this.#waiting.shift();
       latest = update;
       memory.now++;
-      for (const { address, data } of update.memory) memory.write(address, data);
+      for (const { address, data, paint } of update.memory) memory.write(address, data, paint);
       this.#renderer.show(update);
       const turn = this.#turn.show(update, now);
       if (turn) this.#renderer.previewTurn(turn);

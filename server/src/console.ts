@@ -8,15 +8,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { faces, GLYPH_SIZE, glyphOrigin, glyphTextures, ROWS, readFont, SMALL_GLYPHS } from "@dqix/rom/glyph";
-import {
-  COUP_HIGHLIGHTS,
-  coupHighlights,
-  LOADED_PALETTES,
-  MENU_INKS,
-  PALETTE_ORIGIN,
-  PARTY_HP,
-  SPRITE_TEXT,
-} from "@dqix/rom/palettes";
+import { LOADED_PALETTES, MENU_INKS, PALETTE_ORIGIN, SPRITE_TEXT } from "@dqix/rom/palettes";
 import { type Module, readProgram } from "@dqix/rom/program";
 import { latin1, Rom } from "@dqix/rom/rom";
 import { Loader } from "@dqix/sound/load";
@@ -251,7 +243,6 @@ export class Console {
     this.#program = program;
     this.models = new Models(this, program);
     this.sound = new Sound(program.sounds);
-    let highlights: Uint32Array | undefined;
     const paletteId = program.rom.paths.get("data/ani/bg_def.bncl");
     const canvasPalette = paletteId === undefined ? undefined : program.rom.files[paletteId];
     const windowTiles = Math.min(256, (program.rom.file(WINDOW_TILES).length - 16) / 32);
@@ -368,26 +359,7 @@ export class Console {
         host_map_row: (src: number, dst: number, bytes: number, base: number) => {
           if (!this.#grottoRow(src, dst, bytes, base)) this.origins.mapRow(src, dst, bytes, base);
         },
-        host_copy: (src: number, dst: number, length: number) => {
-          // The battle command highlight can survive in sprite memory after a wipeout.
-          if (dst === 0x05000742 && length === 4) {
-            highlights ??= coupHighlights(program.rom);
-            const pair = highlights.indexOf(this.view.getUint32(src, true));
-            if (pair >= 0)
-              return this.origins.read(dst, length, COUP_HIGHLIGHTS.offset + pair * 4, PALETTE_ORIGIN);
-          }
-          // The field HUD chooses one of four HP colours through a shared scratch halfword.
-          // Tag only a matching ink. The encoder checks it again against the ROM.
-          if (src === 0x020fdc4c && length === 2) {
-            const ink = this.view.getUint16(src, true);
-            for (let i = 0; i < PARTY_HP.size; i += 2) {
-              const offset = PARTY_HP.offset + i;
-              if (this.view.getUint16(0x02000000 + offset, true) === ink)
-                return this.origins.read(dst, length, offset, PALETTE_ORIGIN);
-            }
-          }
-          this.origins.copy(src, dst, length);
-        },
+        host_copy: (src: number, dst: number, length: number) => this.origins.copy(src, dst, length),
         host_module_loaded: (overlay: number) => this.#fixPointers(`ov${String(overlay).padStart(3, "0")}`),
         host_sound: (id: number, values: number) => {
           if (id >= 0) this.sound.command(id, new Int32Array(this.memory.buffer, values, 8));

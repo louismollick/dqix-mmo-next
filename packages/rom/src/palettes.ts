@@ -4,24 +4,24 @@ import { type Rom, view } from "./rom.ts";
 // Only this fixed list, never an address from a packet, selects bytes from
 // the compressed block. The two character tables are loaded separately.
 export const PALETTE_ORIGIN = -256;
-export const PARTY_HP = { offset: 0xe7044, size: 8 };
+const PARTY_HP = { offset: 0xe7044, size: 8 };
 const UI = [
   { offset: 0xe7170, size: 512 }, // printed text
   { offset: 0xe7390, size: 32 }, // bitmap
   { offset: 0xe7af8, size: 32 }, // dialogue
 ] as const;
-export const LOADED_PALETTES = [
+const TABLES = [
   ...UI,
   { offset: 0x109928, size: 296 }, // hair, three skin depths, eyes
   { offset: 0x109dcc, size: 512 }, // party panels
 ] as const;
 
+export const LOADED_PALETTES = [...TABLES, PARTY_HP];
+
 // Generated palettes use virtual offsets after the loaded tables.
 export const SPRITE_TEXT = { offset: 0x110000, size: 7 * 32 };
-export const MENU_INKS = { offset: 0x110100, size: 6 };
-const PULSE_STEPS = 63;
-export const COUP_HIGHLIGHTS = { offset: 0x110200, size: (PULSE_STEPS + 2) * 4 };
-export const PALETTES = [...LOADED_PALETTES, SPRITE_TEXT, MENU_INKS, PARTY_HP, COUP_HIGHLIGHTS];
+export const MENU_INKS = { offset: 0x110100, size: 8 };
+export const PALETTES = [...TABLES, SPRITE_TEXT, MENU_INKS, PARTY_HP];
 
 function overlayColours(rom: Rom, overlay: number, address: number, size: number) {
   const entry = view(rom.read(rom.u32(0x50) + overlay * 32, 32));
@@ -33,39 +33,15 @@ function overlayColours(rom: Rom, overlay: number, address: number, size: number
   return bytes.subarray(0, size);
 }
 
-// The quest menu, ingredient menu and staff roll each replace a single ink.
+// Quest, ingredient and staff roll inks, then the grey shared by the party,
+// attributes, records and item panels.
 function menuInks(rom: Rom) {
   const inks = new Uint8Array(MENU_INKS.size);
   inks.set(overlayColours(rom, 4, 0x02166abc, 2));
   inks.set(overlayColours(rom, 23, 0x021dd328, 2), 2);
   inks.set(overlayColours(rom, 28, 0x021d9178, 2), 4);
+  inks.set(overlayColours(rom, 2, 0x0216cc86, 2), 6);
   return inks;
-}
-
-// The Coup de Grâce command pulses in 0.05-radian steps up to pi, then
-// restarts. On the last turn it blinks between two fixed pairs instead.
-export function coupHighlights(rom: Rom) {
-  const rgb = view(overlayColours(rom, 0, 0x02183488, 8 * 6));
-  const pairs = new Uint32Array(COUP_HIGHLIGHTS.size / 4);
-  let angle = 0;
-  for (let i = 0; i < pairs.length; i++) {
-    const blink = i >= PULSE_STEPS;
-    const blend = blink ? i - PULSE_STEPS : Math.fround(Math.sin(angle));
-    let pair = 0;
-    for (let colour = 0; colour < 2; colour++) {
-      const row = (blink ? 24 : 0) + colour * 12;
-      for (let channel = 0; channel < 3; channel++) {
-        const at = row + channel * 2;
-        const start = rgb.getUint16(at, true);
-        const end = rgb.getUint16(at + 6, true);
-        const value = start + Math.trunc(Math.fround((end - start) * blend));
-        pair |= value << (colour * 16 + channel * 5);
-      }
-    }
-    pairs[i] = pair;
-    angle = Math.fround(angle + Math.fround(0.05));
-  }
-  return pairs;
 }
 
 function spriteText(table: DataView) {
@@ -122,6 +98,5 @@ export function palettes(rom: Rom) {
     spriteText(view(decoded.subarray(0xe78a0 - start))),
     menuInks(rom),
     decoded.slice(0, PARTY_HP.size),
-    new Uint8Array(coupHighlights(rom).buffer),
   ];
 }

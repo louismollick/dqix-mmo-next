@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "NitroSDK/Cache.h"
 
@@ -28,6 +29,7 @@ extern "C" ARM void DrawNoticeText_020947f0(Struct_020947f0* noticeQueue) {
     if (grayLevel < 0) grayLevel = 0;
     if (grayLevel > 31) grayLevel = 31;
     unsigned short color = grayLevel | (grayLevel << 5) | (grayLevel << 10);
+    host_window_tint(&color, color);
     CleanInvalidateCacheRange((const void*)(&color), 2);
     if (noticeQueue->isSubScreen_3c8_7_ == 0) LoadToMainObjStandardPalette(&color, 0x1fe, 2);
     else LoadToSubObjStandardPalette(&color, 0x1fe, 2);

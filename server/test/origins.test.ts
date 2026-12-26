@@ -444,7 +444,7 @@ test("animation curves and virtual palettes cannot masquerade as models", () => 
   source.files.push({ id: 0, start: 512, end: 1184 }, { id: 1, start: 1184, end: 2432 });
   header.setUint32(0x50, 2500, true);
   for (const [overlay, address, size] of [
-    [0, 0x02183488, 48],
+    [2, 0x0216cc86, 2],
     [4, 0x02166abc, 2],
     [23, 0x021dd328, 2],
     [28, 0x021d9178, 2],
@@ -459,9 +459,9 @@ test("animation curves and virtual palettes cannot masquerade as models", () => 
   expect(local.read(new Reader(Uint8Array.of(9, virtual, 0, 0, 0)), 4)).toEqual(
     Uint8Array.of(12, 34, 56, 78),
   );
-  // The staff roll uses the last of three local inks. No adjacent data is eligible.
+  // The staff roll uses the third of four local inks. No adjacent data is eligible.
   expect(local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 4)), 2)).toEqual(Uint8Array.of(42, 63));
-  expect(() => local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 6)), 2)).toThrow();
+  expect(() => local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 8)), 2)).toThrow();
   expect(() => local.mesh(new Reader(Uint8Array.of(virtual, 0, 0, 0, 0)), 4)).toThrow("palette");
 });
 

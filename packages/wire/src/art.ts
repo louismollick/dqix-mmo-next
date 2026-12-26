@@ -1,4 +1,12 @@
-import { faces, glyphOrigin, glyphTextures, SMALL_FONT, SMALL_GLYPHS, smallTiles } from "@dqix/rom/glyph";
+import {
+  faces,
+  GLYPH_SIZE,
+  glyphOrigin,
+  glyphTextures,
+  SMALL_FONT,
+  SMALL_GLYPHS,
+  smallTiles,
+} from "@dqix/rom/glyph";
 /**
  * Art goes over the wire as places in the ROM: which file, which member of
  * it, which part of that once unfolded, and which bytes. The server follows file loads, decompression
@@ -287,12 +295,12 @@ export class ArtIndex {
         const start = source && base ? base.offset - source.start : 0;
         if (base && (!source || start < 0 || start + 32 > source.part.data.length)) continue;
         const pixels = source?.part.data.subarray(start, start + 32);
-        const rendered = this.#tiles.draw(o.tile, pixels);
+        const writers = o.tile.stamps.length > MAX_STAMPS ? new Uint32Array(64) : undefined;
+        const rendered = this.#tiles.draw(o.tile, pixels, writers);
         let matched = 0;
         while (matched < length && rendered[offset + matched] === bytes[from + matched]) matched++;
         if (matched !== length) continue;
         gap(from);
-        const writers = o.tile.stamps.length > MAX_STAMPS && this.#lastWriters(o.tile, pixels);
         for (let at = offset; at < offset + length; ) {
           const size = writers ? Math.min(MAX_STAMPS / 2, offset + length - at) : length;
           let stamps = o.tile.stamps;
@@ -300,7 +308,9 @@ export class ArtIndex {
             // Each byte holds two pixels, hence at most two contributing
             // stamps. Keep their drawing order and verify the clipped recipe.
             const used = writers.subarray(2 * at, 2 * (at + size));
-            stamps = stamps.filter((_, j) => used.includes(j));
+            stamps = stamps.filter((mark) => used.includes(mark));
+            // A slice with no writes only needs its base.
+            if (!stamps.length) stamps = o.tile.stamps.slice(0, 1);
             const part = this.#tiles.draw({ fill: o.tile.fill, stamps }, pixels);
             for (let j = at; j < at + size; j++)
               if (part[j] !== rendered[j]) throw new UnclassifiedArt("Invalid clipped tile");
@@ -345,24 +355,6 @@ export class ArtIndex {
     gap(bytes.length);
   }
 
-  // Outlined text may need more than one packet span per tile. A stamp
-  // either overwrites a pixel or leaves it alone. For untouched pixels the
-  // first stamp (index zero) is harmless and keeps the recipe nonempty.
-  #lastWriters(tile: Tile, base?: Uint8Array) {
-    const writers = new Uint8Array(64);
-    let before = base ?? new Uint8Array(32).fill(tile.fill);
-    for (const [i, mark] of tile.stamps.entries()) {
-      const after = this.#tiles.draw({ fill: tile.fill, stamps: [mark] }, before);
-      for (let j = 0; j < 32; j++) {
-        const change = (before[j] ?? 0) ^ (after[j] ?? 0);
-        if (change & 15) writers[2 * j] = i;
-        if (change & 240) writers[2 * j + 1] = i;
-      }
-      before = after;
-    }
-    return writers;
-  }
-
   #reference(out: Writer, part: Part, offset: number, length: number) {
     out.number(length * 2 + 1);
     this.#location(out, part, offset);
@@ -388,6 +380,15 @@ export class ArtIndex {
       out.number(fill);
     }
   }
+}
+
+/** Retain the names already in an upload alongside its decoded pixels.
+ * A message glyph can arrive in several independent 32-byte deltas. */
+export type MessageGlyph = { address: number; font: number; glyph: number; style: number };
+export type Paint = MessageGlyph | { address: number; writers: Uint32Array };
+
+export function messageGlyph(address: number, offset: number, font: number, style: number): MessageGlyph {
+  return { address: address - (offset % GLYPH_SIZE), font, glyph: Math.floor(offset / GLYPH_SIZE), style };
 }
 
 /** Reads what ArtIndex wrote, with the player's ROM. The client's side. */
@@ -454,7 +455,7 @@ export class ArtReader {
     return readMesh(from, part, size);
   }
 
-  read(from: Reader, bytes: number, address = 0): Uint8Array<ArrayBuffer> {
+  read(from: Reader, bytes: number, address = 0, paint?: Paint[]): Uint8Array<ArrayBuffer> {
     const out = new Uint8Array(bytes);
     for (let at = 0; at < bytes; ) {
       const head = from.number();
@@ -497,24 +498,35 @@ export class ArtReader {
         )
           throw new Error("Invalid tile");
         const stamps = Array.from({ length: count }, () => from.number());
-        out.set(this.#tiles.draw({ fill, stamps }, base).subarray(start, start + length), at);
+        const writers = paint && new Uint32Array(64);
+        out.set(this.#tiles.draw({ fill, stamps }, base, writers).subarray(start, start + length), at);
+        if (writers && paint) {
+          paint.push({ address: address + at, writers: writers.subarray(start * 2, (start + length) * 2) });
+        }
         at += length;
         continue;
       }
       const length = head >>> 1;
       if (!length || at + length > bytes) throw new Error("Invalid art length");
       if (!(head & 1)) throw new Error("Literal art is not supported");
-      out.set(this.#piece(from, length), at);
+      out.set(this.#piece(from, length, paint, address + at), at);
       at += length;
     }
     return out;
   }
 
-  #piece(from: Reader, length: number) {
-    const part = this.#member(from.number(), from.number())[from.number()];
+  #piece(from: Reader, length: number, paint?: Paint[], address = 0) {
+    const file = from.number(),
+      member = from.number(),
+      index = from.number();
+    const part = this.#member(file, member)[index];
     const start = from.number();
     if (!part || isAnimation(part) || start + length > part.length)
       throw new Error("a piece of art that isn't in the ROM");
+    if (paint && index && !member && address >= 0x06800000) {
+      const font = faces.findIndex((face) => this.#rom.paths.get(`data/pack_lv5/fi_${face}.bin`) === file);
+      if (font >= 0) paint.push(messageGlyph(address, start, font, index - 1));
+    }
     return part.subarray(start, start + length);
   }
 

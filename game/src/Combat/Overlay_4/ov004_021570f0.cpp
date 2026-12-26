@@ -3295,6 +3295,7 @@ extern "C" int LoadNounTableInPlace_020e56fc(void* nounTable, int fileData, int 
 // USA: PrepareDQVCScreen_ov004_0215bf94
 extern "C" ARM int PrepareDQVCScreen_ov004_0215bf94() {
     unsigned short* screenEntry = (unsigned short*)GetSubBG0ScreenBase();
+    host_map_row(nullptr, screenEntry, 0x1000, 0);
     int i;
     for (i = 0; i < 0x800; i++) {
         *screenEntry++ = 0;
