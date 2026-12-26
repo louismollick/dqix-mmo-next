@@ -13,6 +13,7 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   const c = new Console(program, { bootTime });
   const chip = c.game as typeof c.game & {
     DrawGlyphQuad_020417b0(slot: number, colour: number, bounds: number, alpha: number): void;
+    ResolveBone(slot: number, bind: number, result: number): void;
     StartGeometry(): void;
     GeometrySeedBits(): number;
     func_020c56b0(out: number): number;
@@ -63,6 +64,31 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   send(0x14, 0);
   read();
   expect([...clip.slice(12)]).toEqual([0, 0, 0, one]);
+  // Compare direct bone reads with the former restore/multiply/readback
+  // sequence. A bind transform must not replace the live matrices.
+  const bind = out + 256,
+    resolved = out + 384;
+  const pos = [0, one, 0, -one, 5, 0, 0, 0, one, -100, 200, 300];
+  const normal = [one, 7, -3, 5, one, 2, -1, 0, -one];
+  new Int32Array(c.memory.buffer, bind, 21).set([...pos, ...normal]);
+  send(0x17, one, 17, -31, -42, -one, 2, 3, 9, one, 700, -107, 3);
+  send(0x1b, one - 20, -one, one + 13);
+  send(0x13, 7);
+  send(0x15);
+  chip.ResolveBone(7, bind, resolved);
+  read();
+  expect([...clip]).toEqual([one, 0, 0, 0, 0, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one]);
+  expect([...direction]).toEqual([one, 0, 0, 0, one, 0, 0, 0, one]);
+  send(0x14, 7);
+  send(0x10, 1);
+  send(0x19, ...pos);
+  read();
+  expect(new Int32Array(c.memory.buffer, resolved, 16)).toEqual(clip);
+  send(0x10, 2);
+  send(0x1a, ...normal);
+  read();
+  expect(new Int32Array(c.memory.buffer, resolved + 64, 9)).toEqual(direction);
+  send(0x15);
   function visible(x: number) {
     send(0x70, x & 0xffff, one << 16, one | (one << 16));
     expect(chip.func_020c56b0(out)).toBe(0);

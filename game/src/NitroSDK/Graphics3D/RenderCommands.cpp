@@ -977,95 +977,40 @@ static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier)
 
 extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position);
 
-static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int modifier)
-{
-    int64_t weight = 0;
-    Nitro3DModel* model = handler->context->model;    
-    const Nitro3DInvBindMatrix* invBindMatrices = (Nitro3DInvBindMatrix*)((intptr_t)model + model->inverseBindsOffset);
-    unsigned int numTerms = handler->instructionPointer[2];
-    uint8_t* instructionPtr = handler->instructionPointer + 3;
-    
-    Nitro3DInvBindMatrix localCopy;
-    func_020ca458(0, &localCopy, sizeof(Nitro3DInvBindMatrix));
+extern "C" void ResolveBone(unsigned slot, const Nitro3DInvBindMatrix* bind, Nitro3DSSkinningInvBindMatrix* result);
 
+static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int)
+{
+    const auto* model = handler->context->model;
+    const auto* binds = (const Nitro3DInvBindMatrix*)((const char*)model + model->inverseBindsOffset);
+    const auto* command = handler->instructionPointer;
+    Matrix4x3 position = {}, direction = {};
+    // Preserve the saved projection slot. Only the blended matrices below
+    // survive to the mesh, so intermediate bone operations stay local.
     GXFIFO_MATRIX_MODE = 0; // projection
     GXFIFO_MATRIX_STORE = 1;
     GXFIFO_MATRIX_IDENTITY = 0;
     GXFIFO_MATRIX_MODE = 2; // position+vector
 
-    Matrix4x4* cachedPosMatrix;
-    Matrix3x3* cachedDirMatrix;
-    
-    for (unsigned int termCounter = 0; termCounter < numTerms; termCounter++)
+    for (unsigned i = 0; i < command[2]; ++i)
     {
-        unsigned int inverseBindIndex = instructionPtr[1];
-        
-        int inBitfield = TestBitfieldBit(handler->invBindBitfield, inverseBindIndex);
-        cachedPosMatrix = &g_nitro3DSkinningEquationBuffer.matrices[inverseBindIndex].mat4x4;
-        if (!inBitfield)
+        const auto* term = command + 3 + i * 3;
+        const unsigned bone = term[1];
+        auto& transform = g_nitro3DSkinningEquationBuffer.matrices[bone];
+        if (!TestBitfieldBit(handler->invBindBitfield, bone))
         {
-            SetBitfieldBit(handler->invBindBitfield, inverseBindIndex);
-            // retrieve the local-to-world matrix from the stack
-            GXFIFO_MATRIX_GET = instructionPtr[0];
-            GXFIFO_MATRIX_MODE = 1; // position
-            func_020c51a4(invBindMatrices[inverseBindIndex].mat4x3.entries);
+            SetBitfieldBit(handler->invBindBitfield, bone);
+            ResolveBone(term[0], &binds[bone], &transform);
         }
-
-        if (termCounter != 0)
-        {
-            localCopy.mat3x3.entries[0] += (weight * cachedDirMatrix->entries[0]) >> 12;
-            localCopy.mat3x3.entries[1] += (weight * cachedDirMatrix->entries[1]) >> 12;
-            localCopy.mat3x3.entries[2] += (weight * cachedDirMatrix->entries[2]) >> 12;
-            localCopy.mat3x3.entries[3] += (weight * cachedDirMatrix->entries[3]) >> 12;
-            localCopy.mat3x3.entries[4] += (weight * cachedDirMatrix->entries[4]) >> 12;
-            localCopy.mat3x3.entries[5] += (weight * cachedDirMatrix->entries[5]) >> 12;
-            localCopy.mat3x3.entries[6] += (weight * cachedDirMatrix->entries[6]) >> 12;
-            localCopy.mat3x3.entries[7] += (weight * cachedDirMatrix->entries[7]) >> 12;
-            localCopy.mat3x3.entries[8] += (weight * cachedDirMatrix->entries[8]) >> 12;
-        }
-        if (!inBitfield)
-        {
-            while (func_020c54fc(cachedPosMatrix) != 0) {}
-            GXFIFO_MATRIX_MODE = 2; // position+vector
-            func_020c51c0(invBindMatrices[inverseBindIndex].mat3x3.entries);
-        }
-        weight = instructionPtr[2] << 4; // as int -> fixed point this is division by 256
-        localCopy.mat4x3.entries[0] +=  (weight * cachedPosMatrix->entries[ 0]) >> 12;
-        localCopy.mat4x3.entries[1] +=  (weight * cachedPosMatrix->entries[ 1]) >> 12;
-        localCopy.mat4x3.entries[2] +=  (weight * cachedPosMatrix->entries[ 2]) >> 12;
-        localCopy.mat4x3.entries[3] +=  (weight * cachedPosMatrix->entries[ 4]) >> 12;
-        localCopy.mat4x3.entries[4] +=  (weight * cachedPosMatrix->entries[ 5]) >> 12;
-        localCopy.mat4x3.entries[5] +=  (weight * cachedPosMatrix->entries[ 6]) >> 12;
-        localCopy.mat4x3.entries[6] +=  (weight * cachedPosMatrix->entries[ 8]) >> 12;
-        localCopy.mat4x3.entries[7] +=  (weight * cachedPosMatrix->entries[ 9]) >> 12;
-        localCopy.mat4x3.entries[8] +=  (weight * cachedPosMatrix->entries[10]) >> 12;
-        localCopy.mat4x3.entries[9] +=  (weight * cachedPosMatrix->entries[12]) >> 12;
-        localCopy.mat4x3.entries[10] += (weight * cachedPosMatrix->entries[13]) >> 12;
-        localCopy.mat4x3.entries[11] += (weight * cachedPosMatrix->entries[14]) >> 12;
-
-        instructionPtr += 3;
-        cachedDirMatrix = &g_nitro3DSkinningEquationBuffer.matrices[inverseBindIndex].mat3x3;
-        if (!inBitfield)
-        {
-            while (func_020c552c(cachedDirMatrix) != 0) {}
-        }
+        // Round each weighted term before summing. Normals have no translation.
+        const long long weight = term[2];
+        for (int j = 0; j < 12; ++j)
+            position.entries[j] += (weight * transform.mat4x4.entries[j + j / 3]) >> 8;
+        for (int j = 0; j < 9; ++j)
+            direction.entries[j] += (weight * transform.mat3x3.entries[j]) >> 8;
     }
 
-    localCopy.mat3x3.entries[0] += (weight * cachedDirMatrix->entries[0]) >> 12;
-    localCopy.mat3x3.entries[1] += (weight * cachedDirMatrix->entries[1]) >> 12;
-    localCopy.mat3x3.entries[2] += (weight * cachedDirMatrix->entries[2]) >> 12;
-    localCopy.mat3x3.entries[3] += (weight * cachedDirMatrix->entries[3]) >> 12;
-    localCopy.mat3x3.entries[4] += (weight * cachedDirMatrix->entries[4]) >> 12;
-    localCopy.mat3x3.entries[5] += (weight * cachedDirMatrix->entries[5]) >> 12;
-    localCopy.mat3x3.entries[6] += (weight * cachedDirMatrix->entries[6]) >> 12;
-    localCopy.mat3x3.entries[7] += (weight * cachedDirMatrix->entries[7]) >> 12;
-    localCopy.mat3x3.entries[8] += (weight * cachedDirMatrix->entries[8]) >> 12;
-
-    // The port always consumes twelve words. Translation is ignored here.
-    // Zero it explicitly so neither the display nor a Ghost reads past the matrix.
-    Matrix4x3 direction = {};
-    __builtin_memcpy(direction.entries, localCopy.mat3x3.entries, sizeof(localCopy.mat3x3.entries));
-    SubmitSkin(model, direction.entries, localCopy.mat4x3.entries);
+    SubmitSkin(model, direction.entries, position.entries);
     GXFIFO_MATRIX_MODE = 0;
     GXFIFO_MATRIX_GET = 1;
     GXFIFO_MATRIX_MODE = 2;

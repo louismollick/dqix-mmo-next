@@ -4,6 +4,7 @@
 // (tools/rewrite.ts).
 #include "host.h"
 #include "Graphics/Model3D.h"
+#include "NitroSDK/Graphics3D/Internal.h"
 #include "NitroSDK/Graphics3D/RenderConfig.h"
 #include "Graphics/SPRSprite.h"
 
@@ -237,6 +238,20 @@ extern "C" void runMatrixCommand(int command, const int* words)
 // destination, retaining the usual tracking for writes to model memory.
 extern "C" void func_020ca568(const void*, void*);
 extern "C" void func_020ca528(const void*, void*);
+
+// A skinning term only reads a saved bone. The projection is identity for
+// this calculation and SubmitSkin replaces both live matrices before use.
+extern "C" void ResolveBone(unsigned slot, const Nitro3DInvBindMatrix* bind, Nitro3DSSkinningInvBindMatrix* result)
+{
+    Matrix position = geometry.savedPosition[slot & 31];
+    Matrix direction = geometry.savedDirection[slot & 31];
+    multiply(position, matrixOf(0x19, bind->mat4x3.entries));
+    multiply(direction, matrixOf(0x1a, bind->mat3x3.entries));
+    func_020ca568(&position, &result->mat4x4);
+    int normal[9];
+    for (int i = 0; i < 9; ++i) normal[i] = direction.m[i + i / 3];
+    func_020ca528(normal, &result->mat3x3);
+}
 
 extern "C" int func_020c54fc(void* destination)
 {

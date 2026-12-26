@@ -7,7 +7,7 @@ import { meshes } from "@dqix/wire/meshes";
 import { DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { BUTTONS, Console, loadProgram } from "../src/console.ts";
-import { inlineMesh, inlineScenery } from "./scenery.ts";
+import { inlineMesh, inlineScenery, normalizeSetup } from "./scenery.ts";
 import { comparePictures } from "./story.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
@@ -27,6 +27,34 @@ test("a model test saves the placement and starts an empty triangle", () => {
   expect(current).toEqual(
     draw(0x11, 0x31b, 8192, 8192, 8192, 0x129, 0x30c1, 0x140, 0, 0x41, 0x370, 0, 0, 0, 0x112, 1),
   );
+});
+
+test("the reference drops only overwritten terms of a complete skin blend", () => {
+  const start = [0x110, 0, 0x113, 1, 0x15, 0x110, 2];
+  const term = [0x114, 7, 0x110, 1, 0xc19, ...Array(12).fill(3), 0x110, 2, 0x91a, ...Array(9).fill(4)];
+  const blend = [0xc17, ...Array(12).fill(5), 0x110, 1, 0xc17, ...Array(12).fill(6)];
+  const finish = [0x110, 0, 0x114, 1, 0x110, 2, 0x113, 13];
+  const current = Uint32Array.of(...start, ...blend, ...finish);
+  const old = Uint32Array.of(...start, ...term, ...term, ...blend, ...finish);
+  const normalize = (drawing: Uint32Array) =>
+    normalizeSetup({
+      drawing,
+      scene: { hero: [0, drawing.length], overlays: [], map: "", place: 0 },
+      frame: 1,
+      input: 0,
+      movie: null,
+      sound: [],
+      ghosts: [],
+      guests: [],
+      lists: new Map(),
+      memory: [],
+    });
+  expect(normalize(old)).toEqual(normalize(current));
+  expect(normalize(old.subarray(0, -2)).drawing).toHaveLength(old.length - 2);
+  old[start.length + 2 * term.length + 1] = 100;
+  expect(normalize(old).drawing).not.toEqual(current);
+  old[start.length + 4] = 0xc17;
+  expect(normalize(old).drawing).toHaveLength(old.length);
 });
 
 test.skipIf(!DQIX_ROM)("zone lists never change the server's matrices or visibility", () => {
@@ -60,13 +88,13 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     const digest = (drawing: Uint32Array) => createHash("sha256").update(drawing).digest("hex");
     const kept = new Map<number, Uint8Array>();
     let frame = 0;
-    // From 758bbc22 via normalizeBounds, after verifying the first
-    // two full drawings against the frozen 4d47fe46 hashes.
+    // From 7be468c7 via normalizeSetup, after checking the original
+    // hashes. The game must no longer send any intermediate terms.
     for (const [tick, boxes, shortCount, expected] of [
-      [0, 26, 76, "763e91e7fb1630d2428ba77e36fdd2081400d4c04f7fd64700c6cc2d8518e779"],
-      [30, 26, 76, "f9cbeb7938ef9cb9138eb1ef32f214db39c48054277d4bd3badf559782ec09ab"],
-      [72, 26, 79, "138f5d19cb16591e7be5dc34894c7cf309b788a8660db8d81d8cd2815945ce46"],
-      [210, 29, 20, "bf80cc364c875780cd7fd4db2d2cb55d1b74e500ef20a1b693cc1a711bd04900"],
+      [0, 26, 76, "346904fa46ac3a6511c8fb338cb1182fd25dfec7d0e4400f6b311424777dd7c3"],
+      [30, 26, 76, "45ab261b20ac2de7d94d3b3629b3e673d7e8d569a7a8e3d9fd826d7f969ce546"],
+      [72, 26, 79, "9fb01b6a58d4edca0ab1d3424275f4ce8e7c67f873707946ae8b60bc1b1079f5"],
+      [210, 29, 20, "f573fa98db012ecf4692a767710c6982df0cb469c64cf5a1feb0db311f483d5a"],
     ] as const) {
       while (frame < tick) {
         frame++;
@@ -83,6 +111,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       expect(tested).toBe(boxes);
       expect(short).toHaveLength(shortCount);
       const full = inlineScenery(picture, kept);
+      expect(normalizeSetup(full)).toBe(full);
       expect(digest(full.drawing)).toBe(expected);
       expect(local.run(drawing, lists)).toEqual(original.run(full.drawing, full.lists));
       if (tick !== 0) continue;

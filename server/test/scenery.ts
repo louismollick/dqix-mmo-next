@@ -62,10 +62,53 @@ export function inlineScenery(picture: Update, kept: Update["lists"] = new Map()
   };
 }
 
-// The old build sent all six box coordinates and the temporary scale.
-// Only normalize the precise push/scale/empty triangle/test/pop sequence.
-// Every other command, including the decision to draw each mesh, must match.
-export function normalizeBounds(picture: Update): Update {
+// A former skin blend temporarily loaded each uncached bone with the
+// projection set to identity. Both live matrices were replaced before
+// any vertices. Match the entire setup and restore around those terms.
+// Keep both final matrices, all slots used by the blend and its order.
+function afterBones(w: Uint32Array, i: number) {
+  if (
+    w[i + 1] !== 0 ||
+    w[i + 2] !== 0x113 ||
+    w[i + 3] !== 1 ||
+    w[i + 4] !== 0x15 ||
+    w[i + 5] !== 0x110 ||
+    w[i + 6] !== 2
+  )
+    return i;
+  let j = i + 7;
+  while (
+    w[j] === 0x114 &&
+    w[j + 2] === 0x110 &&
+    w[j + 3] === 1 &&
+    w[j + 4] === 0xc19 &&
+    w[j + 17] === 0x110 &&
+    w[j + 18] === 2 &&
+    w[j + 19] === 0x91a
+  )
+    j += 29;
+  if (
+    j === i + 7 ||
+    w[j] !== 0xc17 ||
+    w[j + 13] !== 0x110 ||
+    w[j + 14] !== 1 ||
+    w[j + 15] !== 0xc17 ||
+    w[j + 28] !== 0x110 ||
+    w[j + 29] !== 0 ||
+    w[j + 30] !== 0x114 ||
+    w[j + 31] !== 1 ||
+    w[j + 32] !== 0x110 ||
+    w[j + 33] !== 2 ||
+    w[j + 34] !== 0x113 ||
+    j + 35 >= w.length
+  )
+    return i;
+  return j;
+}
+
+// Only collapse redundant bone calculations and the precise former
+// push/scale/empty triangle/test/pop sequence. Mesh decisions must match.
+export function normalizeSetup(picture: Update): Update {
   const { drawing, scene } = picture;
   const out: number[] = [];
   let begin = 0,
@@ -73,7 +116,11 @@ export function normalizeBounds(picture: Update): Update {
   for (let i = 0; i < drawing.length; ) {
     if (i === scene.hero?.[0]) begin = out.length;
     const header = drawing[i] ?? 0;
-    if (
+    const blend = header === 0x110 ? afterBones(drawing, i) : i;
+    if (blend !== i) {
+      out.push(...drawing.subarray(i, i + 7));
+      i = blend;
+    } else if (
       header === 0x11 &&
       drawing[i + 1] === 0x31b &&
       drawing[i + 2] === drawing[i + 3] &&
