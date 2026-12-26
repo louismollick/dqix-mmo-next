@@ -77,6 +77,33 @@ test.skipIf(!DQIX_ROM)("unflagged meshes only set vertex attributes and draw pri
   expect(short).toBe(30400);
 });
 
+// Repack the historical inline spans with one opcode per word. Comparing
+// the resulting draw items checks state, vertex data and draw order without
+// depending on the ROM's packing, padding or original addresses.
+function repack(full: Uint32Array, lists: ReadonlyMap<number, Uint8Array>, spans: Map<number, number>) {
+  const packed = new Map(lists);
+  const drawing: number[] = [];
+  for (let i = 0; i < full.length; ) {
+    const length = spans.get(drawing.length);
+    if (!length) {
+      drawing.push(full[i++] ?? 0);
+      continue;
+    }
+    const end = i + length;
+    const words: number[] = [];
+    while (i < end) {
+      const header = full[i++] ?? 0;
+      words.push(header & 255, ...full.subarray(i, i + (header >>> 8)));
+      i += header >>> 8;
+    }
+    const bytes = new Uint8Array(Uint32Array.from(words).buffer);
+    const id = drawing.length + 1;
+    packed.set(id, bytes);
+    drawing.push(0x200 | DRAW_FROM_MEMORY, id, bytes.length);
+  }
+  return { drawing: Uint32Array.from(drawing), lists: packed };
+}
+
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
   "local meshes follow a camera turn, walking and a change of map",
   () => {
@@ -116,7 +143,16 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       const full = inlineScenery(picture, kept);
       expect(normalizeSetup(full)).toBe(full);
       expect(digest(full.drawing)).toBe(expected);
-      expect(local.run(drawing, lists)).toEqual(original.run(full.drawing, full.lists));
+      const spans = new Map<number, number>();
+      for (const at of short) {
+        const bytes = lists.get(drawing[at + 1] ?? 0);
+        if (!bytes) throw Error("Missing short list");
+        const inline: number[] = [];
+        inlineMesh(bytes, inline);
+        spans.set(at, inline.length);
+      }
+      const reference = repack(full.drawing, full.lists, spans);
+      expect(local.run(drawing, lists)).toEqual(original.run(reference.drawing, reference.lists));
       if (tick !== 0) continue;
       const span = picture.scene.hero;
       const originalSpan = full.scene.hero;

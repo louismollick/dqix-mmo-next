@@ -147,6 +147,7 @@ export function captions(
   const rows: Quad[][] = [];
   const missing = new Set<number>();
   for (let i = 0; i < p.count; i++) {
+    if (p.meshes[i]) continue;
     const image = p.textures[i] ?? 0;
     if ((image & 0x1ff00000) !== 0x0c900000) continue;
     missing.add(i);

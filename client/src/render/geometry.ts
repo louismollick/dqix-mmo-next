@@ -1,11 +1,23 @@
 /**
- * The first half of the DS's 3D chip: turns its commands (matrices, lights, vertices) into polygons on the
- * screen. The second half, which fills them, is world.ts.
+ * Interpret drawing commands in order. Meshes keep their own vertices and take a snapshot of the
+ * current registers. Only immediate primitives (windows, sprites, etc.) need corners here.
  *
  * Numbers are the DS's own fixed-point ones (1.0 is 4096), so that a flat window drawn in 3D lands exactly
  * where the game put it.
  */
-import { COMMAND_WORDS, DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
+import { DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
+import {
+  JOINT_WORDS,
+  type Mesh,
+  type MeshDraw,
+  meshOf,
+  NO_CORNER,
+  Primitive,
+  signed,
+  tenth,
+} from "./mesh.ts";
+
+export { NO_CORNER } from "./mesh.ts";
 
 /** Bits of a polygon's `attributes` that others need. */
 export const POLYGON = {
@@ -26,9 +38,6 @@ const SHAPE_3X3 = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 const SHAPE_SCALE = [0, 5, 10];
 const SHAPE_MOVE = [12, 13, 14];
 
-const signed = (value: number, bits: number) => (value << (32 - bits)) >> (32 - bits);
-/** The three signed 10-bit numbers in a word. */
-const tenth = (word: number, i: number) => signed(word >> (i * 10), 10);
 const fifth = (word: number, i: number) => (word >> (i * 5)) & 31;
 
 function grown<T extends Int32Array | Uint32Array | Uint8Array | Int16Array | Uint16Array>(old: T): T {
@@ -39,22 +48,24 @@ function grown<T extends Int32Array | Uint32Array | Uint8Array | Int16Array | Ui
 
 /** The polygons of one 3D picture, in the order the game sent them. */
 export class Polygons {
+  /** Each entry is either an immediate polygon or one complete mesh. */
+  readonly meshes: (MeshDraw | undefined)[] = [];
   vertexCount = 0;
-  /** x, y, z, w of each vertex, before the division by w. */
-  positions = new Int32Array(4 * 8192);
+  /** x, y, z, w of each immediate vertex, before the division by w. */
+  positions = new Int32Array(4 * 256);
   /** Red, green, blue (0 to 31) and a spare byte, of each vertex. */
-  colours = new Uint8Array(4 * 8192);
+  colours = new Uint8Array(4 * 256);
   /** Where in the texture, in sixteenths of a dot. */
-  coordinates = new Int16Array(2 * 8192);
+  coordinates = new Int16Array(2 * 256);
 
   count = 0;
   /** Three or four vertices each; the fourth is 0xffffffff in a triangle. */
-  corners = new Uint32Array(4 * 4096);
-  attributes = new Uint32Array(4096);
-  textures = new Uint32Array(4096);
-  palettes = new Uint16Array(4096);
+  corners = new Uint32Array(4 * 256);
+  attributes = new Uint32Array(256);
+  textures = new Uint32Array(256);
+  palettes = new Uint16Array(256);
   /** Which of `viewports` each is drawn in. */
-  places = new Uint16Array(4096);
+  places = new Uint16Array(256);
   /** left, top, width, height in the DS's 256 x 192. */
   viewports: [number, number, number, number][] = [];
   /** Counts the pictures. */
@@ -66,6 +77,7 @@ export class Polygons {
     this.version++;
     this.vertexCount = this.count = 0;
     this.viewports = [];
+    this.meshes.length = 0;
   }
 
   roomForVertex() {
@@ -73,6 +85,15 @@ export class Polygons {
     this.positions = grown(this.positions);
     this.colours = grown(this.colours);
     this.coordinates = grown(this.coordinates);
+  }
+
+  addMesh(draw: MeshDraw) {
+    this.roomForPolygon();
+    const i = this.count++;
+    this.meshes[i] = draw;
+    this.attributes[i] = draw.attributes;
+    this.textures[i] = draw.image;
+    this.palettes[i] = draw.palette;
   }
 
   roomForPolygon() {
@@ -129,16 +150,13 @@ export class Geometry {
   private specular = 0;
   private emission = 0;
   private usesShine = false;
-  private readonly shine = new Uint8Array(128);
-  private readonly lights = Array.from({ length: 4 }, () => ({ x: 0, y: 0, z: 0, half: 0, colour: 0 }));
+  private shine = new Int32Array(32);
+  private lights = new Int32Array(20);
+  private sharedLights = false;
 
   private viewport: [number, number, number, number] = [0, 0, 256, 192];
   private isViewportNew = true;
-  /** What the vertices make (0 triangles, 1 quads, 2 and 3 strips of those), and those not used up yet. */
-  private shape = 0;
-  private readonly waiting = new Uint32Array(4);
-  private waitingCount = 0;
-  private isOdd = false;
+  private readonly primitive = new Primitive((a, b, c, d) => this.polygon(a, b, c, d));
 
   run(drawing: Uint32Array, lists: ReadonlyMap<number, Uint8Array>): Polygons {
     this.polygons.clear();
@@ -147,29 +165,75 @@ export class Geometry {
       const word = drawing[i] ?? 0;
       if ((word & 0xff) === DRAW_FROM_MEMORY) {
         const list = lists.get(drawing[i + 1] ?? 0);
-        if (list) this.runList(list);
+        if (list) this.drawMesh(meshOf(list));
       } else this.command(word & 0xff, drawing, i + 1);
       i += 1 + (word >>> 8);
     }
     return this.polygons;
   }
 
-  /** A list as the game stores it: four commands to a word, then the words of all four. */
-  private runList(list: Uint8Array) {
-    const words =
-      list.byteOffset % 4 === 0
-        ? new Uint32Array(list.buffer, list.byteOffset, list.length >> 2)
-        : new Uint32Array(list.slice().buffer, 0, list.length >> 2);
-    for (let i = 0; i < words.length; ) {
-      const four = words[i++] ?? 0;
-      for (let shift = 0; shift < 32; shift += 8) {
-        const command = (four >>> shift) & 0xff;
-        if (command === 0) continue;
-        const length = COMMAND_WORDS[command] ?? 0;
-        if (i + length > words.length) return; // cut off in the middle
-        this.command(command, words, i);
-        i += length;
-      }
+  /** Only the matrix palette and the registers change between instances. */
+  private drawMesh(mesh: Mesh) {
+    const matrices = new Int32Array(mesh.joints.length * JOINT_WORDS);
+    let at = 0;
+    for (const joint of mesh.joints) {
+      const position = joint.slot < 0 ? this.position : (this.savedPosition[joint.slot] ?? IDENTITY);
+      const direction = joint.slot < 0 ? this.direction : (this.savedDirection[joint.slot] ?? IDENTITY);
+      multiplyInto(this.clip, position, this.projection, joint.scale);
+      matrices.set(this.clip, at);
+      for (let i = 0; i < 12; i++) matrices[at + 16 + i] = at0(direction, i);
+      at += JOINT_WORDS;
+    }
+    this.isClipOld = true;
+    this.begin(0);
+    this.sharedLights = true;
+    this.polygons.addMesh({
+      mesh,
+      matrices,
+      attributes: this.attributes,
+      image: this.image,
+      palette: this.palette,
+      viewport: this.viewport,
+      material: Int32Array.of(
+        this.diffuse,
+        this.ambient,
+        this.specular | (this.usesShine ? 0x8000 : 0),
+        this.emission,
+      ),
+      texture: new Int32Array(this.texture),
+      inherited: Int32Array.of(this.rawS, this.rawT, this.s, this.t, this.red, this.green, this.blue, 0),
+      lights: this.lights,
+      shine: this.shine,
+    });
+
+    // The following primitive may start with a partial vertex, or inherit
+    // colour and coordinates. Only the last writes survive a complete list.
+    const last = mesh.vertices.at(-1);
+    if (last) {
+      this.x = last.x;
+      this.y = last.y;
+      this.z = last.z;
+    }
+    if (mesh.uv !== undefined) this.coordinate(mesh.uv);
+    if (mesh.normal) {
+      const { word, joint } = mesh.normal;
+      const slot = mesh.joints[joint]?.slot ?? -1;
+      this.normal(
+        tenth(word, 0),
+        tenth(word, 1),
+        tenth(word, 2),
+        slot < 0 ? this.direction : (this.savedDirection[slot] ?? IDENTITY),
+      );
+    } else if (mesh.colour !== undefined) this.colour(mesh.colour);
+    if (mesh.mapping !== undefined)
+      this.normalCoordinate(tenth(mesh.mapping, 0), tenth(mesh.mapping, 1), tenth(mesh.mapping, 2));
+    if (mesh.slot >= 0) this.restore(mesh.slot);
+    if (mesh.scale) {
+      this.given.set(IDENTITY);
+      this.given[0] = mesh.scale[0];
+      this.given[5] = mesh.scale[1];
+      this.given[10] = mesh.scale[2];
+      this.multiply(false);
     }
   }
 
@@ -229,20 +293,12 @@ export class Geometry {
         this.colour(word);
         break;
       case 0x21:
+        this.normalCoordinate(tenth(word, 0), tenth(word, 1), tenth(word, 2));
         this.normal(tenth(word, 0), tenth(word, 1), tenth(word, 2));
         break;
-      case 0x22: {
-        const s = signed(word, 16);
-        const t = word >> 16;
-        this.rawS = this.s = s;
-        this.rawT = this.t = t;
-        if (this.image >>> 30 === 1) {
-          const m = this.texture;
-          this.s = fixed(s * at0(m, 0) + t * at0(m, 4) + at0(m, 8) + at0(m, 12));
-          this.t = fixed(s * at0(m, 1) + t * at0(m, 5) + at0(m, 9) + at0(m, 13));
-        }
+      case 0x22:
+        this.coordinate(word);
         break;
-      }
       case 0x23:
         this.vertex(signed(word, 16), word >> 16, signed(words[at + 1] ?? 0, 16));
         break;
@@ -287,13 +343,12 @@ export class Geometry {
       case 0x32:
         this.light(word >>> 30, tenth(word, 0), tenth(word, 1), tenth(word, 2));
         break;
-      case 0x33: {
-        const light = this.lights[word >>> 30];
-        if (light) light.colour = word & 0x7fff;
+      case 0x33:
+        this.editLights();
+        this.lights[16 + (word >>> 30)] = word & 0x7fff;
         break;
-      }
       case 0x34:
-        for (let i = 0; i < 128; i++) this.shine[i] = (words[at + (i >> 2)] ?? 0) >> ((i & 3) * 8);
+        this.shine = new Int32Array(words.subarray(at, at + 32));
         break;
       case MODEL_BOUNDS:
         // The temporary scale is popped without emitting vertices. A later
@@ -319,10 +374,8 @@ export class Geometry {
   }
 
   private begin(shape: number) {
-    this.shape = shape;
+    this.primitive.begin(shape);
     this.attributes = this.nextAttributes;
-    this.waitingCount = 0;
-    this.isOdd = false;
   }
 
   // Matrices ------------------------------------------------------------------------------------------
@@ -388,45 +441,65 @@ export class Geometry {
     this.blue = fifth(word, 2);
   }
 
-  private light(number: number, x: number, y: number, z: number) {
-    const light = this.lights[number];
-    if (!light) return;
-    const m = this.direction;
-    const along = (i: number) => signed(fixed(x * at0(m, i) + y * at0(m, 4 + i) + z * at0(m, 8 + i)), 11);
-    light.x = signed(-along(0), 11);
-    light.y = signed(-along(1), 11);
-    light.z = signed(-along(2), 11);
-    const facing = 512 - along(2);
-    light.half = facing === 0 ? 0 : Math.trunc((1 << 18) / facing);
+  // Most meshes in a scene share the same four lights.
+  private editLights() {
+    if (this.sharedLights) this.lights = this.lights.slice();
+    this.sharedLights = false;
   }
 
-  /** A vertex's normal: with the lights and the material it gives the vertex's colour. */
-  private normal(x: number, y: number, z: number) {
+  private light(number: number, x: number, y: number, z: number) {
+    this.editLights();
+    const m = this.direction;
+    const along = (i: number) => signed(fixed(x * at0(m, i) + y * at0(m, 4 + i) + z * at0(m, 8 + i)), 11);
+    this.lights[number * 4 + 0] = signed(-along(0), 11);
+    this.lights[number * 4 + 1] = signed(-along(1), 11);
+    this.lights[number * 4 + 2] = signed(-along(2), 11);
+    const facing = 512 - along(2);
+    this.lights[number * 4 + 3] = facing === 0 ? 0 : Math.trunc((1 << 18) / facing);
+  }
+
+  private coordinate(word: number) {
+    const s = signed(word, 16);
+    const t = word >> 16;
+    this.rawS = this.s = s;
+    this.rawT = this.t = t;
+    if (this.image >>> 30 === 1) {
+      const m = this.texture;
+      this.s = fixed(s * at0(m, 0) + t * at0(m, 4) + at0(m, 8) + at0(m, 12));
+      this.t = fixed(s * at0(m, 1) + t * at0(m, 5) + at0(m, 9) + at0(m, 13));
+    }
+  }
+
+  private normalCoordinate(x: number, y: number, z: number) {
     if (this.image >>> 30 === 2) {
       const m = this.texture;
       this.s = signed(this.rawS + Math.floor((x * at0(m, 0) + y * at0(m, 4) + z * at0(m, 8)) / 0x200000), 16);
       this.t = signed(this.rawT + Math.floor((x * at0(m, 1) + y * at0(m, 5) + z * at0(m, 9)) / 0x200000), 16);
     }
-    const m = this.direction;
+  }
+
+  private normal(x: number, y: number, z: number, m = this.direction) {
     const nx = signed(fixed(x * at0(m, 0) + y * at0(m, 4) + z * at0(m, 8)), 11);
     const ny = signed(fixed(x * at0(m, 1) + y * at0(m, 5) + z * at0(m, 9)), 11);
     const nz = signed(fixed(x * at0(m, 2) + y * at0(m, 6) + z * at0(m, 10)), 11);
     const sum = [fifth(this.emission, 0) << 14, fifth(this.emission, 1) << 14, fifth(this.emission, 2) << 14];
     for (let i = 0; i < 4; i++) {
-      const light = this.lights[i];
-      if (!light || !((this.attributes >> i) & 1)) continue;
-      const level = ((light.x * nx) >> 9) + ((light.y * ny) >> 9) + ((light.z * nz) >> 9);
+      if (!((this.attributes >> i) & 1)) continue;
+      const level =
+        (((this.lights[i * 4 + 0] ?? 0) * nx) >> 9) +
+        (((this.lights[i * 4 + 1] ?? 0) * ny) >> 9) +
+        (((this.lights[i * 4 + 2] ?? 0) * nz) >> 9);
       let shine = 0;
       const lit = level > 0 ? signed(level, 11) : 0;
       if (level > 0) {
         const mirrored = signed(level + nz, 11);
         const squared = ((mirrored * mirrored) >> 10) & 0x3ff;
-        shine = ((squared * light.half) >> 8) - 512;
+        shine = ((squared * (this.lights[i * 4 + 3] ?? 0)) >> 8) - 512;
         shine = shine < 0 ? 0 : Math.min(511, Math.max(0, signed(shine, 14)));
       }
-      if (this.usesShine) shine = (this.shine[shine >> 2] ?? 0) << 1;
+      if (this.usesShine) shine = (((this.shine[shine >> 4] ?? 0) >> ((shine & 12) * 2)) & 255) << 1;
       for (let k = 0; k < 3; k++) {
-        const glow = fifth(light.colour, k);
+        const glow = fifth(this.lights[16 + i] ?? 0, k);
         const spread = level > 0 ? (fifth(this.diffuse, k) * glow * lit) & 0xfffff : 0;
         sum[k] =
           (sum[k] ?? 0) + spread + (fifth(this.specular, k) * shine + (fifth(this.ambient, k) << 9)) * glow;
@@ -467,31 +540,7 @@ export class Geometry {
       coordinates[v * 2] = this.s;
       coordinates[v * 2 + 1] = this.t;
     }
-    this.connect(v);
-  }
-
-  /** Makes a polygon once enough vertices wait for one. */
-  private connect(v: number) {
-    const { waiting } = this;
-    waiting[this.waitingCount++] = v;
-    const [a = 0, b = 0, c = 0, d = 0] = waiting;
-    if (this.waitingCount < (this.shape & 1 ? 4 : 3)) return;
-    this.waitingCount = 0;
-    if (this.shape === 0) this.polygon(a, b, c, NO_CORNER);
-    else if (this.shape === 1) this.polygon(a, b, c, d);
-    else if (this.shape === 2) {
-      if (this.isOdd) this.polygon(b, a, c, NO_CORNER);
-      else this.polygon(a, b, c, NO_CORNER);
-      this.isOdd = !this.isOdd;
-      waiting[0] = b;
-      waiting[1] = c;
-      this.waitingCount = 2;
-    } else {
-      this.polygon(a, b, d, c);
-      waiting[0] = c;
-      waiting[1] = d;
-      this.waitingCount = 2;
-    }
+    this.primitive.add(v);
   }
 
   /** Keeps a polygon if the side it shows is one that is drawn. */
@@ -525,17 +574,19 @@ export class Geometry {
   }
 }
 
-/** In a triangle, the fourth corner. */
-export const NO_CORNER = 0xffffffff;
-
 const IDENTITY = identity();
+const scaled = (v: number, factor: number | undefined) => (factor === undefined ? v : fixed(v * factor));
 const at0 = (m: Matrix, i: number) => m[i] ?? 0;
 /** From a product of two fixed-point numbers back to one. */
 const fixed = (product: number) => Math.floor(product / 4096);
 
-function multiplyInto(out: Matrix, a: Matrix, b: Matrix) {
+function multiplyInto(out: Matrix, a: Matrix, b: Matrix, scale?: readonly number[]) {
   for (let row = 0; row < 16; row += 4) {
-    const [x, y, z, w] = [at0(a, row), at0(a, row + 1), at0(a, row + 2), at0(a, row + 3)];
+    const factor = scale?.[row >> 2];
+    const x = scaled(at0(a, row), factor),
+      y = scaled(at0(a, row + 1), factor),
+      z = scaled(at0(a, row + 2), factor),
+      w = scaled(at0(a, row + 3), factor);
     for (let i = 0; i < 4; i++)
       out[row + i] = fixed(x * at0(b, i) + y * at0(b, 4 + i) + z * at0(b, 8 + i) + w * at0(b, 12 + i));
   }
