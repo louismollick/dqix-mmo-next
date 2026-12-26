@@ -1,9 +1,8 @@
 import { MODEL } from "@dqix/wire/model";
 import { ModelResources } from "@dqix/wire/model/drawing";
 
-/** Single-part model with one material and one packed mesh. An unbound
- * draw inherits all registers from the surrounding commands. */
-export function meshModel(mesh: Uint32Array) {
+/** Single-part model with one material and one packed mesh. */
+export function meshModel(mesh: Uint32Array, texture = 0) {
   const bytes = new Uint8Array(176 + mesh.byteLength);
   const words = new Uint32Array(bytes.buffer);
   words.set([bytes.length, 72, 80, 144]);
@@ -14,15 +13,16 @@ export function meshModel(mesh: Uint32Array) {
     words.set([256, 8 << 16, 4, offset], at / 4);
   }
   item(84, 20);
+  words[30] = texture;
   item(144, 16);
   words.set([8, 16, mesh.byteLength], 41);
   words.set(mesh, 44);
-  function part(bind = false, colour = 0, polygon = 0) {
+  function part(colour = 0, polygon = 0x1f00c0) {
     const defaults = [colour, 0, polygon];
     // biome-ignore format: one line per record section
     const fields = [
-      7, 0, 1, ...defaults, +bind << 16,
-      0, 0, 0, 0, 0, 0, 0,
+      7, 0, 0,
+      0, 0, 0, 0, 0,
       7, 0, 7, ...defaults, 0,
       7, 1, 0, 0, 0, bytes.length, 0,
     ];

@@ -13,7 +13,6 @@ extern "C" ARM void DrawEquipMenuTwoDigitNumber_ov005_02155258(void* equipMenuUI
     , unsigned short color) {
     int messageWindow = GetMessageWindow_020421a0();
     Draw::push();
-    Draw::begin(1);
     Draw::translate(0, 0, 0xffc01000);
     int tens = number / 10;
     int ones = number % 10;
@@ -26,6 +25,5 @@ extern "C" ARM void DrawEquipMenuTwoDigitNumber_ov005_02155258(void* equipMenuUI
     digitX = x + DIGIT_STEP;
     if (ones == 1) digitX++;
     DRAW_DIGIT((void*)messageWindow, (char*)equipMenuUI + DIGIT_BASE + ones * 6, digitX, y, color);
-    Draw::end();
     Draw::pop(1);
 }

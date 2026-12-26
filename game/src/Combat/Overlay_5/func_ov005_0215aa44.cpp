@@ -26,7 +26,6 @@ extern "C" ARM void func_ov005_0215aa44(Struct_ov005_02153954* arg0)
     int var1 = arg0->unknown_3dbd_ + 1;
     int var2 = arg0->unknown_3df4_[arg0->unknown_3dbc_];
     Draw::push();
-    Draw::begin(1);
     Draw::translate(0, 0, -0x3ff000);
     int var3 = var2 / 10;
     if (var3 != 0)
@@ -48,6 +47,5 @@ extern "C" ARM void func_ov005_0215aa44(Struct_ov005_02153954* arg0)
     {
         func_02045f3c(var0, arg0->digitGlyphs_3e0c_[var1], 0xac, 0x9e, 0x7fff, 8, 0, 0, 0, 0x11);
     }
-    Draw::end();
     Draw::pop(1);
 }

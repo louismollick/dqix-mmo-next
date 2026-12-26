@@ -3,7 +3,6 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { ArtReader } from "@dqix/wire/art";
 import { Reader } from "@dqix/wire/bytes";
-import { decodeDrawing } from "@dqix/wire/stream";
 import { TextureReader, textureBytes } from "@dqix/wire/textures";
 import { BUTTONS, Console, type Language, loadProgram } from "./console.ts";
 import { shownBy } from "./picture.ts";
@@ -24,15 +23,14 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
 
     const art = new ArtReader(program.rom);
     const reader = new TextureReader(art);
-    // Compare each layer in display order with the geometry captured before
-    // the browser took over drawing letters and window frames.
+    // Compare the ordered glyph and window entries with the frozen build.
     const hash = createHash("sha256");
     const windows = createHash("sha256");
     function sample(c: Console) {
       const { drawing } = shownBy(c, 0);
       for (let i = 0; i < drawing.length; i += 1 + ((drawing[i] ?? 0) >>> 8)) {
-        if (drawing[i] === 0x8f3) hash.update(decodeDrawing(drawing.subarray(i, i + 9)).drawing);
-        if (drawing[i] === 0x16f9) windows.update(decodeDrawing(drawing.subarray(i, i + 23)).drawing);
+        if (drawing[i] === 0x8f3) hash.update(drawing.subarray(i, i + 9));
+        if (drawing[i] === 0x16f9) windows.update(drawing.subarray(i, i + 23));
       }
     }
     const pages = new Set<bigint>();
@@ -84,8 +82,8 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       pages.add(Bun.hash(first));
     }
     expect(pages.size).toBe(5);
-    expect(windows.digest("hex")).toBe("02efcb9a14bb91c64e3df6343744aa94efd6b9f7e5536d9816c592171c019917");
-    expect(hash.digest("hex")).toBe("c2b5488f106f018ca7453412023055d25fe686b82c2b087cc1bb93ba8b8f1cf1");
+    expect(windows.digest("hex")).toBe("54f3bc74412480a29dcdd245f97bbef90e06e1d2421365987b20f7d62632243c");
+    expect(hash.digest("hex")).toBe("b518c00b6ca9cdd6f2842191d0764d434646010231b0757938a2fd983013921c");
   },
   20000,
 );

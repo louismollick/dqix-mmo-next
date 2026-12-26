@@ -22,15 +22,8 @@ struct Struct_ov015_02190348_3 {
 // USA: func_ov015_02190348
 extern "C" ARM void func_ov015_02190348(struct Struct_ov015_02190348_3* arg0) {
     if (arg0->unknown_19d_) {
-        Draw::polygon(0x1f00c0);
         Draw::push();
-        Draw::begin(1);
-        Draw::colour(0x5294);
-        Draw::vertex(0x3000, 0x3000);
-        Draw::vertex(0x3000, 0xd000);
-        Draw::vertex(0xd000, 0xd000);
-        Draw::vertex(0xd000, 0x3000);
-        Draw::end();
+        Draw::solid(0x1f00c0, 0x5294, {12288,0,12288}, {12288,0,-12288}, {-12288,0,-12288}, {-12288,0,12288});
         Draw::pop(1);
     }
     if (arg0->unknown_19c_) {

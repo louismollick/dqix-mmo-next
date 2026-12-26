@@ -29,6 +29,22 @@ export class Matrices {
   mode = 2;
   level = 0;
 
+  push() {
+    this.store(this.level & 31);
+    this.level = (this.level + 1) & 63;
+  }
+  pop(n = 1) {
+    this.level = (this.level - n) & 63;
+    this.restore(this.level & 31);
+  }
+  translate(x: number, y: number, z: number) {
+    const m = this.#scratch;
+    m[9] = x;
+    m[10] = y;
+    m[11] = z;
+    this.multiply(m, true, false);
+  }
+
   store(index: number) {
     copy(get(this.slots, index), this.current);
   }
@@ -88,12 +104,10 @@ export class Matrices {
     const { position, normal } = this.current;
     switch (op) {
       case 0x11:
-        this.store(this.level & 31);
-        this.level = (this.level + 1) & 63;
+        this.push();
         break;
       case 0x12:
-        this.level = (this.level - n) & 63;
-        this.restore(this.level & 31);
+        this.pop(n);
         break;
       case 0x13:
         this.store(n & 31);
@@ -122,14 +136,9 @@ export class Matrices {
       case 0x1b:
         this.scale(n, get(words, at + 2) | 0, get(words, at + 3) | 0);
         break;
-      case 0x1c: {
-        const m = this.#scratch;
-        m[9] = n;
-        m[10] = get(words, at + 2);
-        m[11] = get(words, at + 3);
-        this.multiply(m, true, false);
+      case 0x1c:
+        this.translate(n, get(words, at + 2), get(words, at + 3));
         break;
-      }
     }
   }
 }

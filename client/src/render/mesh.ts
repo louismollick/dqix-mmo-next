@@ -1,11 +1,25 @@
-import { COMMAND_WORDS } from "@dqix/wire/picture";
+// Packed ROM mesh instructions, independent of the scene entries.
+const COMMAND_WORDS: Record<number, number> = {
+  20: 1,
+  27: 3,
+  32: 1,
+  33: 1,
+  34: 1,
+  35: 2,
+  36: 1,
+  37: 1,
+  38: 1,
+  39: 1,
+  40: 1,
+  64: 1,
+};
 
 export const NO_CORNER = 0xffffffff;
 export const signed = (value: number, bits: number) => (value << (32 - bits)) >> (32 - bits);
 export const tenth = (word: number, i: number) => signed(word >> (i * 10), 10);
 
 /** Triangle and quad strips keep the last pair, in submission order. */
-export class Primitive {
+class Primitive {
   private shape = 0;
   private readonly waiting = new Uint32Array(4);
   private count = 0;
@@ -207,7 +221,7 @@ function parse(bytes: Uint8Array) {
       }
     }
   }
-  return { vertices, corners, joints, slot, scale, colour, normal, uv, mapping };
+  return { vertices, corners, joints, slot, scale };
 }
 
 /** One indexed palette entry: four columns of clip, then three of direction. */
@@ -222,8 +236,6 @@ export type MeshDraw = {
   /** Four (x, y, z, half) vectors, then four RGB555 colours. */
   lights: Int32Array;
   shine: Int32Array;
-  /** Raw s,t, transformed s,t, then red, green, blue and one unused word. */
-  inherited: Int32Array;
   attributes: number;
   image: number;
   palette: number;

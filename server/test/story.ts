@@ -4,50 +4,49 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
-import { ModelDrawing } from "@dqix/wire/model/reference";
 import { Decoder, Encoder, type Update } from "@dqix/wire/stream";
 import { type Binding, TextureReader, type Textures } from "@dqix/wire/textures";
+import { Geometry, type Polygons } from "../../client/src/render/geometry.ts";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";
 import { hasQuickSave, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
 import { newDirectory } from "./library.ts";
 import { bootTime, referenceMovie } from "./replay.ts";
-import { inlineScenery, type ReferencePicture } from "./scenery.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const windowSize = 360;
 
-// Reading the current bone temporarily replaces the projection with identity
-// and restores it without drawing. Match only whole commands at a boundary.
-const trackingRead = [0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2];
-export function withoutTrackingReads(picture: ReferencePicture): ReferencePicture {
-  const { drawing, scene } = picture;
-  let out: Uint32Array | undefined;
-  let to = 0,
-    begin = 0,
-    end = 0;
-  for (let at = 0; at < drawing.length; ) {
-    if (at === scene.hero?.[0]) begin = to;
-    if (at === scene.hero?.[1]) end = to;
-    const header = drawing[at] ?? 0;
-    if (header === 0x110 && trackingRead.every((word, i) => drawing[at + i] === word)) {
-      out ??= drawing.slice();
-      at += trackingRead.length;
-      continue;
+// Hash what reaches the renderer. Untextured surfaces have no palette
+// or UVs, even if an earlier draw left values in those registers.
+const meshes = new WeakMap<object, string>();
+export function geometryDigest(p: Polygons) {
+  const hash = createHash("sha256").update(JSON.stringify([p.mode, p.count, p.vertexCount]));
+  hash.update(p.positions.subarray(0, p.vertexCount * 4)).update(p.colours.subarray(0, p.vertexCount * 4));
+  for (let i = 0; i < p.count; i++) {
+    const draw = p.meshes[i];
+    const image = p.textures[i] ?? 0;
+    const textured = (image >>> 26) & 7;
+    const viewport = draw?.viewport ?? p.viewports[p.places[i] ?? 0];
+    hash.update(JSON.stringify([p.attributes[i], image, textured ? p.palettes[i] : 0, viewport]));
+    if (draw) {
+      let id = meshes.get(draw.mesh);
+      if (!id) {
+        const { vertices, corners } = draw.mesh;
+        id = createHash("sha256")
+          .update(JSON.stringify([vertices, corners]))
+          .digest("hex");
+        meshes.set(draw.mesh, id);
+      }
+      hash.update(id).update(draw.matrices).update(draw.material).update(draw.lights).update(draw.shine);
+      if (textured && image >>> 30) hash.update(draw.texture);
+    } else {
+      const corners = p.corners.subarray(i * 4, i * 4 + 4);
+      hash.update(corners);
+      if (textured) for (const v of corners) hash.update(p.coordinates.subarray(v * 2, v * 2 + 2));
     }
-    const size = 1 + (header >>> 8);
-    if (out) out.copyWithin(to, at, at + size);
-    to += size;
-    at += size;
   }
-  if (!out) return picture;
-  if (scene.hero?.[1] === drawing.length) end = to;
-  return {
-    ...picture,
-    drawing: out.subarray(0, to),
-    scene: scene.hero ? { ...scene, hero: [begin, end] } : scene,
-  };
+  return hash.digest("hex");
 }
 
 function changedRuns(
@@ -149,7 +148,7 @@ export function comparePictures(program: Program) {
   };
   const complete = new Encoder(program.art, missing),
     tracked = new Encoder(program.art, missing);
-  const reference = new ModelDrawing();
+  const geometry = new Geometry();
   const expandBanks = bankChanges(program);
   const browser = new Decoder(new ArtReader(program.rom));
   return {
@@ -171,9 +170,8 @@ export function comparePictures(program: Program) {
         const current = browser.decode(packet);
         return {
           ...current,
-          ...reference.expand(current),
+          polygons: geometry.run(current),
           memory: expandBanks(c, current),
-          models: new Map(),
         };
       } catch (error) {
         throw new Error(`Picture at server tick ${frame}`, { cause: error });
@@ -200,22 +198,37 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   }
   match(digest(save));
   const viewers = comparePictures(program);
-  const kept = new Map<number, Uint8Array>();
   const pixels = pixelChanges();
+  let bindings: Textures | undefined;
+  let names = "";
   const start = c.state();
   function tick(input: Input) {
     frame++;
     c.frame(input);
-    const legacy = withoutTrackingReads(inlineScenery(viewers.check(c, frame), kept));
+    const current = viewers.check(c, frame);
+    // Texture and palette keys can be rebound without changing the polygon list.
+    if (bindings !== current.textures) {
+      bindings = current.textures;
+      names = createHash("sha256")
+        .update(
+          JSON.stringify(
+            bindings.map(({ start, end, offset, size, name }) => [start, end, offset, size, name]),
+          ),
+        )
+        .digest("hex");
+    }
+    // Hero addresses change with the encoding. Compare the selected model range.
+    const { hero, ...scene } = current.scene;
+    const range = hero?.map((end) => [...current.models.keys()].filter((at) => at < end).length);
     const state = 0x020f33d8;
     const player = c.view.getUint32(state + 8, true);
     // Compare decoded content with the frozen build independently of packet encoding.
     const hash = createHash("sha256")
-      .update(JSON.stringify([legacy.scene, legacy.movie, legacy.sound]))
-      .update(legacy.drawing);
-    for (const { address, data } of pixels(legacy.memory))
+      .update(JSON.stringify([scene, range, current.movie, current.sound]))
+      .update(names)
+      .update(geometryDigest(current.polygons));
+    for (const { address, data } of pixels(current.memory))
       hash.update(`m${address}:${data.length}:`).update(data);
-    for (const [address, data] of legacy.lists) hash.update(`l${address}:${data.length}:`).update(data);
     hash
       .update(c.memory.subarray(state + 0x5cb0, state + 0x5cc0))
       .update(c.memory.subarray(0x02108844, 0x02108b77))

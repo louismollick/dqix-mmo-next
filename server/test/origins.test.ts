@@ -171,10 +171,9 @@ test.skipIf(!program)("a reused clip address follows its current source across a
   const at = 0x02200000;
   c.memory.set(data, at);
   // A single joint clip. Its length comes from the source, not the record.
-  const record = new Uint32Array(27);
+  const joint = [0, 1, at, 0, 0, 0, 0];
+  const record = Uint32Array.of(0, 0, 0, -1, 0, 0, 0, 0, 0, ...joint, 0, 0, 0, 0, 0);
   record[0] = MODEL | ((record.length - 1) << 8);
-  record[16] = 1;
-  record[17] = at;
   const clip = () => c.models.resources(record).get(at);
   c.origins.read(at, 4, 4, 10);
   expect(clip()).toMatchObject({ file: 1, offset: 4, length: 4 });

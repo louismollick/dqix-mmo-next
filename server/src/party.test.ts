@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decodeDrawing } from "@dqix/wire/stream";
 import { BUTTONS, Console, type Input, type Language, loadProgram, type Program } from "./console.ts";
 import { Party } from "./party.ts";
 import { shownBy } from "./picture.ts";
@@ -348,8 +347,7 @@ withSaves(
         if (previous === drawingNumber) return;
         previous = drawingNumber;
         for (let i = 0; i < drawing.length; i += 1 + ((drawing[i] ?? 0) >>> 8)) {
-          if (drawing[i] === 0x7f5)
-            sprites.update(Uint32Array.of(tick)).update(decodeDrawing(drawing.subarray(i, i + 8)).drawing);
+          if (drawing[i] === 0x7f5) sprites.update(Uint32Array.of(tick)).update(drawing.subarray(i, i + 8));
         }
       };
       for (let f = 1; f <= 500; f++) {
@@ -368,7 +366,7 @@ withSaves(
         run.frame([{ buttons: 0 }, fightInput(f, 1)]);
         sample(500 + 3 * 24 + f + 1);
       }
-      expect(sprites.digest("hex")).toBe("af9e4b4f59f3e72448505fd4267a824cb510cf0f49c5073ebdca87cabd2e8f75");
+      expect(sprites.digest("hex")).toBe("032435c98936018e140a892066b16683da77ef1ae3fb686a39ca84d11d21a226");
       for (const player of run.players.values()) {
         expect(battle(player).turn).toBe(2);
         expect(battle(player).actions).toContainEqual([1, 1]);

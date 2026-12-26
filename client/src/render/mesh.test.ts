@@ -5,38 +5,16 @@ import { Geometry } from "./geometry.ts";
 import { JOINT_WORDS, meshOf, NO_CORNER } from "./mesh.ts";
 
 const bytes = (...words: number[]) => new Uint8Array(Uint32Array.from(words).buffer);
-test("a reused model keeps geometry but takes new material and inherited colour and UV on each draw", () => {
+test("a reused mesh takes the diffuse colour of each model", () => {
   const model = meshModel(Uint32Array.of(0x24242440, 0, 0, 1, 1024, 0x41));
-  const draw = model.part();
   const geometry = new Geometry();
-  const picture = geometry.run(
-    model.picture(
-      0x129,
-      0x1f00c1,
-      0x120,
-      31,
-      0x122,
-      7,
-      0x133,
-      123,
-      ...draw,
-      0x130,
-      0x8000 | 992,
-      0x122,
-      8,
-      0x133,
-      456,
-      ...draw,
-    ),
-  );
+  const draw = model.part(31);
+  const picture = geometry.run(model.picture(...draw, ...model.part(992)));
   const [a, b] = picture.meshes;
   expect(picture.vertexCount).toBe(0);
   expect(a?.mesh).toBe(b?.mesh);
   expect(a?.mesh.vertices[0]?.colour).toBeUndefined();
-  expect(a?.inherited).toEqual(Int32Array.of(7, 0, 7, 0, 31, 0, 0, 0));
-  expect(b?.inherited).toEqual(Int32Array.of(8, 0, 8, 0, 0, 31, 0, 0));
-  expect(a?.lights[16]).toBe(123);
-  expect(b?.lights[16]).toBe(456);
+  expect(a?.material[0]).toBe(31);
   expect(b?.material[0]).toBe(992);
   const next = geometry.run(model.picture(...draw));
   expect(next.meshes[0]?.mesh).toBe(a?.mesh);
@@ -44,7 +22,7 @@ test("a reused model keeps geometry but takes new material and inherited colour 
   expect(geometry.run(changed.picture(...draw)).meshes[0]?.mesh.vertices[1]?.x).toBe(128);
 });
 
-test("restores and scales inside a mesh leave the position, direction and attributes for later primitives", () => {
+test("restores and scales inside a mesh leave the position and direction for later primitives", () => {
   const model = meshModel(
     Uint32Array.of(0x14242440, 0, 0, 1, 4, 0x2422201b, 8192, 4096, 4096, 31, 77, 1024, 0x41),
   );
@@ -59,17 +37,8 @@ test("restores and scales inside a mesh leave the position, direction and attrib
       0x113,
       4,
       0x15,
-      0x129,
-      0x1f00c0,
       ...model.part(),
-      0x140,
-      0,
-      0x124,
-      1,
-      0x124,
-      2,
-      0x124,
-      1024,
+      ...[0xbf2, 0x1f00c0, 0x7fff, 64, 0, 0, 128, 0, 0, 0, 64, 0],
     ),
   );
   const draw = picture.meshes[0];
@@ -79,7 +48,7 @@ test("restores and scales inside a mesh leave the position, direction and attrib
   expect(draw?.matrices[JOINT_WORDS + 16]).toBe(4096);
   expect(picture.positions[0]).toBe(123 + 128);
   expect(picture.colours[0]).toBe(31);
-  expect(picture.coordinates[0]).toBe(77);
+  expect(picture.coordinates[0]).toBe(0);
 });
 
 test("strips alternate triangle winding and keep the perimeter of each quad", () => {
@@ -87,7 +56,7 @@ test("strips alternate triangle winding and keep the perimeter of each quad", ()
   expect(mesh.corners).toEqual([0, 1, 2, NO_CORNER, 2, 1, 3, NO_CORNER, 4, 5, 7, 6, 6, 7, 9, 8]);
 });
 
-test("an inline model mesh restores a slot for equipment and a skipped bind leaves the registers alone", () => {
+test("a hidden material does not draw and equipment can restore a model slot", () => {
   // A single-part model, one material and one short matrix-bearing mesh.
   const mesh = Uint32Array.of(0x24244014, 4, 0, 0, 1, 0x4124, 1024);
   const { part, picture: resolve } = meshModel(mesh);
@@ -101,15 +70,11 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
     0x113,
     4,
     0x15,
-    ...part(true, 31, 0x1f00c0),
+    ...part(31),
     0x113,
     4,
-    ...part(true, 992, 0),
-    ...part(false, 0, 0),
-    0x140,
-    0,
-    0x124,
-    1,
+    ...part(992, 0),
+    ...part(123),
   );
   const { drawing } = partDrawing;
   const picture = new Geometry().run(partDrawing);
@@ -117,9 +82,8 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
   const [body, equipment] = picture.meshes;
   expect(equipment?.mesh).toBe(body?.mesh);
   expect(equipment?.matrices[12]).toBe(123);
-  expect(equipment?.material[0]).toBe(31);
+  expect(equipment?.material[0]).toBe(123);
   expect(equipment?.attributes).toBe(0x1f00c0);
-  expect(picture.positions[0]).toBe(187);
   const cropped = drawingRange(partDrawing, 9, drawing.length);
   expect(new Geometry().run(cropped).meshes[0]?.mesh).toBe(body?.mesh);
   expect(new Geometry().run(resolve(...drawing)).meshes[0]?.mesh).toBe(body?.mesh);
@@ -131,7 +95,7 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
 
   // The same address can be rebound during one picture.
   const changed = drawing.slice();
-  changed[changed.length - 4 - 6] = 2;
+  changed[changed.length - 6] = 2;
   const rebound = new Geometry().run(resolve(...changed));
   expect(rebound.meshes[0]?.mesh).toBe(body?.mesh);
   expect(rebound.meshes[1]?.mesh).not.toBe(body?.mesh);

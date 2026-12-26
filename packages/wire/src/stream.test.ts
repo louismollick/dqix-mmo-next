@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "./art.ts";
 import { Writer } from "./bytes.ts";
+import { validateDrawing } from "./commands.ts";
 import { PALETTES } from "./ghost.ts";
 import { type Picture, REGIONS } from "./picture.ts";
-import { Decoder, decodeDrawing, Encoder } from "./stream.ts";
+import { Decoder, Encoder } from "./stream.ts";
 
 function decode(...numbers: number[]) {
   const out = new Writer();
@@ -106,7 +107,7 @@ test("deltas preserve repeated matrices, bit 31 and earlier pictures", () => {
     return drawing;
   };
   const matrix = [0xc19, ...new Uint32Array(12)];
-  view.drawing = Uint32Array.of(...matrix, ...matrix, ...matrix, 0x2034, ...new Uint32Array(32));
+  view.drawing = Uint32Array.of(...matrix, ...matrix, ...matrix, 0x25f4, ...new Uint32Array(37));
   const first = send();
   for (const i of [1, 14, 27, 38, 71]) view.drawing[i] = 0x80000000;
   send();
@@ -121,200 +122,15 @@ test("deltas preserve repeated matrices, bit 31 and earlier pictures", () => {
   expect(decoder.decode(encoder.background(view)).drawing).toBe(empty);
 });
 
-test("message letters scroll without shifting portraits or corrupting later drawing deltas", () => {
-  const rom = new Rom(() => new Uint8Array(512));
-  const art = new ArtIndex(rom);
-  const hero = [0x110, 2, 0x15];
-  const view: Picture = {
-    drawing: new Uint32Array(),
-    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
-    scene: { place: 1, map: "", overlays: [], hero: [9, 12] },
-    movie: null,
-  };
-  const encoder = new Encoder(art);
-  const decoder = new Decoder(new ArtReader(rom));
-  for (const top of [-8, 1, 10, 23, -5]) {
-    const glyph = [0x8f3, -3, -5, -12, 0x10000, 0x120, 0x3333, 18, top];
-    view.drawing = Uint32Array.of(...glyph, ...hero, ...glyph, 0x150, 0);
-    encoder.invalidateDrawing();
-    const { drawing, scene } = decoder.decode(encoder.background(view));
-    expect(scene.hero).toEqual([64, 67]);
-    expect(drawing.slice(...(scene.hero ?? []))).toEqual(Uint32Array.from(hero));
-    expect(drawing.slice(0, 64)).toEqual(drawing.slice(67, 131));
-    expect(drawing.slice(131)).toEqual(Uint32Array.of(0x150, 0));
-    expect(drawing.slice(2, 5)).toEqual(Uint32Array.of(-3 << 12, -5 << 12, 1012 << 12));
-    const rows = Math.max(0, Math.min(16, 5 + top));
-    expect(drawing[38]).toBe(rows << 20);
-    expect(drawing[40]).toBe((16 - rows) << 24);
-    const repeated = decoder.decode(encoder.background(view));
-    expect(repeated.scene.hero).toEqual(scene.hero);
-    expect(repeated.drawing).toBe(drawing);
-  }
-  view.drawing = Uint32Array.from(hero);
-  view.scene.hero = [0, 3];
-  encoder.invalidateDrawing();
-  const previous = decoder.decode(encoder.background(view));
-  expect(previous.drawing).toEqual(view.drawing);
-  expect(previous.scene.hero).toEqual([0, 3]);
-  view.scene.hero = [9, 12];
-  expect(() => decoder.decode(encoder.background(view))).toThrow("Invalid Hero range");
-});
-
-test("animated sprite pieces retain palette units, tint and both dimensions beside text", () => {
-  const sprite = [0x7f5, 0x100, 0x80, 0x42810021, 0x10002, 7, 45, 0x4321];
-  const glyph = [0x8f3, 0, 0, 0, 0, 0, 0, 31, 0];
-  const raw = Uint32Array.of(...sprite, ...glyph, ...sprite, 0x150, 0);
-  const { drawing } = decodeDrawing(raw);
-  expect(drawing.slice(0, 42)).toEqual(drawing.slice(106, 148));
-  expect(drawing.slice(148)).toEqual(Uint32Array.of(0x150, 0));
-  // biome-ignore format: one transform or vertex per line
-  expect(drawing.slice(0, 19)).toEqual(Uint32Array.of(
-    0x11, 0x12a, 0x29100020, 0x12b, 16, 0x129, 0x070d80c0,
-    0x31c, 129 << 12, 66 << 12, 0, 0x31b, 16 << 12, 32 << 12, 4096,
-    0x140, 1, 0x120, 0x4321,
-  ));
-  expect(drawing[30]).toBe(0x02000100);
-  expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
-});
-
-test("window borders resize across updates without moving the following portrait", () => {
-  const rom = new Rom(() => new Uint8Array(512));
-  const encoder = new Encoder(new ArtIndex(rom));
-  const decoder = new Decoder(new ArtReader(rom));
-  const raw = Uint32Array.of(0x16f9, -4096, 0, 252 << 12, 72 * 3166, 0x1234, 0, ...new Uint32Array(16), 0x15);
-  const view: Picture = {
-    drawing: raw,
-    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
-    scene: { place: 1, map: "", overlays: [], hero: [23, 24] },
-    movie: null,
-  };
-  const show = (mask: number, size: number) => {
-    raw[6] = mask;
-    encoder.invalidateDrawing();
-    const { scene, drawing } = decoder.decode(encoder.background(view));
-    expect(scene.hero).toEqual([size, size + 1]);
-    expect(drawing[size]).toBe(0x15);
-    return drawing;
-  };
-  expect(show(0, 32)[6]).toBe(8192);
-  show(0x100, 120);
-  raw[21] = 0x100;
-  raw[22] = 0x80;
-  const left = show(0x180, 177).subarray(109);
-  expect(left.slice(2, 4)).toEqual(Uint32Array.of(-8192, -16384));
-  expect(left[7]).toBe(32530);
-  expect(left[24]).toBe(0x2c000020);
-  expect(left[26]).toBe(8);
-  expect(left[40]).toBe(0x1234);
-  raw[4] = 8 << 12;
-  expect(show(0x1ff, 576)[32 + 7 * 68 + 7]).toBe(0);
-  expect(() => show(1, 0)).toThrow("Invalid window border");
-  expect(() => decodeDrawing(raw.subarray(0, 22))).toThrow("Invalid drawing command");
-});
-
-test("only opaque scene fades repeat the quad, even across an opacity change", () => {
-  const rom = new Rom(() => new Uint8Array(512));
-  const encoder = new Encoder(new ArtIndex(rom));
-  const decoder = new Decoder(new ArtReader(rom));
-  const view: Picture = {
-    drawing: Uint32Array.of(0x3f6, 0, 0x3210, 30, 0x15),
-    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
-    scene: { place: 1, map: "", overlays: [], hero: [4, 5] },
-    movie: null,
-  };
-  const show = (layer: number, alpha: number) => {
-    view.drawing[1] = layer;
-    view.drawing[3] = alpha;
-    encoder.invalidateDrawing();
-    const update = decoder.decode(encoder.background(view));
-    expect(update.scene.hero).toEqual([update.drawing.length - 1, update.drawing.length]);
-    expect(update.drawing.at(-1)).toBe(0x15);
-    return update.drawing;
-  };
-  expect(show(0, 30)).toHaveLength(29);
-  const opaque = show(0, 31);
-  expect(opaque).toHaveLength(55);
-  expect(opaque[3]).toBe(0x3a1f80c0);
-  expect(opaque[29]).toBe(0x3a0080c0);
-  expect(opaque.slice(4, 28)).toEqual(opaque.slice(30, 54));
-  expect(show(1, 31)).toHaveLength(29);
-  expect(show(2, 31).slice(5, 9)).toEqual(Uint32Array.of(0x31c, 0, 0, -0x80000));
-  expect(() => show(3, 31)).toThrow("Invalid fade");
-});
-
-test("reject oversized browser drawings before sending, including fade and border changes", () => {
-  const rom = new Rom(() => new Uint8Array(512));
-  const view: Picture = {
-    drawing: new Uint32Array(2049 * 9),
-    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
-    scene: { place: 1, map: "", overlays: [] },
-    movie: null,
-  };
-  for (let i = 0; i < view.drawing.length; i += 9) view.drawing[i] = 0x8f3;
-  const encoder = new Encoder(new ArtIndex(rom));
-  expect(() => encoder.background(view)).toThrow("Oversized drawing");
-  view.drawing = new Uint32Array(2500 * 4);
-  for (let i = 0; i < view.drawing.length; i += 4) view.drawing.set([0x3f6, 0, 0, 30], i);
-  encoder.background(view);
-  encoder.invalidateDrawing();
-  for (let i = 3; i < view.drawing.length; i += 4) view.drawing[i] = 31;
-  expect(() => encoder.background(view)).toThrow("Oversized drawing");
-
-  // 2047 message textures leave room for two translucent fades but only until one turns opaque.
-  view.drawing = new Uint32Array(2047 * 3 + 8);
-  for (let i = 0; i < 2047 * 3; i += 3) view.drawing[i] = 0x2fb;
-  view.drawing.set([0x3f6, 0, 0, 30, 0x3f6, 0, 0, 30], 2047 * 3);
-  encoder.invalidateDrawing();
-  encoder.background(view);
-  encoder.invalidateDrawing();
-  view.drawing[view.drawing.length - 1] = 31;
-  expect(() => encoder.background(view)).toThrow("Oversized drawing");
-
-  view.drawing = new Uint32Array(228 * 23);
-  for (let i = 0; i < view.drawing.length; i += 23) view.drawing[i] = 0x16f9;
-  encoder.invalidateDrawing();
-  encoder.background(view);
-  encoder.invalidateDrawing();
-  for (let i = 6; i < view.drawing.length; i += 23) view.drawing[i] = 0x1ff;
-  expect(() => encoder.background(view)).toThrow("Oversized drawing");
-});
-
-test("obsolete address, billboard and texture commands cannot enter the drawing", () => {
-  for (const header of [0x2f0, 0x7fa, 0x9f8]) {
+test("the scene accepts complete entries only", () => {
+  for (const header of [0x2f0, 0x7fa, 0x9f8, 0x120, 0x129, 0x12a, 0x223, 0x140, 0x41, 0xfe, 0xf7]) {
     const raw = new Uint32Array((header >>> 8) + 1);
     raw[0] = header;
-    expect(() => decodeDrawing(raw)).toThrow("Invalid drawing command");
+    expect(() => validateDrawing(raw)).toThrow("Invalid drawing command");
   }
-});
-
-test("NPC pieces mirror inside the whole frame and preserve the next operation", () => {
-  for (const [flip, x, y, first, opposite] of [
-    [0, 3, 5, 0x1000000, 0x80],
-    [2, 13, 5, 0x1000080, 0],
-    [4, 3, -1, 0, 0x1000080],
-    [6, 13, -1, 0x80, 0x1000000],
-  ] as const) {
-    const raw = Uint32Array.of(0x7fd, 17, 18, 19, (flip << 16) | 31, 0x50003, 0x100008, 0x140018, 0x150, 1);
-    const { drawing } = decodeDrawing(raw);
-    expect([...drawing.slice(0, 11)]).toEqual([
-      0x11,
-      0x12a,
-      17,
-      0x12b,
-      18,
-      0x129,
-      19,
-      0x31c,
-      x << 12,
-      (y << 12) >>> 0,
-      0,
-    ]);
-    expect(drawing[18]).toBe(31);
-    expect(drawing[20]).toBe(first);
-    expect(drawing[28]).toBe(opposite);
-    expect([...drawing.slice(35)]).toEqual([0x41, 0x112, 1, 0x150, 1]);
-    expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
-  }
+  expect(() => validateDrawing(Uint32Array.of(0x7f5, 0))).toThrow("Invalid drawing command");
+  expect(() => validateDrawing(Uint32Array.of(0x3f6, 3, 0, 31))).toThrow("Invalid fade");
+  expect(() => validateDrawing(new Uint32Array(0x20001))).toThrow("Oversized drawing");
 });
 
 test("an unknown tile holds only that tile through repeated frames and catches up when named", () => {

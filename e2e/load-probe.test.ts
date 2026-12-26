@@ -29,9 +29,9 @@ test("the slowest player and whole seconds without commits count even if polling
 
 test("decoded identities must each carry the corresponding fixture's mesh and gear", () => {
   const actor = (mesh: number, colour: number) => {
-    const model = meshModel(Uint32Array.of(0x24242440, 0, 0, mesh, 1024));
+    const model = meshModel(Uint32Array.of(0x24242440, 0, 0, mesh, 1024), 2 << 26);
     return {
-      ...model.picture(0x12a, 2 << 26, 0x12b, 0, ...model.part()),
+      ...model.picture(...model.part()),
       textures: [
         { start: 0, end: 16, offset: 0, size: 16, name: "image", bytes: new Uint8Array(16), glyphs: [] },
         {

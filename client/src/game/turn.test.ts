@@ -10,14 +10,13 @@ function field(facing = identity): Update {
   const root = [0xc19, ...facing, ...feet];
   const camera = [0xc17, ...identity, 0, 0, 0];
   const body = [
-    0x110,
-    0,
-    0x1016,
+    0x25f4,
     ...new Array<number>(16).fill(0),
-    0x110,
-    2,
-    ...camera,
-    ...new Array<number>(12).fill(0x132).flatMap((op) => [op, 0]),
+    ...identity,
+    0,
+    0,
+    0,
+    ...new Array<number>(9).fill(0),
     ...root,
     ...camera,
     ...root,
@@ -48,16 +47,16 @@ test("turns body and gear at the feet before computing the bones while the serve
   const original = idle.drawing.slice();
   turn.show(idle, 0);
   const first = turn.input(16, 1, 10);
-  expect(first?.drawing[60]).toBe(Math.round(Math.cos(Math.PI / 8) * 4096));
+  expect(first?.drawing[40]).toBe(Math.round(Math.cos(Math.PI / 8) * 4096));
   expect(turn.input(0, 2, 65)).toBeUndefined();
   const preview = turn.show({ ...idle, input: 2 }, 130);
   if (!preview) throw Error("The input receipt precedes the server's turn");
   const words = new Int32Array(preview.drawing.buffer);
-  expect([...words.subarray(60, 69)]).toEqual(right);
-  expect([...words.subarray(86, 95)]).toEqual(right);
-  expect([...words.subarray(69, 72)]).toEqual([2000, 100, -500]);
+  expect([...words.subarray(40, 49)]).toEqual(right);
+  expect([...words.subarray(66, 75)]).toEqual(right);
+  expect([...words.subarray(49, 52)]).toEqual([2000, 100, -500]);
   expect([...words.subarray(-4)]).toEqual([3000, 100, -500, 21]);
-  expect(preview.drawing.subarray(0, 60)).toEqual(original.subarray(0, 60));
+  expect(preview.drawing.subarray(0, 40)).toEqual(original.subarray(0, 40));
   expect(idle.drawing).toEqual(original);
   expect(turn.show({ ...field(right), frame: 7, input: 2 }, 220)).toBeUndefined();
   expect(turn.show(idle, 240)).toBeUndefined();
@@ -70,7 +69,7 @@ test("rapid reversals start from the displayed pose and expire on disagreement",
   turn.input(16, 1, 0);
   turn.show(idle, 150);
   const reverse = turn.input(32, 2, 160);
-  expect((reverse?.drawing[60] ?? 0) | 0).toBeLessThan(0);
+  expect((reverse?.drawing[40] ?? 0) | 0).toBeLessThan(0);
   expect(turn.show({ ...field(right), input: 1 }, 270)).toBeDefined();
   expect(turn.show({ ...field(right), input: 2 }, 770)).toBeUndefined();
 });
@@ -82,7 +81,7 @@ test("pure movement only, dropping the preview on menus, transitions and unfamil
   for (const buttons of [0, 128, 48, 192, 16 | 1, 32 | 1024])
     expect(turn.input(buttons, 1, 0)).toBeUndefined();
   const unknown = field();
-  unknown.drawing[59] = 0;
+  unknown.drawing[39] = 0;
   for (const next of [
     unknown,
     { ...idle, frame: 0 },
@@ -106,7 +105,7 @@ test("an early receipt on a reversal does not uncover the older turn", () => {
   // Acknowledged, but the delayed picture still shows the initial pose.
   expect(turn.show({ ...idle, frame: 5, input: 2 }, 110)).toBeUndefined();
   const delayed = turn.show({ ...field(right), frame: 7, input: 2 }, 140);
-  expect(delayed?.drawing[60]).toBe(4096);
+  expect(delayed?.drawing[40]).toBe(4096);
   expect(turn.show({ ...idle, frame: 11, input: 2 }, 220)).toBeUndefined();
   expect(turn.show({ ...field(right), frame: 13, input: 2 }, 250)).toBeUndefined();
 });
@@ -124,7 +123,7 @@ test("the server chooses the arc on ambiguous half turns", () => {
 test("camera changes, tilted poses and a rejected turn restore the actual drawing", () => {
   const turn = new FieldTurn();
   const idle = field();
-  for (const index of [29, 61]) {
+  for (const index of [24, 41]) {
     turn.show(idle, 0);
     expect(turn.input(16, 1, 1)).toBeDefined();
     const changed = field();

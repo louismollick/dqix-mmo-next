@@ -1,4 +1,3 @@
-#include "Graphics/Draw.h"
 #include <globaldefs.h>
 
 
@@ -7,7 +6,6 @@ extern "C" void Clear3DEngineTables_020c55b0(void);
 
 // USA: func_020c51dc
 extern "C" ARM void func_020c51dc(void) {
-    Draw::end();
 
     *(volatile unsigned short*)0x4000060 = 0;
     *(volatile unsigned int*)0x4000010 = 0;
@@ -28,8 +26,4 @@ extern "C" ARM void func_020c51dc(void) {
     *(volatile unsigned short*)0x4000008 &= ~0x3;
 
     Clear3DEngineTables_020c55b0();
-
-    Draw::polygon(0x1f0080);
-    Draw::texture(0);
-    Draw::palette(0);
 }

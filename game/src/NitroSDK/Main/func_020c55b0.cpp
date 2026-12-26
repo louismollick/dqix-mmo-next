@@ -1,4 +1,3 @@
-#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "NitroSDK/DMA.h"
 
@@ -16,6 +15,4 @@ extern "C" ARM void Clear3DEngineTables_020c55b0() {
         func_020ca3ec(0, (void*)0x4000330, 0x10);
         func_020ca3ec(0, (void*)0x4000360, 0x60);
     }
-    const unsigned empty[32] = {};
-    SubmitModelCommand(0x34, empty);
 }

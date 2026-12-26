@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { decodeDrawing } from "@dqix/wire/stream";
 import { Console, loadProgram } from "../src/console.ts";
 import { bootTime } from "./replay.ts";
 
@@ -86,9 +85,10 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
         const begin = length();
         draw();
         const raw = new Uint32Array(c.memory.buffer, buffer + 4 + 4 * begin, length() - begin);
-        const { drawing, commands } = decodeDrawing(raw);
-        expect(commands.map(({ at }) => raw[at + 1])).toEqual(count ? [0x100, 0x280] : []);
-        hash.update(drawing);
+        const images = [];
+        for (let i = 0; i < raw.length; i += 1 + ((raw[i] ?? 0) >>> 8))
+          if (raw[i] === 0x7f5) images.push(raw[i + 1]);
+        expect(images).toEqual(count ? [0x100, 0x280] : []);
         expect(chip.GeometrySeedBits() >>> 0).toBe(0x86008000);
         read();
         for (const slot of [2, 1, 0]) {
@@ -98,8 +98,8 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
       }
     }
   }
-  // From the original register writes, including the second Y rotation.
-  expect(hash.digest("hex")).toBe("04b2ab8e8a2f32107dbbdd927a76f91c2afffacfa5d6d8a67e92b94265b2f405");
+  // Saved matrices from the frozen build, including the second Y rotation.
+  expect(hash.digest("hex")).toBe("effbb2da0f7780359826c53ecd48bcbb2ffeaf926ea05f6871d7fa67951732ab");
 });
 
 test.skipIf(!debug)("touch arrows distinguish a held tap from an eight-pixel drag", () => {

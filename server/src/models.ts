@@ -52,11 +52,9 @@ export class Models {
     context: number,
     material: number,
     mesh: number,
-    bind: number,
     config: number,
     axis: number,
     refresh: number,
-    dma: number,
     at: number,
     left: number,
   ) {
@@ -67,23 +65,17 @@ export class Models {
     if (field(24)) throw Error("Unsupported visibility animation");
     const flags = field(0);
     const defaults = [word(config + 0x94), word(config + 0x98), word(config + 0x9c)];
-    const joints = field(0x34),
-      materials = field(0x38);
-    const part = context ? -1 : material | (mesh << 8) | (bind << 16);
+    const part = context ? -1 : material | (mesh << 8);
     const record = [
       0,
       model,
       flags,
-      +(dma === -1),
-      ...defaults,
       part,
       field(0x20) ? view.getUint8(context + 0x24) : 0,
       refresh,
       word(axis),
       word(axis + 4),
       word(axis + 8),
-      joints,
-      materials,
     ];
     function clips(p: number) {
       const out = [0];

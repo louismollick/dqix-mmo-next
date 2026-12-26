@@ -34,10 +34,8 @@ extern "C" ARM void DrawEquipMenuEquippedItemNames_ov005_0215b0a0(Struct_ov005_0
             int y = i * 24;
             if (equipMenuUI->unknown_4284_[i]) y -= 5;
             Draw::push();
-            Draw::begin(1);
             Draw::translate(0, 0, 0xffc01000);
             func_02045f3c(messageWindow, &equipMenuUI->equippedNameGlyphCodes_3e84_[i], 160, y + 6, color, 10, 0, 0, 0, 9);
-            Draw::end();
             Draw::pop(1);
         }
     } else {
@@ -45,10 +43,8 @@ extern "C" ARM void DrawEquipMenuEquippedItemNames_ov005_0215b0a0(Struct_ov005_0
         if (equipMenuUI->mode_3db8_ == 3) color = 0xf0a;
         if (equipMenuUI->unknown_4284_[equipMenuUI->categoryIndex_3dbc_]) selectedY -= 5;
         Draw::push();
-        Draw::begin(1);
         Draw::translate(0, 0, 0xffc01000);
         func_02045f3c(messageWindow, &equipMenuUI->equippedNameGlyphCodes_3e84_[equipMenuUI->categoryIndex_3dbc_], 160, selectedY, color, 10, 0, 0, 0, 9);
-        Draw::end();
         Draw::pop(1);
     }
 }

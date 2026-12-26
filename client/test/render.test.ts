@@ -80,13 +80,7 @@ describe("3D", () => {
       ...[0x10 | (1 << 8), 1], // the matrix for places
       0x15, // back to nothing
       ...[0x1b | (3 << 8), HALF, HALF, ONE],
-      ...[0x20 | (1 << 8), GREEN],
-      ...[0x29 | (1 << 8), 0x1f00c0],
-      ...[0x40 | (1 << 8), 0],
-      ...[0x23 | (2 << 8), 0, 0],
-      ...[0x23 | (2 << 8), ONE, 0],
-      ...[0x23 | (2 << 8), ONE << 16, 0],
-      0x41,
+      ...[0xbf2, 0x1f00c0, GREEN, 0, 0, 0, ONE, 0, 0, 0, ONE, 0],
       ...[0x50 | (1 << 8), 0],
     );
     const polygons = new Geometry().run({ drawing, models: new Map() });
