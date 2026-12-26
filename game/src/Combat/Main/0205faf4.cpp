@@ -68,8 +68,12 @@ struct Struct_0205faf4_5 {
     int unknown_0_;
     unsigned int unknown_4_0_:10, unknown_5_2_:10, unknown_6_4_:12;
     int unknown_8_;
+    // The six values checked by conditions 45 and 46 span three words.
+    // Each word holds at most three 10-bit fields.
     unsigned int unknown_c_0_:10, unknown_d_2_:10, unknown_e_4_:10;
+    unsigned int : 0;
     unsigned int unknown_10_0_:10, unknown_11_2_:10, unknown_12_4_:10;
+    unsigned int : 0;
     unsigned int unknown_14_0_:10;
 };
 extern "C" void* func_02053c6c(unsigned char* arg0);

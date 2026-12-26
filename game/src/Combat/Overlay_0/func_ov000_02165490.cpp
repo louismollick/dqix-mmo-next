@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "Combat/Main/BattleActionData.h"
 #include "Grotto/Main/DetailedTreasureMapData.h"
 extern unsigned char g_fileScratchSpace[0x30000] __attribute__((aligned(4)));
 #include "Filesystem/BackgroundLoader.h"
@@ -52,13 +53,6 @@ struct Struct_ov000_02165490_11 {
     Struct_ov000_02165490_2 stats_5c_;
 };
 
-struct Struct_ov000_02165490_13 {
-    char unknown_0_[0x18];
-    unsigned int unknown_18_0_ : 5;
-    unsigned int effect_18_5_ : 7;
-    char unknown_1a_[0x14];
-    short transformMonsterId_2e_;
-};
 
 struct Struct_ov000_02165490 {
     unsigned short monsterId_0_;
@@ -144,7 +138,7 @@ extern "C" void ClearMonsterBattleDataTable_020709d8(void*);
 extern "C" void BuildMonsterBattleDataTable_02070b6c(void*, void*, void*, unsigned int, short*, short);
 extern "C" Struct_ov000_02165490_11* FindMonsterBattleData_02070fd0(void*, int);
 extern "C" char* GetActionTables_020797dc();
-extern "C" Struct_ov000_02165490_13* FindActionData_02079e2c(char*, int);
+extern "C" BattleActionData* FindActionData_02079e2c(char*, int);
 extern "C" int func_ov000_0215fb54(Struct_ov000_02165490_14*, int, int*);
 extern "C" int IsScriptedBattle_020a3694(void*);
 extern "C" void func_ov000_02165f90(void*, void*);
@@ -266,8 +260,8 @@ extern "C" ARM void LoadBattleMonsters_ov000_02165490(Struct_ov000_02165490_10* 
 
             char* actionTables = GetActionTables_020797dc();
             for (int i = 0; i < actionIdCount; i++) {
-                Struct_ov000_02165490_13* actionData = FindActionData_02079e2c(actionTables, (short)actionIds[i]);
-                if (actionData != 0 && actionData->effect_18_5_ == 0xc) {
+                BattleActionData* actionData = FindActionData_02079e2c(actionTables, (short)actionIds[i]);
+                if (actionData != 0 && actionData->effectType_18_5_ == 0xc) {
                     static const Struct_ov000_02165490_8 def = {-1, 0};
                     calledMonsterIds = def;
                     int calledMonsterIdCount = func_ov000_0215fb54(battle, actionIds[i], calledMonsterIds.monsterIds_0_);
@@ -358,10 +352,10 @@ extern "C" ARM void LoadBattleMonsters_ov000_02165490(Struct_ov000_02165490_10* 
                 hasAddedMonster = 0;
                 battleData = FindMonsterBattleData_02070fd0(&((Struct_ov000_02165490_6*)battleSetupBytes)->table_400_, monsterIds[i]);
                 for (j = 0; j < 6; j++) {
-                    Struct_ov000_02165490_13* actionData = FindActionData_02079e2c(actionTables, battleData->actionIds_18_[j]);
-                    if (actionData != 0 && actionData->effect_18_5_ == 0x22 && actionData->transformMonsterId_2e_ > 0 &&
-                        FindMonsterBattleData_02070fd0(&((Struct_ov000_02165490_6*)battleSetupBytes)->table_400_, actionData->transformMonsterId_2e_) == 0) {
-                        monsterIds[monsterCount++] = actionData->transformMonsterId_2e_;
+                    BattleActionData* actionData = FindActionData_02079e2c(actionTables, battleData->actionIds_18_[j]);
+                    if (actionData != 0 && actionData->effectType_18_5_ == 0x22 && actionData->transformMonsterId_30_ > 0 &&
+                        FindMonsterBattleData_02070fd0(&((Struct_ov000_02165490_6*)battleSetupBytes)->table_400_, actionData->transformMonsterId_30_) == 0) {
+                        monsterIds[monsterCount++] = actionData->transformMonsterId_30_;
                         hasAddedMonster = 1;
                     }
                 }

@@ -1,5 +1,6 @@
 #include "Resource/ActionDataTables.h"
 #include <globaldefs.h>
+#include "Combat/Main/BattleActionData.h"
 #include "Filesystem/BackgroundLoader.h"
 #include "Filesystem/FileIO.h"
 #include "std_library_functions.h"
@@ -22,13 +23,6 @@ extern int data_ov025_021ef404;
 extern char data_ov025_021ef454[];
 extern "C" char _ZZ21inline_ov025_021dcf14vE1s[];
 
-struct Struct_ov025_021dc694 {
-    char unknown_0_[4];
-    unsigned int id_4_0_ : 12;
-    char unknown_6_[0x18 - 0x8];
-    unsigned int : 5;
-    unsigned int effect_16_5_ : 7;
-};
 
 // USA: StartLoadedBACTEntry_ov025_021dc694
 extern "C" ARM void StartLoadedBACTEntry_ov025_021dc694(void* battleScene) {
@@ -45,7 +39,7 @@ extern "C" ARM void StartLoadedBACTEntry_ov025_021dc694(void* battleScene) {
     backgroundLoader->GetLoadedFileByID(data_ov025_021ef404, &archiveFile, &archiveSize);
 
     ActionTables_02108e10* actionTables = GetActionTables_020797dc();
-    struct Struct_ov025_021dc694* actionData = (struct Struct_ov025_021dc694*)FindActionData_02079e2c((char*)actionTables, *(short*)action);
+    struct BattleActionData* actionData = (struct BattleActionData*)FindActionData_02079e2c((char*)actionTables, *(short*)action);
 
     if (archiveFile != 0 && archiveSize != 0 && actionData != 0) {
         char fileName[0x50];
@@ -68,7 +62,7 @@ extern "C" ARM void StartLoadedBACTEntry_ov025_021dc694(void* battleScene) {
 
     int step = *(int*)(sceneBytes + Enum_ov025_021dc694_3756);
     if (step != 3 && step != 2 && step != 6) {
-        int effect = actionData->effect_16_5_;
+        int effect = actionData->effectType_18_5_;
         int entryId = actionData->id_4_0_;
         if (effect == 0xc) {
             entryId = 0x158;
