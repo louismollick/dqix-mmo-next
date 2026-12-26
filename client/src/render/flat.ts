@@ -41,6 +41,8 @@ export const HOW = {
 /** What is on top at a pixel: 0 to 3 a background, then these. */
 export const ON_TOP = { SPRITE: 4, BACKDROP: 5, WORLD: 6 } as const;
 
+export const BRUSH = { BORDER: 1, SPRITE_TEXT: 2 } as const;
+
 export const LABEL_GAP = 8;
 
 /** A letter in the finished picture. */
@@ -79,8 +81,8 @@ export class FlatPicture {
   readonly order = new Uint8Array(PIXELS);
   /** The layer on top (0 to 6, see ON_TOP), and in bits 4 to 7 the backgrounds that have a pixel here. */
   readonly layers = new Uint8Array(PIXELS);
-  /** Visible border stamps from the window drawing routines. */
-  readonly borders = new Uint8Array(PIXELS);
+  /** Visible stamps used by the layout before drawing sharp text. */
+  readonly brushes = new Uint8Array(PIXELS);
   /** Whether the 3D picture is one of the layers. */
   hasWorld = false;
   /** Priority of the 3D layer, even at dots where the original glyph was clear. */
@@ -235,7 +237,7 @@ export class FlatChip {
         for (let i = 0; i < PIXELS; i++) picture.front[i] = six(surface[i] ?? 0);
       }
       picture.layers.fill(ON_TOP.BACKDROP);
-      picture.borders.fill(0);
+      picture.brushes.fill(0);
       return picture;
     }
 
@@ -248,11 +250,11 @@ export class FlatChip {
     kinds.forEach((kind, i) => {
       if (kind === "off" || kind === "world" || !this.updateBackground(i, kind, control)) return;
       const { pixels, shown, marks } = this.backgrounds[i as 0];
-      lines = both(lines, takeChanges(marks, this.previousBrushes));
+      lines = both(lines, changedLines(marks, this.previousBrushes));
       lines = both(lines, takeChanges(pixels, shown));
     });
     if (control & 0x1000 && this.updateSprites(control)) {
-      lines = both(lines, takeChanges(this.sprites.marks, this.previousBrushes));
+      lines = both(lines, changedLines(this.sprites.marks, this.previousBrushes));
       lines = both(lines, takeChanges(this.sprites.pixels, this.sprites.shown));
       lines = both(lines, takeChanges(this.spriteMarks, this.shownMarks));
       if (control & 0x8000) lines = ALL_LINES;
@@ -766,7 +768,13 @@ export class FlatChip {
         layers[o] = (layers[o] ?? 0) | (a & WORLD ? ON_TOP.WORLD : 31 - Math.clz32(layer));
         const top = 31 - Math.clz32(((a & WORLD ? b : a) >> LAYER_SHIFT) & 0x3f);
         const owner = top === ON_TOP.SPRITE ? this.sprites : this.backgrounds[top];
-        this.picture.borders[o] = (owner?.marks[o] ?? 0) & WINDOW ? 1 : 0;
+        const brush = owner?.marks[o] ?? 0;
+        this.picture.brushes[o] =
+          brush & WINDOW
+            ? BRUSH.BORDER
+            : top === ON_TOP.SPRITE && brush && brush < WINDOW
+              ? BRUSH.SPRITE_TEXT
+              : 0;
         const place =
           top < 4 && top >= 0
             ? (places[top] ?? LAST)
@@ -805,7 +813,13 @@ export class FlatChip {
 type Kind = "off" | "world" | "text" | "turned" | "extended" | "large";
 
 /** Copies what is new, and returns the lines it is on. */
-function takeChanges(
+function takeChanges(now: Uint16Array | Uint8Array, shown: Uint16Array | Uint8Array): Lines {
+  const lines = changedLines(now, shown);
+  if (lines !== NO_LINES) shown.set(now);
+  return lines;
+}
+
+function changedLines(
   now: Uint16Array | Uint8Array | Uint32Array,
   shown: Uint16Array | Uint8Array | Uint32Array,
 ): Lines {
@@ -814,7 +828,6 @@ function takeChanges(
   if (first === PIXELS) return NO_LINES;
   let last = PIXELS - 1;
   while (now[last] === shown[last]) last--;
-  if (!(shown instanceof Uint32Array)) shown.set(now);
   return { from: first >> 8, to: (last >> 8) + 1 };
 }
 

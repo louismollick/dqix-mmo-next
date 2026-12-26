@@ -5,7 +5,7 @@
  *
  * The game draws some windows in 3D, as flat squares, and some in 2D; each kind is found in its own way.
  */
-import { type FlatPicture, HEIGHT, HOW, ON_TOP, WIDTH } from "./flat.ts";
+import { BRUSH, type FlatPicture, HEIGHT, HOW, ON_TOP, WIDTH } from "./flat.ts";
 import { NO_CORNER, type Polygons } from "./geometry.ts";
 import { meshBounds } from "./mesh.ts";
 import { formatOf } from "./textures.ts";
@@ -315,7 +315,8 @@ function hasFrame(picture: FlatPicture, box: Box) {
   for (let y = box.top * 8; y <= box.bottom * 8 + 7; y++)
     for (let x = box.left * 8; x <= box.right * 8 + 7; x++) {
       const i = y * WIDTH + x;
-      if (picture.borders[i] && ((picture.layers[i] ?? 0) & 15) === ON_TOP.SPRITE) return true;
+      if (picture.brushes[i] === BRUSH.BORDER && ((picture.layers[i] ?? 0) & 15) === ON_TOP.SPRITE)
+        return true;
     }
   return false;
 }
