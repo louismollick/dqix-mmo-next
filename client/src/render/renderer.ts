@@ -2,8 +2,7 @@
  * Shows a game on a canvas. The server's game leaves what it wants to show in the DS's own terms (see
  * @dqix/wire/picture); this is where that becomes pixels.
  *
- *   const renderer = new Renderer(canvas, { side: 43 });
- *   renderer.load(picture);                        // a whole picture, or only what changed:
+ *   const renderer = new Renderer(canvas, { rom, mostScale: 12 });
  *   renderer.memory.now++;
  *   renderer.memory.write(0x06000800, bytes);
  *   renderer.show({ drawing, models, scene, movie });
@@ -14,11 +13,9 @@
  * has no new 3D picture.
  */
 import type { Rom } from "@dqix/rom/rom";
-import { ArtReader } from "@dqix/wire/art";
 import type { Drawing } from "@dqix/wire/model/drawing";
 import { OVERLAY, type Picture } from "@dqix/wire/picture";
 import type { DisplayGhost as Ghost } from "@dqix/wire/stream";
-import { Decoder } from "@dqix/wire/stream";
 import { readerLines } from "../game/reader-text";
 import type { Dictionary } from "../language";
 import { Composer, type Screen } from "./compose.ts";
@@ -42,12 +39,12 @@ export type Options = {
   /** Pin a width for reference captures. Normally the world fills the canvas. */
   side?: number;
   /** The most pixels to draw for each of the DS's: 4 on phones, whose screens hide the difference. */
-  mostScale?: number;
+  mostScale: number;
   /** The game's fonts (typefaces.ts): text is drawn sharp. */
   fonts?: readonly GameFont[];
   labels?: Dictionary | undefined;
   /** The player's ROM: movies are played from it. */
-  rom?: Rom;
+  rom: Rom;
 };
 
 /** For how many pictures a new size must stay before the 3D is drawn at another scale. */
@@ -129,7 +126,7 @@ export class Renderer {
   private readonly presenter: Presenter;
   private readonly layout: Layout;
   private readonly ink: Ink | undefined;
-  private readonly movies: Movies | undefined;
+  private readonly movies: Movies;
   /** What the two chips show, or the movies in their place. */
   private shown: { main: FlatPicture; second: FlatPicture };
   private readonly ghosts: GhostModel[] = [];
@@ -157,17 +154,8 @@ export class Renderer {
     this.secondScreen = new Composer(gl, drawer);
     this.presenter = new Presenter(gl);
     this.layout = new Layout();
-    this.movies = options.rom && new Movies(options.rom, options.fonts ?? []);
+    this.movies = new Movies(options.rom, options.fonts ?? []);
     this.shown = { main: this.main.picture, second: this.second.picture };
-  }
-
-  /** Takes over a whole picture. */
-  load(picture: Picture & Drawing) {
-    this.memory.load(picture.memory);
-    if (!picture.guestModels?.length) return this.show(picture);
-    if (!this.options.rom) throw new Error("Inn guest models require the local ROM");
-    const guests = new Decoder(new ArtReader(this.options.rom)).readGuests(picture.guestModels);
-    this.show({ ...picture, guests });
   }
 
   /** The game's next picture, once `memory` is up to date. */
@@ -194,7 +182,7 @@ export class Renderer {
       this.drawing = drawing;
       this.geometry.run({ drawing, models });
     }
-    const { upper, lower } = this.movies?.show(movie) ?? {};
+    const { upper, lower } = this.movies.show(movie);
     const isMainOnTop = this.memory.mainOnTop;
     const [main, second] = isMainOnTop ? [upper, lower] : [lower, upper];
     this.shown = { main: main ?? this.main.draw(), second: second ?? this.second.draw() };
@@ -300,7 +288,7 @@ export class Renderer {
    */
   private settleScale(zoom: number) {
     const most = Math.min(
-      this.options.mostScale ?? 12,
+      this.options.mostScale,
       Math.floor(this.gl.getParameter(this.gl.MAX_TEXTURE_SIZE) / 512),
     );
     const scale = Math.max(2, Math.min(most, Math.ceil(zoom * 1.5 - 0.05)));

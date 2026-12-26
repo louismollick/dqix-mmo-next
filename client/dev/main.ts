@@ -3,7 +3,7 @@ import { ArtReader } from "@dqix/wire/art";
 import { expandedScene } from "@dqix/wire/commands";
 import { ModelResources } from "@dqix/wire/model/drawing";
 import { unpackPicture } from "@dqix/wire/picture";
-import { decodeDrawing } from "@dqix/wire/stream";
+import { Decoder, decodeDrawing } from "@dqix/wire/stream";
 import { Renderer } from "../src/render/renderer.ts";
 import { loadFonts } from "../src/render/typefaces.ts";
 import { drawScreens } from "./screens.ts";
@@ -23,7 +23,9 @@ const readRom = (offset: number, length: number) => {
 };
 
 const rom = new Rom(readRom);
-const models = new ModelResources(new ArtReader(rom));
+const art = new ArtReader(rom);
+const models = new ModelResources(art);
+const decoder = new Decoder(art);
 const options = new URLSearchParams(location.search);
 const renderer = new Renderer(canvas, {
   side: 43,
@@ -46,6 +48,7 @@ const load = async (file: string) => {
     ...picture,
     drawing,
     models: models.resolve(drawing),
+    guests: decoder.readGuests(picture.guestModels ?? []),
     scene: expandedScene(picture.scene, commands),
   };
 };
@@ -63,7 +66,8 @@ const dev = {
   /** Shows picture files one after the other, as if the game had made them, and returns the last as PNG. */
   async show(files: string[]) {
     for (const picture of await Promise.all(files.map(load))) {
-      renderer.load(picture);
+      renderer.memory.load(picture.memory);
+      renderer.show(picture);
       renderer.draw();
     }
     return canvas.toDataURL("image/png");
