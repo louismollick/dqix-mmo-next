@@ -1,8 +1,5 @@
-import type { ArtReader } from "@dqix/wire/art";
 import { FRAME_MS } from "@dqix/wire/messages";
-import { ModelDrawing } from "@dqix/wire/model/drawing";
 import type { Update } from "@dqix/wire/stream";
-import { decodeDrawing } from "@dqix/wire/stream";
 
 // In the field, each new pose turns at most 1/16 revolution every other tick.
 const STEP = Math.PI / 8;
@@ -11,9 +8,8 @@ const difference = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle
 
 /** The field model starts with a camera and a rotation around the upright axis.
  * Leave other model formats entirely to the server. */
-function model({ scene, drawing, frame, movie, heroModel }: Update) {
+function model({ scene, drawing, frame, movie }: Update) {
   if (
-    !heroModel ||
     !frame ||
     movie ||
     !scene.hero ||
@@ -40,7 +36,6 @@ function model({ scene, drawing, frame, movie, heroModel }: Update) {
   return {
     begin: scene.hero[0],
     source,
-    heroModel,
     camera,
     facing: Math.atan2(words[65] ?? 0, words[59] ?? 0),
   };
@@ -48,14 +43,10 @@ function model({ scene, drawing, frame, movie, heroModel }: Update) {
 
 /** Rotate matching body and equipment roots before evaluating the model.
  * Skin matrices are then built about the new facing, still at the same feet. */
-function rotate(
-  models: ModelDrawing,
-  update: Update,
-  hero: NonNullable<ReturnType<typeof model>>,
-  angle: number,
-) {
+function rotate(update: Update, hero: NonNullable<ReturnType<typeof model>>, angle: number) {
   const { source } = hero;
-  const raw = hero.heroModel.slice();
+  const drawing = update.drawing.slice();
+  const raw = drawing.subarray(hero.begin, hero.begin + source.length);
   const yaw = hero.facing + angle;
   const cos = Math.round(4096 * Math.cos(yaw));
   const sin = Math.round(4096 * Math.sin(yaw));
@@ -65,20 +56,12 @@ function rotate(
       raw.set([cos, 0, -sin, 0, 4096, 0, sin, 0, cos], i + 1);
     i += 1 + (header >>> 8);
   }
-  const preview = decodeDrawing(models.expand(raw, () => {})).drawing;
-  if (preview.length !== source.length) return;
-  const drawing = update.drawing.slice();
-  drawing.set(preview, hero.begin);
-  return { drawing, lists: update.lists };
+  return { drawing, lists: update.lists, models: update.models };
 }
 
 /** Begin turning on a D-pad edge. Never extrapolate travel, even on a
  * straight path: the next server tick might hit a wall or another actor. */
 export class FieldTurn {
-  readonly #models: ModelDrawing;
-  constructor(art: ArtReader) {
-    this.#models = new ModelDrawing(art);
-  }
   #current?: Update;
   #turn:
     | {
@@ -141,6 +124,6 @@ export class FieldTurn {
     const steps = 1 + Math.max(0, Math.floor((now - turn.at) / (2 * FRAME_MS)));
     turn.shown = difference(turn.from + Math.sign(turn.arc) * Math.min(Math.abs(turn.arc), STEP * steps));
     const angle = difference(turn.shown - hero.facing);
-    if (Math.abs(angle) >= TOLERANCE) return rotate(this.#models, update, hero, angle);
+    if (Math.abs(angle) >= TOLERANCE) return rotate(update, hero, angle);
   }
 }

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "./art.ts";
 import { Writer } from "./bytes.ts";
+import { MODEL_CONFIG, MODEL_LIGHTS } from "./commands.ts";
 import { PALETTES } from "./ghost.ts";
 import { type Picture, REGIONS } from "./picture.ts";
 import { Decoder, decodeDrawing, Encoder } from "./stream.ts";
@@ -116,7 +117,7 @@ test("only local streams patch aligned commands, including repeated matrices and
   }
 });
 
-test("reject malformed sparse offsets, masks, references, runs and local pose spans", () => {
+test("reject malformed sparse offsets, masks, references, runs and unknown formats", () => {
   const rom = new Rom(() => new Uint8Array(512));
   const sparse = (...record: number[]) => {
     const decoder = new Decoder(new ArtReader(rom));
@@ -143,9 +144,9 @@ test("reject malformed sparse offsets, masks, references, runs and local pose sp
   expect(() => decode(0, 2, 0, 1, 1)).toThrow("drawing run");
   expect(() => decode(0, 2, 0, 1, 0x220)).toThrow("Truncated drawing command");
   expect(() => decode(0, 9)).toThrow("Unknown drawing format");
-  expect(() => decode(0, 10, 0, 0, 0, 0)).toThrow("local pose span");
-  expect(() => decode(0, 10, 0xffffffff, 2, 0, 0)).toThrow("local pose span");
-  expect(() => decode(0, 10, 0, 2, 0, 2, 0x220, 0)).toThrow("pose header");
+  expect(() => decode(0, 10, 0, 0, 0, 0)).toThrow("Unknown drawing format");
+  expect(() => decode(0, 10, 0xffffffff, 2, 0, 0)).toThrow("Unknown drawing format");
+  expect(() => decode(0, 10, 0, 2, 0, 2, 0x220, 0)).toThrow("Unknown drawing format");
 });
 
 test("message letters scroll without shifting portraits or corrupting later drawing deltas", () => {
@@ -331,7 +332,23 @@ test("material pivots and matrix formats survive sparse changes inside a Hero an
     [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 180224, -131072, 0, 4096],
     [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 229376, 98304, 0, 4096],
   ];
-  const camera = [0x110, 0, 0x1016, ...new Uint32Array(16), 0x110, 2, 0xc17, ...new Uint32Array(12)];
+  const camera = [
+    MODEL_CONFIG,
+    ...new Uint32Array(16),
+    0xc17,
+    ...new Uint32Array(12),
+    MODEL_LIGHTS,
+    ...new Uint32Array(12),
+    0xc19,
+    ...new Uint32Array(12),
+    0x31b,
+    0,
+    0,
+    0,
+    0x12a,
+    0,
+  ];
+  const setup = decodeDrawing(Uint32Array.from(camera)).drawing;
   const memory = REGIONS.map(([, size]) => new Uint8Array(size));
   for (const mode of [false, true, "local"] as const) {
     const encoder = new Encoder(art, undefined, mode);
@@ -355,7 +372,7 @@ test("material pivots and matrix formats survive sparse changes inside a Hero an
       const frame = decoder.decode(packet);
       const op = type === 1 ? 0xc17 : 0x1016;
       // biome-ignore format: load, then multiply
-      const expected = Uint32Array.of(...camera,
+      const expected = Uint32Array.of(...setup,
         0x110, 3, op, ...matrix, 0x110, 2,
         0x110, 3, op + 2, ...matrix, 0x110, 2,
       );

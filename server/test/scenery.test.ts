@@ -18,7 +18,11 @@ test("a model test saves the placement and starts an empty triangle", () => {
   const before = [0x110, 2, 0x31c, 123, 456, 0, 0x140, 1, 0x124, 0];
   const after = [0x15, 0x114, 0, 0x124, 0, 0x124, 1, 0x124, 1024];
   const draw = (...test: number[]) =>
-    new Geometry().run(Uint32Array.of(...before, ...test, ...after), new Map());
+    new Geometry().run({
+      drawing: Uint32Array.of(...before, ...test, ...after),
+      lists: new Map(),
+      models: new Map(),
+    });
   const current = draw(MODEL_BOUNDS);
   expect(current.count).toBe(1);
   expect(current.attributes[0]).toBe(0x30c1);
@@ -47,6 +51,7 @@ test("the reference drops only overwritten terms of a complete skin blend", () =
       ghosts: [],
       guests: [],
       lists: new Map(),
+      models: new Map(),
       memory: [],
     });
   expect(normalize(old)).toEqual(normalize(current));
@@ -153,7 +158,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
         spans.set(at, inline.length);
       }
       const reference = repack(full.drawing, full.lists, spans);
-      expect(local.run(drawing, lists)).toEqual(original.run(reference.drawing, reference.lists));
+      expect(local.run(picture)).toEqual(original.run({ ...reference, models: new Map() }));
       if (tick !== 0) continue;
       const span = picture.scene.hero;
       const originalSpan = full.scene.hero;

@@ -24,7 +24,7 @@ import {
   MODEL_CONFIG,
 } from "./commands.ts";
 import { type Ghost, PALETTES, type ProjectedGhost } from "./ghost.ts";
-import { ModelDrawing } from "./model/drawing.ts";
+import { type Drawing, ModelResources } from "./model/drawing.ts";
 import { MODEL } from "./model.ts";
 import type { MovieCue } from "./movies.ts";
 import {
@@ -116,8 +116,7 @@ function* drawn(drawing: Uint32Array, begin = 0, end = 0, commands?: Command[]):
     const op = header & 255;
     const kind = op > DRAW_FROM_MEMORY ? COMMANDS[op] : undefined;
     const count = op === (MODEL_CONFIG & 255) ? configArgs(drawing, i - 1) : header >>> 8;
-    const expected =
-      op === MODEL && !commands ? count : op === DRAW_FROM_MEMORY ? 2 : (kind?.args ?? COMMAND_WORDS[op]);
+    const expected = op === MODEL ? count : op === DRAW_FROM_MEMORY ? 2 : (kind?.args ?? COMMAND_WORDS[op]);
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
     if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
       throw Error("Drawing range splits a command");
@@ -415,14 +414,14 @@ export class Encoder {
 }
 
 /** What a client learns from a message. */
+export type DisplayGhost = Ghost & Drawing;
 export type Update = {
   frame: number;
   /** The number of the last input the game had seen. */
   input: number;
-  /** Original Hero commands for client-side turns before the next tick. */
-  heroModel?: Uint32Array;
-  ghosts: Ghost[];
-  guests: Ghost[];
+  models: Drawing["models"];
+  ghosts: DisplayGhost[];
+  guests: DisplayGhost[];
   memory: { address: number; data: Uint8Array<ArrayBuffer> }[];
   /** The same array as before while the game has no new 3D picture. */
   drawing: Uint32Array;
@@ -456,20 +455,20 @@ export class Decoder {
   // rendering, portraits and Ghost projection.
   #raw = new Uint32Array(0);
   #commands: Command[] = [];
-  readonly #models: ModelDrawing;
+  readonly #resources: ModelResources;
+  #models: Drawing["models"] = new Map();
   #drawing: Uint32Array = new Uint32Array(0);
-  readonly #actors: ModelDrawing;
+  readonly #actors: ModelResources[] = [];
   #ghosts: Ghost[] = [];
-  #projected: Ghost[] = [];
+  #projected: DisplayGhost[] = [];
   #camera?: Uint32Array;
-  #guests: Ghost[] = [];
+  #guests: DisplayGhost[] = [];
   #scene: Scene = { overlays: [], map: "", place: 0 };
   #movie: Movie | null = null;
 
   constructor(art: ArtReader) {
     this.#art = art;
-    this.#models = new ModelDrawing(art);
-    this.#actors = new ModelDrawing(art);
+    this.#resources = new ModelResources(art);
   }
 
   decode(message: Uint8Array): Update {
@@ -503,8 +502,8 @@ export class Decoder {
           ? patch(this.#raw, from)
           : apply(this.#raw, readChanges(from, from.number(), kind === SIGNED));
       this.#raw = raw;
-      const full = this.#models.expand(raw, (address, data) => this.#lists.set(address, data));
-      const decoded = decodeDrawing(full);
+      const decoded = decodeDrawing(raw);
+      this.#models = this.#resources.resolve(decoded.drawing);
       this.#drawing = decoded.drawing;
       this.#commands = decoded.commands;
       this.#lists.use(decoded.lists);
@@ -519,12 +518,14 @@ export class Decoder {
     if (extras.guestModels) this.#guests = this.readGuests(extras.guestModels, this.#guests);
     if (extras.scene) this.#scene = extras.scene;
     if (extras.movie !== undefined) this.#movie = extras.movie && this.#art.movies.resolve(extras.movie);
-    const scene = expandedScene(this.#models.scene(this.#scene), this.#commands);
+    const scene = expandedScene(this.#scene, this.#commands);
     const camera = this.#scene.hero && this.#raw.subarray(...this.#scene.hero);
+    this.#actors.length = this.#ghosts.length;
     this.#projected = this.#ghosts.map((model, i) => {
       const cached = this.#projected[i];
       if (cached && previous[i] === model && this.#camera === this.#raw) return cached;
-      return this.#display(model, camera);
+      this.#actors[i] ??= new ModelResources(this.#art);
+      return this.#display(model, this.#actors[i], camera);
     });
     this.#camera = this.#raw;
     return {
@@ -533,7 +534,7 @@ export class Decoder {
       memory,
       drawing: this.#drawing,
       lists: this.#lists.all(),
-      ...(camera && { heroModel: camera }),
+      models: this.#models,
       ghosts: this.#projected,
       guests: this.#guests,
       scene,
@@ -543,7 +544,7 @@ export class Decoder {
   }
 
   /** A packed picture has all guests. Live changes can retain individual slots. */
-  readGuests(packets: readonly (string | null)[], previous: readonly Ghost[] = []) {
+  readGuests(packets: readonly (string | null)[], previous: readonly DisplayGhost[] = []) {
     if (!Array.isArray(packets) || packets.length > 30) throw new Error("Invalid inn guest list");
     return packets.map((packet, i) => {
       const old = previous[i];
@@ -552,7 +553,7 @@ export class Decoder {
       const reader = new Reader(Uint8Array.from(atob(packet), (c) => c.charCodeAt(0)));
       const model = this.#model(reader);
       if (!reader.isDone) throw new Error("Invalid inn guest model");
-      return this.#display(model);
+      return this.#display(model, new ModelResources(this.#art));
     });
   }
 
@@ -566,14 +567,13 @@ export class Decoder {
     return { drawing, lists, textures };
   }
 
-  #display(model: Ghost, camera?: Uint32Array): Ghost {
+  #display(model: Ghost, resources: ModelResources, camera?: Uint32Array): DisplayGhost {
     const raw = camera ? inCamera(model.drawing, camera) : model.drawing;
-    const lists = new Map(model.lists);
-    const full = this.#actors.expand(raw, (address, data) => lists.set(address, data));
     const commands: Command[] = [];
-    for (const [id, bytes] of drawn(full, 0, full.length, commands))
-      if (!bytes || lists.get(id)?.length !== bytes) throw new Error("Missing model mesh");
-    return { drawing: expandCommands(full, commands), lists, textures: model.textures };
+    for (const [id, bytes] of drawn(raw, 0, raw.length, commands))
+      if (!bytes || model.lists.get(id)?.length !== bytes) throw new Error("Missing model mesh");
+    const drawing = expandCommands(raw, commands);
+    return { ...model, drawing, models: resources.resolve(drawing) };
   }
 
   // Older pictures may still be waiting to be drawn. Never edit their maps.

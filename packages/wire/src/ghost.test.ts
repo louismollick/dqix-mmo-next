@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "./art.ts";
-import { type Ghost, PALETTES } from "./ghost.ts";
+import { PALETTES } from "./ghost.ts";
 import { type Picture, REGIONS } from "./picture.ts";
-import { Decoder, Encoder, type ModelDeltas } from "./stream.ts";
+import { Decoder, Encoder, type DisplayGhost as Ghost, type ModelDeltas } from "./stream.ts";
 
 test("Ghost deltas keep queued frames intact as Heroes move, swap slots and leave", () => {
   const rom = new Rom(() => new Uint8Array(512));
@@ -22,6 +22,7 @@ test("Ghost deltas keep queued frames intact as Heroes move, swap slots and leav
   const hero = (pose: number, colour: number): Ghost => ({
     drawing: Uint32Array.of(0x110, pose),
     lists: new Map(),
+    models: new Map(),
     textures: new Map([
       [0, new Uint8Array(32).fill(1)],
       [PALETTES, new Uint8Array(32).fill(colour)],
@@ -58,6 +59,7 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
   const model = (pose: number): Ghost => ({
     drawing: Uint32Array.of(0x110, pose),
     lists: new Map(),
+    models: new Map(),
     textures: new Map([[PALETTES, new Uint8Array(32).fill(pose)]]),
   });
   const viewer = (compact = true) => {
