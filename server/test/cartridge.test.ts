@@ -201,6 +201,7 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
       const c = new Console(program, { bootTime, save: readFileSync(join(dir, "input.sav")) });
       for (let i = 0; i < 2400 && !c.game.party_ready(0); i++) c.frame({ buttons: i % 24 < 4 ? 1 : 0 });
       expect(c.game.party_ready(0)).toBe(1);
+      if (route === "inn") checkCanvassingTitle(c.copy());
       c.view.setBigUint64(0x02108ddc, 2n, true);
       const word = (at: number) => c.view.getUint32(at, true);
       const xyz = (at: number) => [word(at + 68) | 0, word(at + 72) | 0, word(at + 76) | 0];
@@ -421,4 +422,22 @@ function checkTransform(c: Console) {
   game.LoadBattleMonsters_ov000_02165490(word(manager + 0x6ac));
   const table = word(battle + 0x8e18) + 0x684;
   for (const id of [319, 751]) expect(game.FindMonsterBattleData_02070fd0(table, id)).toBeTruthy();
+}
+
+function checkCanvassingTitle(c: Console) {
+  // Accept the default profile. Its title occupies bits 19..29 of the second word.
+  const reception = 0x027e2000;
+  const word = (at: number) => c.view.getUint32(at, true);
+  const message = word(0x0210781c);
+  const member = word(word(state + 8 + 4 * word(state + 0x3ac)) + 0x150);
+  const title = 700 + 50 * (word(member + 0x49c) & 1) + word(member + 0x950);
+  const profile = state + 0x569c;
+  const before = word(profile + 4);
+  c.memory.fill(0, reception, reception + 0x1400);
+  c.view.setUint16(reception + 6, 2, true);
+  c.view.setUint32(message + 0x954, 1, true);
+  c.view.setUint32(message + 0x9a0, 0, true);
+  const game = c.game as typeof c.game & { UpdateInnReceptionCanvassing_ov003_0216c00c(at: number): void };
+  game.UpdateInnReceptionCanvassing_ov003_0216c00c(reception);
+  expect(word(profile + 4)).toBe(((before & ~(2047 << 19)) | (title << 19)) >>> 0);
 }

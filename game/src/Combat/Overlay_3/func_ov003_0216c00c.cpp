@@ -1,5 +1,6 @@
 extern unsigned char g_fileScratchSpace[0x30000];
 #include <globaldefs.h>
+#include "GameState/PlayerProfile.h"
 #include "Combat/Main/BattleList.h"
 #include "Memory/SafeAllocator.h"
 #include "World/Object3D.h"
@@ -109,8 +110,7 @@ struct Struct_ov003_0215d4fc { char unknown_0_[0x44]; struct Struct_01ff91ac_32 
 static inline struct Struct_ov003_0216c00c_2* inline_ov003_0216c00c(struct Struct_ov003_0215d4fc* arg0, int arg1) {
     return (struct Struct_ov003_0216c00c_2*)&arg0->unknown_44_[arg1];
 }
-struct Struct_ov003_0216c00c_5 { unsigned int unknown_0_0_:21, speechStyle_2_5_:4, gender_3_1_:1, isProfileSet_3_2_:1; int unknown_4_0_:19, titleId_6_3_:11; };
-struct Struct_ov003_0216c00c_6 { char unknown_0_[0x5400]; struct Struct_ov003_0216c00c_5 profile_5400_; };
+struct Struct_ov003_0216c00c_6 { char unknown_0_[0x5400]; struct PlayerProfile profile_5400_; };
 struct Struct_ov003_0216c00c_7 { char unknown_0_[0x29c]; struct Struct_ov003_0216c00c_6 unknown_29c_; };
 static inline struct Struct_ov003_0216c00c_6* inline_ov003_0216c00c_2(void* arg0) { return &((struct Struct_ov003_0216c00c_7*)arg0)->unknown_29c_; }
 struct Struct_ov003_0216c00c_8 { char unknown_0_[0xd]; unsigned char baseMusicIndex_d_0_:7; };
@@ -192,10 +192,10 @@ extern "C" ARM void UpdateInnReceptionCanvassing_ov003_0216c00c(char* reception)
             struct Struct_0203d028_3* protagonist = (Struct_0203d028_3*)((GameState*)gameState)->GetProtagonist();
             if (protagonist != 0) {
                 struct Struct_ov003_0216c00c_2* memberData = inline_ov003_0216c00c((struct Struct_ov003_0215d4fc*)func_02053c6c((unsigned char*)protagonist), 1);
-                struct Struct_ov003_0216c00c_5* profile = &((struct Struct_ov003_0216c00c_7*)gameState)->unknown_29c_.profile_5400_;
+                struct PlayerProfile* profile = &((struct Struct_ov003_0216c00c_7*)gameState)->unknown_29c_.profile_5400_;
                 profile->gender_3_1_ = memberData->gender_414_0_;
                 profile->speechStyle_2_5_ = memberData->gender_414_0_;
-                struct Struct_ov003_0216c00c_5* profileForTitle = &inline_ov003_0216c00c_2(gameState)->profile_5400_;
+                struct PlayerProfile* profileForTitle = &inline_ov003_0216c00c_2(gameState)->profile_5400_;
                 int titleStringBase = 20700;
                 if (memberData->gender_414_0_ == 1) titleStringBase += 50;
                 profileForTitle->titleId_6_3_ = titleStringBase - 20000 + ((struct Struct_ov003_0216c00c_4*)protagonist)->pPartyMemberData_150_->vocation_950_;
