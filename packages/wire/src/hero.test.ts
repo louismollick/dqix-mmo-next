@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { expandedScene, MODEL_CONFIG, MODEL_LIGHTS } from "./commands.ts";
+import { expandedScene, MODEL_CONFIG, MODEL_LIGHTS, REUSE_LIGHTING } from "./commands.ts";
 import { decodeDrawing } from "./stream.ts";
 
 test("Hero setup restores all light registers and leaves adjacent commands untouched", () => {
@@ -28,6 +28,19 @@ test("Hero setup restores all light registers and leaves adjacent commands untou
   expect(() => decodeDrawing(source.subarray(0, next.length + config.length - 1))).toThrow(
     "Invalid model configuration",
   );
+  // Other commands may overwrite live registers between instances.
+  const instance = [REUSE_LIGHTING, ...transform];
+  const second = [...config];
+  second[1] = 99;
+  const repeated = Uint32Array.of(...config, ...next, ...instance, ...second, ...instance, ...instance);
+  const full = Uint32Array.of(...config, ...next, ...config, ...second, ...second, ...second);
+  expect(decodeDrawing(repeated).drawing).toEqual(decodeDrawing(full).drawing);
+  expect(() => decodeDrawing(Uint32Array.from(instance))).toThrow("Missing model configuration");
+  expect(() => expandedScene({ ...scene, hero: [66, 86] }, decodeDrawing(repeated).commands)).toThrow(
+    "inside Hero",
+  );
+  repeated[66] = 0x1fe;
+  expect(() => decodeDrawing(repeated)).toThrow("Invalid drawing command");
   source[next.length + 30] = 0xc17;
   expect(() => decodeDrawing(source)).toThrow("Invalid model configuration");
 });

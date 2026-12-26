@@ -23,6 +23,8 @@ struct HeroSpan
 };
 static HeroSpan heroSpans[2];
 static HeroSpan* hero;
+// Points into the current frame only. Every exported Hero is self-contained.
+static const unsigned* lighting;
 static const Nitro3DRenderContext* bodyContext;
 
 extern "C" void BeginHero(Nitro3DRenderContext* body, Model3D* cloth)
@@ -310,6 +312,7 @@ void SubmitModelCommand(unsigned command, const void* parameters)
         gDrawing = gDrawn;
         gDrawn = done;
         gDrawing->length = 0;
+        lighting = nullptr;
         heroSpans[gDrawing - gDrawLists] = {};
         gDrawnCount++;
     }
@@ -422,20 +425,37 @@ extern "C" void SubmitJoint(const Nitro3DModel* model, const BoneMatrixRenderDat
     if (!(flags & 1)) transform(0x1b, joint->scale_v0.array);
 }
 
+// A material or effect may change any active register between two models.
+// Reuse the submitted camera and lights, never the current register values.
+static bool sameSetup(const Nitro3DRenderConfig* config)
+{
+    return lighting && !hero &&
+        !__builtin_memcmp(lighting + 1, &config->projectionMatrix, 64) &&
+        !__builtin_memcmp(lighting + 18, &config->viewMatrix, 48) &&
+        !__builtin_memcmp(lighting + 31, config->lightVectors, 16) &&
+        !__builtin_memcmp(lighting + 35, &config->diffuseAmbientArg, 16) &&
+        !__builtin_memcmp(lighting + 39, config->lightColors, 16);
+}
+
 // Keep the game-visible matrix state, including direction before scale.
 // The browser supplies the fixed mode changes and light register commands.
 // Group parameters in chunks of at most 32 for sparse drawing deltas.
 extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
 {
     if (hero && hero->begin == gDrawing->length) captureMotion();
-    write(0x10f4);
-    copyWords(&config->projectionMatrix, 16);
-    write(0xc17);
-    copyWords(&config->viewMatrix, 12);
-    write(0xcf4);
-    copyWords(config->lightVectors, 4);
-    copyWords(&config->diffuseAmbientArg, 4);
-    copyWords(config->lightColors, 4);
+    if (sameSetup(config)) write(0xfe);
+    else
+    {
+        lighting = gDrawing->words + gDrawing->length;
+        write(0x10f4);
+        copyWords(&config->projectionMatrix, 16);
+        write(0xc17);
+        copyWords(&config->viewMatrix, 12);
+        write(0xcf4);
+        copyWords(config->lightVectors, 4);
+        copyWords(&config->diffuseAmbientArg, 4);
+        copyWords(config->lightColors, 4);
+    }
     write(0xc19);
     copyWords(&config->objectRotationPosition, 12);
     write(0x31b);
@@ -587,6 +607,7 @@ extern "C" void StartGeometry()
 {
     // At initialization the game cleared both reported depths before resetting
     // the stack. Preserve the seed's FIFO, interrupt and stack flag bits.
+    lighting = nullptr;
     geometry.seedFlags = 0x86008000;
     geometry.visible = false;
     resetStacks(true, 0, 0);

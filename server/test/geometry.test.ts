@@ -268,13 +268,25 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   chip.BeginHero(body, 0);
   chip.SubmitModelConfig(at);
   chip.EndHero(1);
+  // A new placement can share the setup, a changed light cannot.
+  config[56] = 13;
+  chip.SubmitModelConfig(at);
+  expect([...read().slice(12)]).toEqual([15, 9, 11, one, ...identity]);
+  config[42] = 55;
+  chip.SubmitModelConfig(at);
   swap();
+  const drawn = () => c.view.getUint32(chip.gDrawn.value, true);
+  const header = (i: number) => c.view.getUint32(drawn() + 4 + 4 * i, true);
+  expect(header(242)).toBe(0xfe);
+  expect(header(262)).toBe(0x10f4);
   // The skin now owns its surrounding projection and bone store commands.
   // Two setups, a joint and the complete 43-word blend precede the second Hero.
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([180, 242]);
   send(0x14, 7); // Restore the blended bone after another model.
   expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
+  chip.SubmitModelConfig(at);
   swap();
+  expect(header(2)).toBe(0x10f4);
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
 });
 

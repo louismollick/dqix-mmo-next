@@ -3,7 +3,7 @@ import { MAX_DRAWING, type Scene } from "./picture.ts";
 type Kind = {
   args: number;
   size: (raw: Uint32Array, at: number) => number;
-  draw: (raw: Uint32Array, at: number, out: Uint32Array, to: number) => void;
+  draw: (raw: Uint32Array, at: number, out: Uint32Array, to: number, setup: number) => void;
 };
 
 export const DRAW_GLYPH = 0xf3;
@@ -17,6 +17,7 @@ export const DRAW_BILLBOARD = 0xfa;
 export const DRAW_MESSAGE = 0x2fb;
 export const DRAW_SKY = 0xfc;
 export const DRAW_NPC_PIECE = 0xfd;
+export const REUSE_LIGHTING = 0xfe;
 
 // SubmitModelConfig uses several ordinary headers so that a sparse update
 // can change the camera without resending the lights or object transform.
@@ -38,6 +39,16 @@ export const COMMANDS: Record<number, Kind> = {
   [DRAW_GLYPH]: { args: 8, size: () => 64, draw: drawGlyph },
   [DRAW_MESSAGE & 255]: { args: 2, size: () => 64, draw: drawMessage },
   [MODEL_CONFIG & 255]: config,
+  // The placement and texture still follow as ordinary commands so
+  // a captured guest's texture remains visible to the asset collector.
+  [REUSE_LIGHTING]: {
+    args: 0,
+    size: () => 58,
+    draw: (_raw, _i, out, to, setup) => {
+      if (setup < 0) throw Error("Missing model configuration");
+      out.copyWithin(to, setup, setup + 58);
+    },
+  },
   [TEXTURE_TRANSFORM]: texture,
   [DRAW_SPRITE]: { args: 7, size: () => 42, draw: (r, i, out, to) => out.set(sprite(r, i), to) },
   [DRAW_FADE]: { args: 3, size: fadeSize, draw: (r, i, out, to) => out.set(fade(r, i), to) },
@@ -227,12 +238,14 @@ export function expandCommands(raw: Uint32Array, commands: readonly Command[]) {
   if (length > MAX_DRAWING) throw Error("Oversized drawing");
   const out = new Uint32Array(length);
   let from = 0,
-    to = 0;
+    to = 0,
+    setup = -1;
   for (const { at, kind, size } of commands) {
     out.set(raw.subarray(from, at), to);
     to += at - from;
     from = at + 1 + kind.args;
-    kind.draw(raw, at, out, to);
+    if (kind === config) setup = to;
+    kind.draw(raw, at, out, to, setup);
     to += size;
   }
   out.set(raw.subarray(from), to);
