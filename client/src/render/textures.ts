@@ -50,6 +50,16 @@ function name(sets: Sets, at: number, length: number) {
     .join(",");
 }
 
+function letter(ink: Ink, sets: Sets, image: number, palette: number, by: number) {
+  if (!mayBeLetter(image)) return;
+  const address = (image & 0xffff) << 3;
+  const [set] = select(sets, address, address + 1);
+  const ref = set?.glyphs.find((g) => g.address === 0x06800000 + set.offset);
+  if (!ref) return;
+  const [colour = 0] = halves(textureBytes(sets, PALETTES + (palette << 4) + 30, 2));
+  return inkTexture(ink, ref, RGB[colour & 0x7fff] ?? 0, by);
+}
+
 function textureKey(sets: Sets, image: number, palette: number) {
   const format = formatOf(image);
   const at = (image & 0xffff) << 3;
@@ -182,7 +192,7 @@ export class Textures {
     return captions(
       polygons,
       (image, palette) => this.get(image, palette).glyph,
-      this.ink.finder,
+      this.ink.fonts,
       this.ink.book,
       this.ink.names,
       this.text,
@@ -213,11 +223,9 @@ export class Textures {
       let glyph: Letter | undefined;
       if (caption && this.ink) bytes = this.ink.caption(caption, by);
       else {
-        const dots = decodeTexture(this.sets, image, palette);
-        const inked =
-          this.ink && mayBeLetter(image) ? inkTexture(this.ink, dots, width, height, by) : undefined;
+        const inked = this.ink && letter(this.ink, this.sets, image, palette, by);
         glyph = inked?.letter;
-        bytes = new Uint8Array((inked?.dots ?? dots).buffer);
+        bytes = new Uint8Array((inked?.dots ?? decodeTexture(this.sets, image, palette)).buffer);
       }
       const isLetter = !!glyph || !!caption;
       const scale = isLetter ? by : 1;

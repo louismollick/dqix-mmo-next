@@ -29,7 +29,7 @@ import { Geometry } from "./geometry.ts";
 import { GhostModel } from "./ghost.ts";
 import { Ink, LetterDrawer } from "./ink.ts";
 import { Layout, type Plan, type Rect } from "./layout.ts";
-import { LetterFinder } from "./letters.ts";
+import { Fonts } from "./letters.ts";
 import { Memory } from "./memory.ts";
 import { FieldMap } from "./minimap.ts";
 import { Movies } from "./movies.ts";
@@ -147,13 +147,13 @@ export class Renderer {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false });
     if (!gl) throw new Error("This browser has no WebGL2");
     this.gl = gl;
-    const finder = options.fonts && new LetterFinder(options.fonts);
-    const ink = finder && new Ink(finder, options.labels);
+    const fonts = options.fonts && new Fonts(options.fonts);
+    const ink = fonts && new Ink(fonts, options.labels);
     const drawer = ink && new LetterDrawer(gl, ink);
     this.ink = ink;
     this.world = new World(gl, this.memory, ink);
-    this.main = new FlatChip(this.memory, this.memory.main, finder);
-    this.second = new FlatChip(this.memory, this.memory.second, finder);
+    this.main = new FlatChip(this.memory, this.memory.main, fonts);
+    this.second = new FlatChip(this.memory, this.memory.second, fonts);
     this.mainScreen = new Composer(gl, drawer);
     this.secondScreen = new Composer(gl, drawer);
     this.presenter = new Presenter(gl);
@@ -164,8 +164,9 @@ export class Renderer {
 
   /** Takes over a whole picture. */
   load(picture: Picture & Drawing) {
-    this.memory.load(picture.memory);
-    if (!picture.guestModels?.length && !picture.bindings?.length) return this.show(picture);
+    this.memory.load(picture.memory, picture.origins, this.options.rom);
+    if (!picture.guestModels?.length && !picture.bindings?.length)
+      return this.show({ ...picture, textures: [] });
     if (!this.options.rom) throw new Error("Named textures require the local ROM");
     const art = new ArtReader(this.options.rom);
     const reader = new TextureReader(art);
@@ -235,7 +236,7 @@ export class Renderer {
   }
 
   get fieldPicture() {
-    if (this.fieldMenu && this.shown.main === this.main.picture) this.main.findLetters(!!this.ink?.book);
+    if (this.fieldMenu && this.shown.main === this.main.picture) this.main.prepareLetters(!!this.ink?.book);
     return this.shown.main;
   }
 
@@ -259,7 +260,7 @@ export class Renderer {
     let main: Screen | undefined;
     if (uses("main") || plan.keepsWorld) {
       const picture = preview ?? this.shown.main;
-      if (picture === this.main.picture) this.main.findLetters(!!this.ink?.book);
+      if (picture === this.main.picture) this.main.prepareLetters(!!this.ink?.book);
       if (picture.hasWorld)
         this.drawWorld(plan, preview && !this.fieldMenu ? plan.world.menuButton : undefined);
       const moves =
@@ -272,7 +273,7 @@ export class Renderer {
     }
     if (!present) return;
     if (uses("second") && this.shown.second === this.second.picture)
-      this.second.findLetters(!!this.ink?.book);
+      this.second.prepareLetters(!!this.ink?.book);
     const second = uses("second")
       ? this.secondScreen.compose(this.shown.second, null, { scale, side: 0, isNarrow: false })
       : undefined;

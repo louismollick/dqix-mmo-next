@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Rom } from "@dqix/rom/rom";
+import { letter, stamp } from "@dqix/wire/tiles";
 import { FlatChip, HOW, WIDTH } from "../src/render/flat.ts";
 import { type GameFont, type Glyph, ROWS, readGlyphs } from "../src/render/fonts.ts";
 import { Geometry } from "../src/render/geometry.ts";
-import { LetterFinder } from "../src/render/letters.ts";
+import { Fonts, placeStamp } from "../src/render/letters.ts";
 import { Memory } from "../src/render/memory.ts";
 
 const halves = (...values: number[]) => new Uint8Array(Uint16Array.from(values).buffer);
@@ -17,7 +18,7 @@ const SHOWN = { red: 62, green: 62 << 8, blue: 62 << 16 };
  * A chip with background 1 (green tiles, but for a column of holes) over a blue backdrop, and a red sprite of
  * 8 x 8 at 16, 8.
  */
-function madeUpChip(finder?: LetterFinder) {
+function madeUpChip(finder?: Fonts) {
   const memory = new Memory();
   memory.write(0x04000304, halves(0x8003));
   memory.write(0x04000000, words(0x1_1210)); // backgrounds 1 and sprites, sprites' tiles in a row
@@ -96,21 +97,34 @@ describe("3D", () => {
 });
 
 /** Writes text into a picture with the game's own dots. */
-function write(picture: Uint16Array, font: GameFont, text: string, x: number, y: number, colour: number) {
+function write(
+  picture: Uint16Array,
+  marks: Uint32Array,
+  face: number,
+  font: GameFont,
+  text: string,
+  x: number,
+  y: number,
+  colour: number,
+) {
   for (const letter of text) {
     const glyph = font.glyphs.find((g) => g.text === letter);
     glyph?.columns.forEach((column, i) => {
       for (let row = 0; row < ROWS; row++)
-        if ((column >> row) & 1) picture[(y + row) * WIDTH + x + glyph.left + i] = colour;
+        if ((column >> row) & 1) {
+          const at = (y + row) * WIDTH + x + glyph.left + i;
+          picture[at] = colour;
+          marks[at] = placeStamp(stamp(font.glyphs.indexOf(glyph) | (face << 8), 0, 0), x, y);
+        }
     });
     x += (glyph?.width ?? 3) + 1;
   }
 }
 
 /** The text found in a picture, line by line. */
-function read(finder: LetterFinder, picture: Uint16Array): string[] {
+function read(finder: Fonts, marks: Uint32Array, picture: Uint16Array): string[] {
   const lines = new Map<number, { x: number; text: string }[]>();
-  for (const letter of finder.find(picture, WIDTH, 192)) {
+  for (const letter of finder.letters(marks, picture, WIDTH, 192)) {
     const line = lines.get(letter.y) ?? [];
     lines.set(letter.y, line);
     line.push({ x: letter.x, text: finder.glyphOf(letter).text });
@@ -136,24 +150,25 @@ describe("letters", () => {
       glyph(".", ".", ".", ".", ".", "#"),
     ],
   };
-  const finder = new LetterFinder([font]);
+  const finder = new Fonts([font]);
 
-  test("are found by their shape and taken out", () => {
+  test("are removed using their stamps", () => {
+    const marks = new Uint32Array(WIDTH * 192);
     const picture = new Uint16Array(WIDTH * 192).fill(0x8001);
-    write(picture, font, "OH.", 20, 30, 0x8002);
-    expect(read(finder, picture)).toEqual(["OH."]);
+    write(picture, marks, 0, font, "OH.", 20, 30, 0x8002);
+    expect(read(finder, marks, picture)).toEqual(["OH."]);
     const bare = picture.slice();
-    finder.remove(finder.find(picture, WIDTH, 192), picture, bare, WIDTH, 192);
+    finder.remove(finder.letters(marks, picture, WIDTH, 192), picture, bare, WIDTH, 192);
     expect(bare.every((dot) => dot === 0x8001)).toBe(true);
   });
 
-  test("a shape within a picture isn't one", () => {
+  test("an identical pixel cannot take the place of a missing stamp", () => {
+    const marks = new Uint32Array(WIDTH * 192);
     const picture = new Uint16Array(WIDTH * 192);
-    write(picture, font, ".", 20, 30, 0x8002);
-    expect(finder.find(picture, WIDTH, 192)).toEqual([]);
-    write(picture, font, "H", 40, 30, 0x8002);
-    for (let y = 30; y < 42; y++) picture[y * WIDTH + 38] = 0x8002;
-    expect(finder.find(picture, WIDTH, 192)).toEqual([]);
+    write(picture, marks, 0, font, "H", 40, 30, 0x8002);
+    expect(read(finder, marks, picture)).toEqual(["H"]);
+    marks[32 * WIDTH + 40] = 0;
+    expect(read(finder, marks, picture)).toEqual([]);
   });
 
   test("a chip hands them over with their colours", () => {
@@ -163,8 +178,9 @@ describe("letters", () => {
     ["1001", "1001", "1111", "1001", "1001"].forEach((row, y) => {
       memory.write(0x06400000 + y * 4, new Uint8Array(Uint16Array.of(Number.parseInt(row, 16)).buffer));
     });
+    memory.main.sprites.tiles.set(0, new Uint32Array(64).fill(stamp(letter(0, 0, 1), 0, -2)));
     const picture = chip.draw();
-    chip.findLetters();
+    chip.prepareLetters();
     expect(picture.letters).toMatchObject([{ glyph: 0, x: 16, y: 6, shown: SHOWN.red, isSprite: true }]);
     expect(picture.front[8 * WIDTH + 16]).toBe(SHOWN.red);
     expect(picture.bareFront[8 * WIDTH + 16]).toBe(SHOWN.green);
@@ -183,14 +199,15 @@ describe.skipIf(!path)("the game's fonts (DQIX_ROM=<path>)", () => {
       ];
       return { glyphs: readGlyphs(table, sheet), family: "", weight: 400 };
     });
+    const marks = new Uint32Array(WIDTH * 192);
     const picture = new Uint16Array(WIDTH * 192);
     const texts = ["Sphinx of black quartz, judge my vow!", "Été, où? 0123456789"];
     fonts.forEach((font, i) => {
       texts.forEach((text, k) => {
-        write(picture, font, text, 4, 10 + i * 60 + k * 20, 0x8000 + i + 1);
+        write(picture, marks, i, font, text, 4, 10 + i * 60 + k * 20, 0x8000 + i + 1);
       });
     });
-    const found = read(new LetterFinder(fonts), picture);
+    const found = read(new Fonts(fonts), marks, picture);
     expect(found).toEqual([...texts, ...texts].map((text) => text.replaceAll(" ", "")));
   });
 });
