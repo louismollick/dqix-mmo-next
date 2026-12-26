@@ -151,6 +151,14 @@ test("a new client build reloads an open tab once and resumes the same Hero", as
   await p.play();
   const spot = await p.place();
   const hero = page.url();
+  // Private WebKit pages can lose their local ROM on reload. The account and
+  // selected Hero must survive a new file pick without another sign-in.
+  async function restoreRom() {
+    if (E2E_BROWSER !== "webkit") return;
+    const file = page.locator("input[type=file]");
+    await file.or(page.locator(".game")).first().waitFor({ state: "attached" });
+    if (await file.count()) await file.setInputFiles(DQIX_ROM);
+  }
   const site = join(server.dir, "next");
   cpSync(join(import.meta.dirname, "../client/dist"), site, { recursive: true });
   const index = join(site, "index.html");
@@ -167,6 +175,7 @@ test("a new client build reloads an open tab once and resumes the same Hero", as
   await server.start(site);
   expect((await fetch(server.url)).headers.get("cache-control")).toBe("no-cache");
   await page.locator(`script[src="${next}"]`).waitFor({ state: "attached" });
+  await restoreRom();
   await p.until("field after update", () => p.inField(), 20);
   expect(page.url()).toBe(hero);
   expect((await p.place()) === spot).toBe(true);
@@ -180,6 +189,7 @@ test("a new client build reloads an open tab once and resumes the same Hero", as
   // A stale cache serves the old entry again on a manual refresh.
   await page.route(hero, (route) => route.fulfill({ contentType: "text/html", body: html }));
   await page.reload();
+  await restoreRom();
   await page.getByText("The game has changed. Refresh the page to continue.").waitFor();
   expect(loads).toBe(2);
   expect(p.errors).toEqual([]);
