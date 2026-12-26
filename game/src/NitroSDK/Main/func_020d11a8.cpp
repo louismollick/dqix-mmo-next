@@ -2,7 +2,7 @@
 
 
 
-void ResetDMAChannel(int id);
+void AwaitDMACompletion(int id);
 extern "C" int func_020ce7a4(void);
 extern "C" void BusyWait_020c976c(unsigned int id);
 extern "C" void func_020d1294(int arg0, int arg1);
@@ -11,10 +11,10 @@ extern "C" void func_020c9be0(void);
 // USA: func_020d11a8
 extern "C" ARM void func_020d11a8(void) {
     int var0 = 1;
-    ResetDMAChannel(0);
-    ResetDMAChannel(var0);
-    ResetDMAChannel(2);
-    ResetDMAChannel(3);
+    AwaitDMACompletion(0);
+    AwaitDMACompletion(var0);
+    AwaitDMACompletion(2);
+    AwaitDMACompletion(3);
 
     int var1 = *(volatile unsigned short*)0x27fffa8;
     int var2 = (var1 & 0x8000) >> 15;
