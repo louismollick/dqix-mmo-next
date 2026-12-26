@@ -289,14 +289,45 @@ static void copyWords(const void* src, unsigned int count)
 static void transform(unsigned int op, const int* data, bool capture = false)
 {
     const int count = wordsOf(op);
+    if (count < 0) host_halt(6);
     write(op | count << 8);
     if (capture)
     {
         if (hero->transformCount < 32) hero->transforms[hero->transformCount] = gDrawing->length - hero->begin;
         hero->transformCount++;
     }
-    copyWords(data, count);
-    runMatrixCommand(op, data);
+    if (count) copyWords(data, count);
+    if (op < 0x20) runMatrixCommand(op, data);
+}
+
+// The model interpreter already decoded the operation. Only packed
+// meshes and remaining hardware writes go through the partial command reader.
+void SubmitModelCommand(unsigned command, const void* parameters)
+{
+    transform(command, (const int*)parameters);
+}
+
+// The projection stack has one slot. Both position reads and billboards
+// used to push, load identity, read the clip matrix, pop and select mode 2.
+static void saveProjection()
+{
+    geometry.savedProjection = geometry.projection;
+    geometry.projectionLevel = 0;
+    geometry.mode = 2;
+}
+
+void Nitro3D_GetCurrentPosDirMatrices(Matrix4x3* position, Matrix3x3* direction)
+{
+    saveProjection();
+    const unsigned commands[] = {0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2};
+    copyWords(commands, 8);
+    if (position)
+    {
+        Matrix4x4 view;
+        __builtin_memcpy(&view, &geometry.position, sizeof(view));
+        Mat4x4_ConvertTo4x3(&view, position);
+    }
+    if (direction) func_020c552c(direction);
 }
 
 static bool heroModel(const Nitro3DModel* model)
@@ -693,11 +724,7 @@ static void billboard(Nitro3DRenderCommandHandler* handler, bool free)
 {
     handler->flags |= 0x40; // skip the SDK's default billboard
     if (handler->flags & 0x100) return;
-    // The old projection push, identity, read and pop exposed position
-    // directly and left the projection in its single saved slot.
-    geometry.savedProjection = geometry.projection;
-    geometry.projectionLevel = 0;
-    geometry.mode = 2;
+    saveProjection();
     Matrix4x4 view;
     __builtin_memcpy(&view, &geometry.position, sizeof(view));
     Vector3fix origin = view.rows[3].xyz;

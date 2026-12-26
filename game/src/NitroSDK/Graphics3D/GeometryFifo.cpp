@@ -7,12 +7,7 @@
 
 extern "C"
 {
-    // reset various geometry registers
     void func_020c51dc();
-
-    int func_020c54fc(Matrix4x4*); // try to read clip matrix, -1 on failure
-    int func_020c552c(Matrix3x3*); // try to read vector result matrix, -1 on failure
-
     void func_020ca430(const void* src, volatile void* dst, unsigned int byteCount);
 }
 
@@ -21,37 +16,12 @@ extern "C"
 void Nitro3Di_SendRawDataToFifo(const uint32_t* data, unsigned int numBytes)
 {
     if (numBytes < 256 || data_020f2270 == -1)
-        Nitro3Di_SendFifoCommand(data[0], &data[1], (numBytes / 4) - 1);
+    {
+        GXFIFO = data[0];
+        func_020ca430(data + 1, &GXFIFO, numBytes - 4);
+    }
     else
         DrawFromMemory(data, numBytes);
-}
-
-void Nitro3Di_SendFifoCommand(int command, const uint32_t* params, unsigned int numParams)
-{
-    GXFIFO = command;
-    func_020ca430(params, &GXFIFO, numParams * 4);
-}
-
-void Nitro3D_GetCurrentPosDirMatrices(Matrix4x3* position, Matrix3x3* direction)
-{
-    GXFIFO_MATRIX_MODE = 0; // projection
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_MATRIX_IDENTITY = 0;
-
-    if (position != NULL)
-    {
-        Matrix4x4 clipMatrix4x4;
-        while (func_020c54fc(&clipMatrix4x4) != 0) {}
-        Mat4x4_ConvertTo4x3(&clipMatrix4x4, position);
-    }
-
-    if (direction != NULL)
-    {
-        while (func_020c552c(direction) != 0) {}
-    }
-
-    GXFIFO_MATRIX_POP = 1;
-    GXFIFO_MATRIX_MODE = 2; // return to position+direction mode
 }
 
 bool Nitro3D_GetBonePosDirMatrices(Nitro3DRenderContext *context,
@@ -65,7 +35,7 @@ bool Nitro3D_GetBonePosDirMatrices(Nitro3DRenderContext *context,
     if (stackPos != 31)
     {
         uint32_t arg = stackPos;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_GetMatrix, &arg, 1);
+        SubmitModelCommand(GXFifoCommand_GetMatrix, &arg);
         if (outPos != NULL || outDir != NULL)
             Nitro3D_GetCurrentPosDirMatrices(outPos, outDir);
 

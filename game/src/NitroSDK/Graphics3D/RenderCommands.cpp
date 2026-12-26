@@ -76,15 +76,6 @@ static BillboardFIFOData s_axisBillboardFifo =
 
 Nitro3DSkinningEquationBuffer g_nitro3DSkinningEquationBuffer;
 
-static unsigned int s_command12TexImageParamsFifo[] = 
-{
-    GXFifoCommand_SetTexImageParams, 0
-};
-
-static unsigned int s_command13TexImageParamsFifo[] = 
-{
-    GXFifoCommand_SetTexImageParams, 0
-};
 static Matrix4x4 s_command13TextureMatrix = 
 {
     0, 0, 0, 0,
@@ -320,7 +311,7 @@ static void RenderCommand_3(Nitro3DRenderCommandHandler* handler, int modifier)
         {
             uint32_t stackPos = handler->instructionPointer[1];
             if (!(handler->flags & (1 << RCH_FLAG_8)))
-                Nitro3Di_SendFifoCommand(GXFifoCommand_GetMatrix, &stackPos, 1);
+                SubmitModelCommand(GXFifoCommand_GetMatrix, &stackPos);
         }
 
         if (callbackStage == 3)
@@ -514,7 +505,7 @@ static void RenderCommand_6(Nitro3DRenderCommandHandler* handler, int modifier)
             if (!(handler->flags & (1 << RCH_FLAG_8)))
             {
                 uint32_t retrievalPosition = handler->instructionPointer[4];
-                Nitro3Di_SendFifoCommand(GXFifoCommand_GetMatrix, &retrievalPosition, 1);
+                SubmitModelCommand(GXFifoCommand_GetMatrix, &retrievalPosition);
             }
         }
         handler->instructionPointer += numBytesConsumed;
@@ -533,7 +524,7 @@ static void RenderCommand_6(Nitro3DRenderCommandHandler* handler, int modifier)
             retrievalPosition = instructionPtr[5];
         numBytesConsumed++;
         if (!(handler->flags & (1 << RCH_FLAG_8)))
-            Nitro3Di_SendFifoCommand(GXFifoCommand_GetMatrix, &retrievalPosition, 1);
+            SubmitModelCommand(GXFifoCommand_GetMatrix, &retrievalPosition);
     }
 
     handler->pBoneMatrixRenderData = &handler->scratchBoneMatrixRenderData;
@@ -690,7 +681,7 @@ static void RenderCommand_6(Nitro3DRenderCommandHandler* handler, int modifier)
         if (flagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
         {
             uint32_t storagePosition = handler->instructionPointer[4];
-            Nitro3Di_SendFifoCommand(GXFifoCommand_StoreMatrix, &storagePosition, 1);
+            SubmitModelCommand(GXFifoCommand_StoreMatrix, &storagePosition);
         }
     }
 
@@ -730,7 +721,7 @@ static void RenderCommand_7(Nitro3DRenderCommandHandler* handler, int modifier)
                 retrievalPosition = instructionPtr[2];
             else
                 retrievalPosition = instructionPtr[3];
-            Nitro3Di_SendFifoCommand(GXFifoCommand_GetMatrix, &retrievalPosition, 1);
+            SubmitModelCommand(GXFifoCommand_GetMatrix, &retrievalPosition);
         }
     }
 
@@ -827,7 +818,7 @@ static void RenderCommand_7(Nitro3DRenderCommandHandler* handler, int modifier)
         if (newFlagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
         {
             uint32_t storePosition = handler->instructionPointer[2];
-            Nitro3Di_SendFifoCommand(GXFifoCommand_StoreMatrix, &storePosition, 1);
+            SubmitModelCommand(GXFifoCommand_StoreMatrix, &storePosition);
         }
     }
     handler->instructionPointer += numBytesConsumed;
@@ -862,7 +853,7 @@ static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier)
                 retrievalPosition = instructionPtr[2];
             else
                 retrievalPosition = instructionPtr[3];
-            Nitro3Di_SendFifoCommand(GXFifoCommand_GetMatrix, &retrievalPosition, 1);
+            SubmitModelCommand(GXFifoCommand_GetMatrix, &retrievalPosition);
         }
     }
 
@@ -974,7 +965,7 @@ static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier)
         if (newFlagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
         {
             uint32_t storePosition = handler->instructionPointer[2];
-            Nitro3Di_SendFifoCommand(GXFifoCommand_StoreMatrix, &storePosition, 1);
+            SubmitModelCommand(GXFifoCommand_StoreMatrix, &storePosition);
         }
     }
     handler->instructionPointer += numBytesConsumed;
@@ -1058,18 +1049,16 @@ static void RenderCommand_10(Nitro3DRenderCommandHandler* handler, int modifier)
     handler->instructionPointer += 9;
 }
 
+static void ScaleModel(int scale)
+{
+    const int xyz[] = {scale, scale, scale};
+    SubmitModelCommand(GXFifoCommand_ScaleMatrix, xyz);
+}
+
 static void RenderCommand_11(Nitro3DRenderCommandHandler* handler, int modifier)
 {
     if (!(handler->flags & (1 << RCH_FLAG_8)) && !(handler->flags & (1 << RCH_FLAG_9)))
-    {
-        uint32_t scaleParams[3];
-        if (modifier == 0)
-            scaleParams[0] = scaleParams[1] = scaleParams[2] = handler->upScale;
-        else
-            scaleParams[0] = scaleParams[1] = scaleParams[2] = handler->downScale;
-
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, scaleParams, 3);
-    }
+        ScaleModel(modifier == 0 ? handler->upScale : handler->downScale);
     handler->instructionPointer++;
 }
 
@@ -1091,13 +1080,11 @@ static void RenderCommand_12(Nitro3DRenderCommandHandler* handler, int modifier)
         {
             handler->pMaterialRenderData->paramTEXIMAGE_PARAMS &= ~0xc0000000;
             handler->pMaterialRenderData->paramTEXIMAGE_PARAMS |= 0x80000000;
-            s_command12TexImageParamsFifo[1] = handler->pMaterialRenderData->paramTEXIMAGE_PARAMS;
-            Nitro3Di_SendFifoCommand(s_command12TexImageParamsFifo[0],
-                &s_command12TexImageParamsFifo[1], 1);
+            SubmitModelCommand(GXFifoCommand_SetTexImageParams, &handler->pMaterialRenderData->paramTEXIMAGE_PARAMS);
         }
         // switch the matrix mode to texture
         uint32_t textureMatrixMode = 3;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_SetMatrixMode, &textureMatrixMode, 1);
+        SubmitModelCommand(GXFifoCommand_SetMatrixMode, &textureMatrixMode);
 
         int callbackStage = (handler->hooks[12] != NULL) ? handler->hookStages[12] : 0;
         unsigned int flagbit6;
@@ -1120,12 +1107,12 @@ static void RenderCommand_12(Nitro3DRenderCommandHandler* handler, int modifier)
             scaleParams[0] = materialWidth * 0x8000;
             scaleParams[1] = -materialHeight * 0x8000;
             scaleParams[2] = 0x10000;
-            Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, scaleParams, 3);
+            SubmitModelCommand(GXFifoCommand_ScaleMatrix, scaleParams);
             // Due to 4 bits after the fixed point, this * 8 is really a division by 2
             short xcoord = materialWidth * 8;
             short ycoord = materialHeight * 8;
             uint32_t texCoordPack = (unsigned short)xcoord | ((unsigned short)ycoord << 16);
-            Nitro3Di_SendFifoCommand(GXFifoCommand_SetTextureCoords, &texCoordPack, 1);
+            SubmitModelCommand(GXFifoCommand_SetTextureCoords, &texCoordPack);
         }
 
         if (callbackStage == 2)
@@ -1153,7 +1140,7 @@ static void RenderCommand_12(Nitro3DRenderCommandHandler* handler, int modifier)
                     bit13data += sizeof(Nitro3DMaterial::ExtensionData_Bit3);
                 
                 Nitro3DMaterial::ExtensionData_Bit13* ptr = (Nitro3DMaterial::ExtensionData_Bit13*)bit13data;
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x4, (uint32_t*)ptr->matrix.entries, 16);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat4x4, ptr->matrix.entries);
             }
         }
 
@@ -1169,30 +1156,30 @@ static void RenderCommand_12(Nitro3DRenderCommandHandler* handler, int modifier)
         if (flagbit6 == 0)
         {
             uint32_t posVectorMode = 2;
-            Nitro3Di_SendFifoCommand(GXFifoCommand_SetMatrixMode, &posVectorMode, 1);
+            SubmitModelCommand(GXFifoCommand_SetMatrixMode, &posVectorMode);
             
             Nitro3D_GetCurrentPosDirMatrices(NULL, &directionMat3x3);
             uint32_t textureMode = 3;
-            Nitro3Di_SendFifoCommand(GXFifoCommand_SetMatrixMode, &textureMode, 1);
+            SubmitModelCommand(GXFifoCommand_SetMatrixMode, &textureMode);
             if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_0))
             {
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)&g_nitro3DRenderConfig.viewMatrix.entries, 9);
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)&g_nitro3DRenderConfig.objectRotationPosition.rotation.entries, 9);
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)&directionMat3x3.entries, 9);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat3x3, &g_nitro3DRenderConfig.viewMatrix.entries);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat3x3, &g_nitro3DRenderConfig.objectRotationPosition.rotation.entries);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat3x3, &directionMat3x3.entries);
             }
             else if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_1))
             {
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)&g_nitro3DRenderConfig.viewMatrix.entries, 9);
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)&directionMat3x3.entries, 9);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat3x3, &g_nitro3DRenderConfig.viewMatrix.entries);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat3x3, &directionMat3x3.entries);
             }
             else
             {
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)&directionMat3x3.entries, 9);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat3x3, &directionMat3x3.entries);
             }
         }
         // switch back to position+vector mode
         uint32_t endMode = 2;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_SetMatrixMode, &endMode, 1);
+        SubmitModelCommand(GXFifoCommand_SetMatrixMode, &endMode);
     }
     handler->instructionPointer += 3;
 }
@@ -1209,16 +1196,14 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
 
         // store onto the position+vector stack
         uint32_t storeMatrixPos = 30;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_StoreMatrix, &storeMatrixPos, 1);
+        SubmitModelCommand(GXFifoCommand_StoreMatrix, &storeMatrixPos);
         
         // if texcoord transform mode != 3 (vertex source), set it to 3
         if ((handler->pMaterialRenderData->paramTEXIMAGE_PARAMS & 0xc0000000) != 0xc0000000)
         {
             handler->pMaterialRenderData->paramTEXIMAGE_PARAMS &= ~0xc0000000;
             handler->pMaterialRenderData->paramTEXIMAGE_PARAMS |= 0xc0000000;
-            s_command13TexImageParamsFifo[1] = handler->pMaterialRenderData->paramTEXIMAGE_PARAMS;
-            Nitro3Di_SendFifoCommand(s_command13TexImageParamsFifo[0],
-                &s_command13TexImageParamsFifo[1], 1);
+            SubmitModelCommand(GXFifoCommand_SetTexImageParams, &handler->pMaterialRenderData->paramTEXIMAGE_PARAMS);
         }
 
         int callbackStage = (handler->hooks[13] != NULL) ? handler->hookStages[13] : 0;
@@ -1242,7 +1227,7 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
             s_command13TextureMatrix.entries[5] = -materialHeight * 0x8000;
             s_command13TextureMatrix.entries[12] = materialWidth * 0x8000;
             s_command13TextureMatrix.entries[13] = materialHeight * 0x8000;
-            Nitro3Di_SendFifoCommand(GXFifoCommand_LoadMat4x4, (uint32_t*)s_command13TextureMatrix.entries, 16);
+            SubmitModelCommand(GXFifoCommand_LoadMat4x4, s_command13TextureMatrix.entries);
         }
 
         if (callbackStage == 2)
@@ -1272,7 +1257,7 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
                     bit13addr += sizeof(Nitro3DMaterial::ExtensionData_Bit3);
 
                 Nitro3DMaterial::ExtensionData_Bit13* extData = (Nitro3DMaterial::ExtensionData_Bit13*)bit13addr;
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x4, (uint32_t*)extData->matrix.entries, 16);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat4x4, extData->matrix.entries);
             }
         }
 
@@ -1289,19 +1274,19 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
         {
             if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_0))
             {
-                Nitro3Di_SendFifoCommand(GXFifoCommand_TranslateMatrix, (uint32_t*)&g_nitro3DRenderConfig.objectRotationPosition.translation, 3);
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)&g_nitro3DRenderConfig.objectRotationPosition.rotation.entries, 9);
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)&worldView.entries, 12);
+                SubmitModelCommand(GXFifoCommand_TranslateMatrix, &g_nitro3DRenderConfig.objectRotationPosition.translation);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat3x3, &g_nitro3DRenderConfig.objectRotationPosition.rotation.entries);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat4x3, &worldView.entries);
             }
             else if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_1))
             {
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)&worldView.entries, 12);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat4x3, &worldView.entries);
             }
             else
             {
                 const Matrix4x3* invView = Nitro3DRenderConfig::GetInverseViewMatrix();
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)invView, 12);
-                Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)&worldView.entries, 12);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat4x3, invView);
+                SubmitModelCommand(GXFifoCommand_MultiplyMat4x3, &worldView.entries);
             }
 
             GXFIFO_MATRIX_MODE = 0; // projection
@@ -1311,18 +1296,18 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
             while (func_020c54fc(&worldViewAgain) != 0) {}
             GXFIFO_MATRIX_POP = 1;
             GXFIFO_MATRIX_MODE = 3; // texture matrix
-            Nitro3Di_SendFifoCommand(GXFifoCommand_LoadMat4x4, (uint32_t*)worldViewAgain.entries, 16);
+            SubmitModelCommand(GXFifoCommand_LoadMat4x4, worldViewAgain.entries);
             
             // casting to short then unsigned short is necessary to match assembly
             uint16_t xCoordIntPart = (short)((unsigned int)(worldViewAgain.entries[12] >> 4) >> 8);
             uint16_t yCoordIntPart = (short)((unsigned int)(worldViewAgain.entries[13] >> 4) >> 8);
             uint32_t texCoordsPacked = xCoordIntPart | (yCoordIntPart << 16);
-            Nitro3Di_SendFifoCommand(GXFifoCommand_SetTextureCoords, &texCoordsPacked, 1);
+            SubmitModelCommand(GXFifoCommand_SetTextureCoords, &texCoordsPacked);
         }
         uint32_t posVectorMode = 2;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_SetMatrixMode, &posVectorMode, 1);
+        SubmitModelCommand(GXFifoCommand_SetMatrixMode, &posVectorMode);
         uint32_t retrievePos = 30;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_GetMatrix, &retrievePos, 1);
+        SubmitModelCommand(GXFifoCommand_GetMatrix, &retrievePos);
     }
     handler->instructionPointer += 3;
 }
@@ -1330,14 +1315,7 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
 void Nitro3D_RenderMeshWithMaterial(Nitro3DModel* model, unsigned int materialIdx, unsigned int meshIdx, int bind)
 {
     fix32_t upScale = model->upScale;
-    if (upScale != 1 << 12)
-    {
-        uint32_t upScaleParams[3];
-        upScaleParams[0] = upScale;
-        upScaleParams[1] = upScale;
-        upScaleParams[2] = upScale;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, upScaleParams, 3);
-    }
+    if (upScale != 1 << 12) ScaleModel(upScale);
 
     if (bind && materialIdx < model->numMaterials)
     {
@@ -1370,12 +1348,5 @@ void Nitro3D_RenderMeshWithMaterial(Nitro3DModel* model, unsigned int materialId
     }
 
     fix32_t downScale = model->downScale;
-    if (downScale != 1 << 12)
-    {
-        uint32_t downScaleParams[3];
-        downScaleParams[0] = downScale;
-        downScaleParams[1] = downScale;
-        downScaleParams[2] = downScale;
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, downScaleParams, 3);
-    }
+    if (downScale != 1 << 12) ScaleModel(downScale);
 }

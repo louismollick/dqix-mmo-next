@@ -14,6 +14,7 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   const c = new Console(program, { bootTime });
   const chip = c.game as typeof c.game & {
     DrawGlyphQuad_020417b0(slot: number, colour: number, bounds: number, alpha: number): void;
+    _Z32Nitro3D_GetCurrentPosDirMatricesP9Matrix4x3P9Matrix3x3(position: number, direction: number): void;
     ResolveBone(slot: number, bind: number, result: number): void;
     DrawWindowFrame_0202f404(frame: number, border: number, pass: number): void;
     StartGeometry(): void;
@@ -158,6 +159,26 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   chip.ResetMatrixStacks_020c5414();
   expect(chip.GeometrySeedBits() >>> 0).toBe(0x86008000);
   read();
+  // The model reads its position without the camera projection. Scaling
+  // changes position but leaves the direction from the preceding rotation.
+  send(0x10, 0);
+  send(0x15);
+  send(0x1b, one * 2, one, one);
+  send(0x10, 2);
+  send(0x17, ...pos);
+  send(0x1b, one, 3 * one, one);
+  chip._Z32Nitro3D_GetCurrentPosDirMatricesP9Matrix4x3P9Matrix3x3(resolved, resolved + 48);
+  expect([...new Int32Array(c.memory.buffer, resolved, 12)]).toEqual([
+    ...pos.slice(0, 3),
+    -3 * one,
+    15,
+    0,
+    ...pos.slice(6),
+  ]);
+  expect([...new Int32Array(c.memory.buffer, resolved + 48, 9)]).toEqual(pos.slice(0, 9));
+  read();
+  expect(clip[4]).toBe(-6 * one);
+  expect(() => send(0x2c, 1)).toThrow("the game halted (6)");
 });
 
 test.skipIf(!debug)("non-map geometry preserves immediate matrix reads and the DMA threshold", () => {
