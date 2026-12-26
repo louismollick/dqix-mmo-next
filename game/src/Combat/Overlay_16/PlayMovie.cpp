@@ -4,6 +4,7 @@
 #include "Input/Input.h"
 #include "NitroSDK/Timing.h"
 #include "host.h"
+#include "std_library_functions.h"
 
 struct NitroVM;
 void NitroVM_Initialize(NitroVM*);
@@ -67,24 +68,6 @@ static bool IsTitleButtonTouched()
         (y >= 0x98 && y <= 0xa9 && x >= place.left2 && x <= place.right2);
 }
 
-static void ShowSubtitle(Struct_020e57e0* subtitles, int frame)
-{
-    static SubtitleLine* shown;
-    SubtitleLine* line = func_020e58dc(subtitles, frame);
-    if (line != shown || line == 0)
-    {
-        __builtin_memset(gMovie.text, 0, sizeof(gMovie.text));
-        if (line != 0) func_02046608((void*)GetMessageWindow_020421a0(), 0xc, line->text, gMovie.text, 0xe3, 0, 1);
-    }
-    else
-    {
-        line->visibleCharacterCount += 4;
-    }
-    shown = line;
-    gMovie.isTextLower = line != 0 && line->isLower != 0;
-    gMovie.visibleCharacters = line != 0 ? line->visibleCharacterCount : 0;
-}
-
 void PlayMovie(const char* upperPath, const char* lowerPath, const MovieEntry* entry, bool isTitle, Struct_020e57e0* subtitles)
 {
     const unsigned short skipKeys = isTitle ? 0xc0b : 0x8; // A, B, X, Y and Start; or only Start
@@ -102,6 +85,9 @@ void PlayMovie(const char* upperPath, const char* lowerPath, const MovieEntry* e
     __builtin_strcpy(gMovie.upper, upperPath != 0 ? upperPath : "");
     __builtin_strcpy(gMovie.lower, lowerPath != 0 ? lowerPath : "");
 
+    const SubtitleLine* shown = 0;
+    int length = 0;
+    int previousFrame = -1;
     unsigned long long start = GetCurrentTimestamp();
     for (;;)
     {
@@ -114,7 +100,26 @@ void PlayMovie(const char* upperPath, const char* lowerPath, const MovieEntry* e
             else PlaySequence_0203aba8((MusicManager_0203aba8*)&gMusicManager_02109bf4, (void*)(int)entry->music, &music);
             isMusicStarted = true;
         }
-        ShowSubtitle(subtitles, gMovie.frame);
+
+        // The movie advances more slowly than the four-glyph reveal on each VBlank.
+        const SubtitleLine* line = gMovie.frame == previousFrame ? shown : func_020e58dc(subtitles, gMovie.frame);
+        previousFrame = gMovie.frame;
+        if (line != shown)
+        {
+            shown = line;
+            gMovie.text[0] = 0;
+            if (line) func_02046608((void*)GetMessageWindow_020421a0(), 0xc, line->text, gMovie.text, 0xe3, 0, 1);
+            gMovie.isTextLower = line && line->isLower;
+            gMovie.visibleCharacters = 0;
+            length = strlen(gMovie.text);
+        }
+        else if (gMovie.visibleCharacters < length)
+        {
+            // Escapes can use several bytes per glyph. Once all bytes are visible the cue is complete.
+            int remaining = length - gMovie.visibleCharacters;
+            gMovie.visibleCharacters += remaining < 4 ? remaining : 4;
+        }
+
         UpdateSound_020bbd9c();
         WaitForVBlank_020c9820();
         unsigned short held = ComputeCurrentKeys_ov016_0218ca70();

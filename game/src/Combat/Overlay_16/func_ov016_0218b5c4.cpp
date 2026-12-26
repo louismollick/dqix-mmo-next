@@ -43,8 +43,6 @@ extern "C" void WaitForVBlank_020c9820();
 extern "C" void TurnOnMainDisplay_020c38d4();
 extern "C" int GetRequestedMovie_020115a8(GameState_02000c9c_12* gameState);
 extern "C" void UpdateInput_02012efc();
-extern "C" void func_02029060();
-extern "C" void FlushScreenBitmap_02029088();
 extern "C" void Swap3DBuffers_020d86d0(int keepTranslucentOrder, int useWDepth);
 extern "C" void func_020e57e0(Struct_020e57e0* arg0);
 extern "C" void func_020e57f4(int, int, Struct_02013fb4*, int);
@@ -138,8 +136,6 @@ extern "C" ARM void RunMovieScene_ov016_0218b5c4(Struct_ov016_0218b5c4* allocato
         }
         BackgroundLoader::RemoveLockGlobal();
     }
-    func_02029060();
-    FlushScreenBitmap_02029088();
     Swap3DBuffers_020d86d0(0, 1);
 
     if (id >= 0) {
