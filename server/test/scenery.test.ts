@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { unfold } from "@dqix/rom/unfold";
-import { decodeDrawing } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { meshOf } from "../../client/src/render/mesh.ts";
 import { loadProgram } from "../src/console.ts";
@@ -27,7 +26,7 @@ test.skipIf(!DQIX_ROM)("unflagged meshes draw without changing the model matrix"
 test("the story digest detects a wrong vertex and a missing sprite", () => {
   const sprite = [0x7f5, 0x100, 0x80, 0x42810021, 0x10002, 7, 31, 0x4321];
   const run = (...words: number[]) =>
-    new Geometry().run({ drawing: decodeDrawing(Uint32Array.from(words)).drawing, models: new Map() });
+    new Geometry().run({ drawing: Uint32Array.from(words), models: new Map() });
   const both = run(...sprite, ...sprite);
   const expected = geometryDigest(both);
   both.positions[0] = (both.positions[0] ?? 0) + 1;

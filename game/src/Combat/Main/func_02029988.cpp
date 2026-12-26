@@ -69,8 +69,7 @@ extern "C" void func_0202a678(Struct_02029988*, int);
 extern "C" void func_0202a6c4(Struct_02029988_2* arg0);
 extern "C" void* __clear(void*, int);
 extern "C" int func_02029384(int, int, int, int);
-extern "C" void func_02029470(int, int, int, int, int, int);
-extern "C" void func_020292ec(int arg0, int arg1, int arg2, int arg3, int arg4);
+extern "C" void func_020292ec(int arg0, int arg1, int arg2, int arg3, int arg4, unsigned attributes);
 
 extern Struct_020ef74c_2 data_020ef74c;
 extern Struct_020fe9a4 gScreenBitmap_020fe9a4;
@@ -368,14 +367,12 @@ extern "C" ARM void UpdateTextMenu_02029988(Struct_02029988_2* menu, int ticks) 
     case 0:
         if (func_02029384(menu->x_50_, menu->y_52_, menu->width_54_, menu->height_56_)) {
             if (menu->lastVisibleIndex_66_ - menu->firstVisibleIndex_64_ + 1 < menu->entryCount_5a_) {
-                func_02029470(0, 1, 3, 0, 0, 0);
-                func_020292ec(menu->x_50_ + menu->width_54_ - 9, menu->y_52_ + 1, 8, menu->height_56_ - 2, 0x7fff);
-                func_02029470(0, 1, 3, 0, 0x1f, 0);
+                func_020292ec(menu->x_50_ + menu->width_54_ - 9, menu->y_52_ + 1, 8, menu->height_56_ - 2, 0x7fff, 0xd0);
                 if (scrollBarHeight < 0 || scrollBarHeight >= 0x100) {
                     scrollBarY = menu->y_52_ + 1;
                     scrollBarHeight = menu->height_56_ - 2;
                 }
-                func_020292ec(scrollBarX, scrollBarY, 8, scrollBarHeight, 0x7fff);
+                func_020292ec(scrollBarX, scrollBarY, 8, scrollBarHeight, 0x7fff, 0x1f00d0);
             }
         }
         break;

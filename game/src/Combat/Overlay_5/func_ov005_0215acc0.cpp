@@ -34,11 +34,9 @@ extern "C" ARM void DrawEquipMenuItemCounts_ov005_0215acc0(Struct_ov005_0215acc0
                 if (itemData && GetEquipRestrictions_020dd4c4((signed char)GetEquipMenu_ov017_021a193c((int*)GetGameResources()->unknown_ptr_array_36fc[3])->memberIndex_4fc_, itemData)) color = 0x1ce7;
             }
             Draw::push();
-            Draw::begin(1);
             Draw::translate(0, 0, 0xffc01000);
             if (tens) func_02045f3c(messageWindow, &equipMenuUI->digitGlyphs_3e0c_[tens + 10], x + 11, y + 12, color, 8, 0, 0, 0, 17);
             func_02045f3c(messageWindow, &equipMenuUI->digitGlyphs_3e0c_[ones + 10], x + 17, y + 12, color, 8, 0, 0, 0, 17);
-            Draw::end();
             Draw::pop(1);
         }
     }

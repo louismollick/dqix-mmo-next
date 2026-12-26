@@ -1,9 +1,9 @@
 import { Rom } from "@dqix/rom/rom";
 import { ArtReader } from "@dqix/wire/art";
-import { expandedScene } from "@dqix/wire/commands";
+import { validateDrawing } from "@dqix/wire/commands";
 import { ModelResources } from "@dqix/wire/model/drawing";
 import { unpackPicture } from "@dqix/wire/picture";
-import { Decoder, decodeDrawing } from "@dqix/wire/stream";
+import { Decoder } from "@dqix/wire/stream";
 import { TextureReader } from "@dqix/wire/textures";
 import { Renderer } from "../src/render/renderer.ts";
 import { loadFonts } from "../src/render/typefaces.ts";
@@ -45,14 +45,13 @@ addEventListener("resize", fitCanvas);
 
 const load = async (file: string) => {
   const picture = unpackPicture(new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer()));
-  const { drawing, commands } = decodeDrawing(picture.drawing);
+  const { drawing } = picture;
+  validateDrawing(drawing);
   return {
     ...picture,
-    drawing,
     models: models.resolve(drawing),
     textures: picture.bindings?.map((s) => textures.resolve(s)) ?? [],
     guests: decoder.readGuests(picture.guestModels ?? []),
-    scene: expandedScene(picture.scene, commands),
   };
 };
 

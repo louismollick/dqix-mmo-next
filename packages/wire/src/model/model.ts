@@ -85,7 +85,7 @@ export function model(data: Uint8Array) {
         offset = at + w(at + 8),
         size = w(at + 12);
       if (offset + size > data.length || size % 4) throw Error("Invalid model mesh");
-      return { offset, size, flags: w(at + 4), data: data.subarray(offset, offset + size) };
+      return { data: data.subarray(offset, offset + size) };
     }),
     commands: commands(d, w(4), materials, w(16)),
   };

@@ -19,8 +19,6 @@ struct HeroSpan
 };
 static HeroSpan heroSpans[2];
 static HeroSpan* hero;
-static const unsigned* lighting;
-
 extern "C" void BeginHero()
 {
     hero = &heroSpans[gDrawing - gDrawLists];
@@ -40,15 +38,12 @@ static int wordsOf(int command)
 {
     switch (command)
     {
-    case 0x11: case 0x15: case 0x41: return 0;
+    case 0x11: case 0x15: return 0;
     case 0x16: case 0x18: return 16;
     case 0x17: case 0x19: return 12;
     case 0x1a: return 9;
-    case 0x1b: case 0x1c: case 0x70: return 3;
-    case 0x23: case 0x71: return 2;
-    case 0x34: return 32;
-    case 0x10: case 0x12 ... 0x14: case 0x20 ... 0x22: case 0x24 ... 0x2b: case 0x30 ... 0x33:
-    case 0x40: case 0x50: case 0x60: case 0x72: return 1;
+    case 0x1b: case 0x1c: return 3;
+    case 0x10: case 0x12 ... 0x14: case 0x50: case 0x60: return 1;
     default: return -1;
     }
 }
@@ -256,8 +251,12 @@ static void transform(unsigned int op, const int* data)
 
 void SubmitModelCommand(unsigned command, const void* parameters)
 {
+    if (command == 0x70)
+    {
+        geometry.visible = isBoxInView((const int*)parameters);
+        return;
+    }
     transform(command, (const int*)parameters);
-    if (command == 0x70) geometry.visible = isBoxInView((const int*)parameters);
     if (command == 0x50)
     {
         // The picture is complete.
@@ -265,7 +264,6 @@ void SubmitModelCommand(unsigned command, const void* parameters)
         gDrawing = gDrawn;
         gDrawn = done;
         gDrawing->length = 0;
-        lighting = nullptr;
         heroSpans[gDrawing - gDrawLists] = {};
         gDrawnCount++;
     }
@@ -319,42 +317,38 @@ extern "C" void ApplyJoint(const BoneMatrixRenderData* joint, unsigned mode)
     if (!(flags & 1)) runMatrixCommand(0x1b, joint->scale_v0.array);
 }
 
-// A material or effect may change any active register between two models.
-// Reuse the submitted camera and lights, never the current register values.
-static bool sameSetup(const Nitro3DRenderConfig* config)
+// All solid effects use the same untextured surface. Keep signed coordinates
+// in the game's fixed point, including the box faces perpendicular to the screen.
+void Draw::solid(unsigned attributes, unsigned colour, Point a, Point b, Point c, Point d)
 {
-    return lighting && !hero &&
-        !__builtin_memcmp(lighting + 1, &config->projectionMatrix, 64) &&
-        !__builtin_memcmp(lighting + 18, &config->viewMatrix, 48) &&
-        !__builtin_memcmp(lighting + 31, config->lightVectors, 16) &&
-        !__builtin_memcmp(lighting + 35, &config->diffuseAmbientArg, 16) &&
-        !__builtin_memcmp(lighting + 39, config->lightColors, 16);
+    const Point vertices[] = { a, b, c, d };
+    write(0xef2);
+    write(attributes);
+    write(colour);
+    copyWords(vertices, 12);
 }
 
-// Keep the game-visible matrix state, including direction before scale.
-// The browser supplies the fixed mode changes and light register commands.
-// Separate headers let the encoder send signed parameter changes for just the affected commands.
+void Draw::triangle(unsigned attributes, unsigned colour, Point a, Point b, Point c)
+{
+    const Point vertices[] = { a, b, c };
+    write(0xbf2);
+    write(attributes);
+    write(colour);
+    copyWords(vertices, 9);
+}
+
 extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
 {
-    if (sameSetup(config)) write(0xfe);
-    else
-    {
-        lighting = gDrawing->words + gDrawing->length;
-        write(0x10f4);
-        copyWords(&config->projectionMatrix, 16);
-        write(0xc17);
-        copyWords(&config->viewMatrix, 12);
-        write(0xcf4);
-        copyWords(config->lightVectors, 4);
-        copyWords(&config->diffuseAmbientArg, 4);
-        copyWords(config->lightColors, 4);
-    }
+    write(0x25f4);
+    copyWords(&config->projectionMatrix, 16);
+    copyWords(&config->viewMatrix, 12);
+    copyWords(config->lightVectors, 4);
+    copyWords(config->lightColors, 4);
+    write(config->viewportArg);
     write(0xc19);
     copyWords(&config->objectRotationPosition, 12);
     write(0x31b);
     copyWords(&config->objectScale, 3);
-    write(0x12a);
-    write(config->texImageParams);
 
     geometry.projection = matrixOf(0x16, (const int*)&config->projectionMatrix);
     geometry.mode = 2;
@@ -379,8 +373,9 @@ int Model3D::TestVisible()
     geometry.visible = isBoxInView(box);
     runMatrixCommand(0x12, &one);
 
-    // Only the saved slot and the empty primitive affect later draws.
-    write(0xf7);
+    // A later restore can read the slot even when the model was culled.
+    write(0x113);
+    write(geometry.positionLevel & 31);
     return geometry.visible ? 2 : 0;
 }
 
@@ -465,7 +460,6 @@ extern "C" void StartGeometry()
 {
     // At initialization the game cleared both reported depths before resetting
     // the stack. Preserve the seed's FIFO, interrupt and stack flag bits.
-    lighting = nullptr;
     geometry.seedFlags = 0x86008000;
     geometry.visible = false;
     resetStacks(true, 0, 0);
@@ -488,12 +482,6 @@ extern "C" void DrawNPCPiece(unsigned texture, unsigned palette, unsigned polygo
     saveQuadMatrix();
     const unsigned words[] = { 0x7fd, texture, palette, polygon, style, position, dimensions, bounds };
     copyWords(words, 8);
-}
-
-extern "C" void BeginSky()
-{
-    const unsigned material[] = {0x130, 0, 0x131, 0, 0x12a, 0, 0x129, 0x1f00c0};
-    copyWords(material, 8);
 }
 
 extern "C" void DrawSkyGradient(unsigned outer, unsigned inner, int scale, int center)
@@ -571,8 +559,6 @@ static void drawTexture(const SPRSprite& sprite, int index, bool transparent0, P
     if (!texture.pieces || !texture.numPieces) return;
 
     transform(0x11, nullptr);
-    const unsigned material[] = { 0x130, 0x7fffffff, 0x131, 0x4210 };
-    copyWords(material, 4);
     place(texture);
     drawPieces(sprite, texture.pieces, texture.numPieces, transparent0);
     const int one = 1;
@@ -723,14 +709,14 @@ extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler*)
 // The free billboard hook identifies the mode. Its transform runs in the browser.
 extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler*) {}
 
-extern int data_020f2270;
 extern "C" __attribute__((import_module("env"), import_name("host_model")))
-unsigned host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
-    const Nitro3DRenderConfig*, const Vector3fix*, int, int, unsigned*, unsigned);
+unsigned host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int,
+    const Nitro3DRenderConfig*, const Vector3fix*, int, unsigned*, unsigned);
 
 extern "C" void BeginModel(Nitro3DModel* model, Nitro3DRenderContext* context, int material, int mesh, int bind)
 {
+    if (!context && !bind) host_halt(6);
     auto* out = gDrawing->words + gDrawing->length;
-    gDrawing->length += host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &upright,
-        data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length);
+    gDrawing->length += host_model(model, context, material, mesh, &g_nitro3DRenderConfig, &upright,
+        data_020ef0e8, out, sizeof gDrawing->words / 4 - gDrawing->length);
 }

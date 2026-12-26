@@ -77,7 +77,6 @@ extern "C" ARM void func_ov023_021e3fc0(Struct_ov003_02165888* arg0) {
     Struct_ov023_021e3fc0_4* var4 = (Struct_ov023_021e3fc0_4*)GetPartyMemberBaseByIndex_0200ff1c(var1, arg0->unknown_4fc_);
     if (var4->inline_ov023_021e3fc0_2() <= 0) var3 = 0x1f;
     Draw::push();
-    Draw::begin(1);
     Draw::translate(0, 0, 0xffc01000);
     func_02045f3c(var2, &arg0->unknown_500_[arg0->unknown_4fc_], arg0->unknown_580_[arg0->unknown_4fc_], 0xa1, var3, 10, 0, 0, 0, 0x11);
     if (var4->inline_ov023_021e3fc0_2() <= 0) {
@@ -106,6 +105,5 @@ extern "C" ARM void func_ov023_021e3fc0(Struct_ov003_02165888* arg0) {
         DrawEquipMenuTwoDigitNumber_ov005_02155258(arg0->unknown_0_, var3, var13, 0xa1, var0);
     }
 
-    Draw::end();
     Draw::pop(1);
 }

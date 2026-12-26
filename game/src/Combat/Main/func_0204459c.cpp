@@ -72,19 +72,11 @@ extern "C" ARM void func_0204459c(struct Struct_0204459c_2* arg0, int arg1) {
         }
         return;
     }
-    unsigned int var14 = 0xf000f000;
     Draw::push();
-    Draw::colour(0x7fff);
-    Draw::texture(0x900000);
-    Draw::polygon(0x3e1f00c0);
     Draw::push();
     Draw::translate(var10 << 12, var11 << 12, 0x400000);
     Draw::scale(0x6000, 0x6000, 0x1000);
-    Draw::begin(0);
-    Draw::vertex(0, 0);
-    Draw::vertex(var14, 0);
-    Draw::vertex(var14 - 0xe000, 0);
-    Draw::end();
+    Draw::triangle(0x3e1f00c0, 0x7fff, {0,0,0}, {-4096,-4096,0}, {4096,-4096,0});
     Draw::pop(1);
     Draw::pop(1);
 }

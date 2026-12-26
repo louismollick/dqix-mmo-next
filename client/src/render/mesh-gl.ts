@@ -11,14 +11,13 @@ layout(location=0) in ivec4 a;
 layout(location=1) in ivec4 b;
 layout(location=2) in ivec4 c;
 layout(location=3) in ivec4 d;
-// UV, colour (-1 inherited, -2 lit), normal, corner/edge/UV flags and normal joint
+// UV, colour (-1 diffuse, -2 lit), normal, corner/edge/UV flags and normal joint
 layout(location=4) in ivec4 vertex;
 uniform ivec4 joints[231]; // 33 * (4 clip + 3 direction)
 uniform ivec4 tex[4];
 uniform ivec4 material;
 uniform ivec4 lights[5]; // four directions and half vectors, then four colours
 uniform ivec4 shine[8];
-uniform ivec4 inherited[2];
 uniform ivec4 polygon; // attributes, texture mode, textured, wireframe
 uniform vec4 viewport;
 uniform vec3 view; // width, snap to DS pixels, w depth offset
@@ -67,14 +66,12 @@ ivec3 lit(ivec3 normal, int joint) {
 }
 
 ivec2 coordinate(ivec3 position, ivec3 normal, int flags) {
-  bool given = (flags & 128) != 0;
-  ivec2 raw = given ? ivec2((vertex.x << 16) >> 16, vertex.x >> 16) : inherited[0].xy;
+  ivec2 raw = ivec2((vertex.x << 16) >> 16, vertex.x >> 16);
   int mode = polygon.y;
   if (mode == 3)
     return raw + (fixedProduct(position, tex[0], tex[1], tex[2]).xy >> 12);
   if (mode == 2 && (flags & 256) != 0)
     return raw + (fixedProduct(normal, tex[0], tex[1], tex[2]).xy >> 9);
-  if (!given) return inherited[0].zw;
   if (mode == 1)
     return (raw.x * tex[0].xy + raw.y * tex[1].xy + tex[2].xy + tex[3].xy) >> 12;
   return raw;
@@ -105,7 +102,7 @@ void main() {
   ivec3 position = (corner==0 ? a : corner==1 ? b : corner==2 ? c : d).xyz;
   ivec3 normal = (ivec3(vertex.z) << ivec3(22,12,2)) >> 22;
   ivec3 colour = vertex.y == -2 ? lit(normal, flags >> 9) :
-                 vertex.y == -1 ? inherited[1].xyz : five(vertex.y);
+                 vertex.y == -1 ? five(material.x) : five(vertex.y);
   int alpha = polygon.w != 0 ? 31 : (attr >> 16)&31;
   tint = vec4(colour * 8 + ivec3(greaterThan(colour,ivec3(0))) * 7, alpha);
   dot = vec2((coordinate(position, normal, flags) << 16) >> 16) / 16.0;
@@ -171,11 +168,7 @@ function upload(gl: Gl, mesh: Mesh): BufferSet {
       words[j + 1] = v.colour ?? (v.normal ? -2 : -1);
       words[j + 2] = v.normal?.word ?? v.mapping ?? 0;
       words[j + 3] =
-        corner |
-        (edges << 2) |
-        (v.uv === undefined ? 0 : 128) |
-        (v.mapping === undefined ? 0 : 256) |
-        ((v.normal?.joint ?? 0) << 9);
+        corner | (edges << 2) | (v.mapping === undefined ? 0 : 256) | ((v.normal?.joint ?? 0) << 9);
       count++;
     }
     for (let k = 0; k < 3; k++) put(k, quad ? 5 : 7);
@@ -237,7 +230,6 @@ export class MeshBuffers {
     gl.bindVertexArray(gpu.array);
     const { at } = this.program;
     gl.uniform4iv(at("joints"), draw.matrices);
-    gl.uniform4iv(at("inherited"), draw.inherited);
     gl.uniform4iv(at("material"), draw.material);
     if (this.lights !== draw.lights) {
       this.lights = draw.lights;

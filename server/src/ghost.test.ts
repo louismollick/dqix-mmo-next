@@ -6,7 +6,7 @@ import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire
 import { MODEL } from "@dqix/wire/model";
 import { type Drawing, ModelResources } from "@dqix/wire/model/drawing";
 import { REGIONS } from "@dqix/wire/picture";
-import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
+import { Decoder, Encoder } from "@dqix/wire/stream";
 import { TextureReader, textureBytes } from "@dqix/wire/textures";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { JOINT_WORDS } from "../../client/src/render/mesh.ts";
@@ -54,7 +54,6 @@ function projected(picture: Drawing) {
         uv: mesh.vertices.map((v) => v.uv),
         texture: draw.texture,
         mode: draw.image >>> 30,
-        inherited: draw.inherited.slice(0, 4),
       },
     ];
   });
@@ -145,8 +144,7 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const span = other.game.DrawnHero();
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
-  function display(raw: Uint32Array) {
-    const { drawing } = decodeDrawing(raw);
+  function display(drawing: Uint32Array) {
     return { drawing, models: new ModelResources(new ArtReader(program.rom)).resolve(drawing) };
   }
   const original = display(source.drawing.subarray(begin, end));
@@ -159,7 +157,7 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
   const local = display(takePicture(viewer).drawing.subarray(localStart));
   const dx =
-    ((((local.drawing[31] ?? 0) | 0) - ((original.drawing[31] ?? 0) | 0)) * (original.drawing[3] ?? 0)) /
+    ((((local.drawing[26] ?? 0) | 0) - ((original.drawing[26] ?? 0) | 0)) * (original.drawing[1] ?? 0)) /
     4096;
   expect(Math.abs(dx)).toBeGreaterThan(10000);
   let worst = 0;
@@ -302,8 +300,8 @@ withSaves("field Heroes use the same commands across movement, camera turns, men
       expect(second).toBe(models[0]);
       const local = fields.get(peers[0].console).hero;
       expect(second?.drawing).toEqual(local?.words);
-      expect(regular?.drawing[22]).not.toBe(second?.drawing[18]);
-      expect(regular?.drawing[22]).toBe(actual.drawing[(actual.scene.hero?.[0] ?? 0) + 22]);
+      expect(regular?.drawing[17]).not.toBe(second?.drawing[17]);
+      expect(regular?.drawing[17]).toBe(actual.drawing[(actual.scene.hero?.[0] ?? 0) + 17]);
     }
     if (i === 30) expect(previous).not.toEqual(regular?.drawing);
     previous = regular?.drawing;

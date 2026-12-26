@@ -1004,7 +1004,6 @@ void LightingManager::MaybeComputeHorizonPosition()
     }
 }
 
-extern "C" void BeginSky();
 extern "C" void DrawSkyGradient(unsigned outer, unsigned inner, int scale, int center);
 
 void LightingManager::DrawBackgroundGradient()
@@ -1012,8 +1011,6 @@ void LightingManager::DrawBackgroundGradient()
     if (pZone_ == NULL)
         return;
 
-    // The material reset applies even in zones with no gradient.
-    BeginSky();
     (void*)GameState::GetInstance();
     unsigned short outerColor;
     unsigned short innerColor;

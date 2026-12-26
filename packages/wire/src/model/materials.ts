@@ -83,7 +83,7 @@ function writeTextureMatrix(raw: Uint32Array, out: Int32Array) {
   out[13] = product(ty, v);
 }
 
-type Defaults = Pick<ModelRecord, "diffuse" | "specular" | "polygon">;
+type Defaults = Pick<ModelRecord["materials"], "diffuse" | "specular" | "polygon">;
 export class Material {
   diffuse = 0;
   specular = 0;

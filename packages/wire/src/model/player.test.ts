@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { MODEL, readModel } from "../model.ts";
-import { MODEL_BOUNDS } from "../picture.ts";
 import { ModelPlayer } from "./player.ts";
 
 // A single translated joint, one material and one mesh. Synthetic offsets
@@ -43,7 +42,7 @@ function command(tracks = Uint16Array.of(256)) {
   const packed = new Uint32Array(Math.ceil(tracks.length / 2));
   new Uint16Array(packed.buffer).set(tracks);
   const layers = [2, 4096, 1024, 0, tracks.length, ...packed, 3, 4096, 3072, 0, 1, 256];
-  const fields = [1, 0, 0, ...defaults, -1, 0, 0, 0, 4096, 0, 0, 0, 1, 2, ...layers, 1, ...defaults, 0];
+  const fields = [1, 0, -1, 0, 0, 0, 4096, 0, 1, 2, ...layers, 1, ...defaults, 0];
   return readModel(Uint32Array.of(MODEL | (fields.length << 8), ...fields));
 }
 
@@ -59,8 +58,8 @@ test("compressed keys and both layer weights affect the exact draw and the store
   const player = new ModelPlayer((h) => resources[h]);
   const r = command();
   player.draw(r);
-  player.command(Uint32Array.of(0x15), 0);
-  player.command(Uint32Array.of(0x114, 3), 0);
+  player.matrices.command(Uint32Array.of(0x15), 0);
+  player.matrices.command(Uint32Array.of(0x114, 3), 0);
   let count = 0;
   player.draw(r, (mesh, matrices, material) => {
     count++;
@@ -102,13 +101,13 @@ test("a camera target stores and restores its joint without drawing", () => {
 
 test("an intervening bounds test preserves stack depth and overwrites the next slot", () => {
   const player = new ModelPlayer(() => undefined);
-  player.command(Uint32Array.of(0x11), 0);
-  player.command(Uint32Array.of(0x31c, 4096, 0, 0), 0);
-  player.command(Uint32Array.of(MODEL_BOUNDS), 0);
+  player.matrices.command(Uint32Array.of(0x11), 0);
+  player.matrices.command(Uint32Array.of(0x31c, 4096, 0, 0), 0);
+  player.matrices.command(Uint32Array.of(0x113, 1), 0);
   expect(player.matrices.level).toBe(1);
-  player.command(Uint32Array.of(0x112, 1), 0);
+  player.matrices.command(Uint32Array.of(0x112, 1), 0);
   expect(player.matrices.current.position[9]).toBe(0);
-  player.command(Uint32Array.of(0x114, 1), 0);
+  player.matrices.command(Uint32Array.of(0x114, 1), 0);
   expect(player.matrices.current.position[9]).toBe(4096);
 });
 

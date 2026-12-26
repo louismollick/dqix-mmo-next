@@ -1,3 +1,4 @@
+import { MODEL_CONFIG } from "@dqix/wire/commands";
 import { FRAME_MS } from "@dqix/wire/messages";
 import type { Update } from "@dqix/wire/stream";
 
@@ -20,24 +21,25 @@ function model({ scene, drawing, frame, movie }: Update) {
   )
     return;
   const source = drawing.subarray(...scene.hero);
-  if (source.length < 71 || source[2] !== 0x1016 || source[21] !== 0xc17 || source[58] !== 0xc19) return;
+  if (source.length < 51 || source[0] !== MODEL_CONFIG || source[38] !== 0xc19) return;
   const words = new Int32Array(source.buffer, source.byteOffset, source.length);
+  const root = words.subarray(39, 51);
   if (
-    words[60] ||
-    words[62] ||
-    words[64] ||
-    words[66] ||
-    words[63] !== 4096 ||
-    words[59] !== words[67] ||
-    words[61] !== -(words[65] ?? 0)
+    root[1] ||
+    root[3] ||
+    root[5] ||
+    root[7] ||
+    root[4] !== 4096 ||
+    root[0] !== root[8] ||
+    root[2] !== -(root[6] ?? 0)
   )
     return;
-  const camera = Math.atan2(words[28] ?? 0, words[22] ?? 0);
+  const camera = Math.atan2(words[23] ?? 0, words[17] ?? 0);
   return {
     begin: scene.hero[0],
     source,
     camera,
-    facing: Math.atan2(words[65] ?? 0, words[59] ?? 0),
+    facing: Math.atan2(root[6] ?? 0, root[0] ?? 0),
   };
 }
 
@@ -52,7 +54,7 @@ function rotate(update: Update, hero: NonNullable<ReturnType<typeof model>>, ang
   const sin = Math.round(4096 * Math.sin(yaw));
   for (let i = 0; i < raw.length; ) {
     const header = raw[i] ?? 0;
-    if (header === 0xc19 && source.subarray(59, 71).every((value, j) => value === raw[i + 1 + j]))
+    if (header === 0xc19 && source.subarray(39, 51).every((value, j) => value === raw[i + 1 + j]))
       raw.set([cos, 0, -sin, 0, 4096, 0, sin, 0, cos], i + 1);
     i += 1 + (header >>> 8);
   }

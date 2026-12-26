@@ -1,4 +1,3 @@
-#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Graphics/LightingManager.h"
@@ -72,7 +71,6 @@ extern "C" ARM void func_02016e14(struct Struct_02016e14_6* arg0, void* arg1, st
         }
     }
 
-    Draw::diffuse(0x7fff7fff);
 
     Model3D* var5 = NULL;
     Object3D* var6 = NULL;

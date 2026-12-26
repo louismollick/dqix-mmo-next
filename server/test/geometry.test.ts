@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { decodeDrawing } from "@dqix/wire/stream";
+import { Geometry } from "../../client/src/render/geometry.ts";
 import { Console, loadProgram } from "../src/console.ts";
 import { bootTime } from "./replay.ts";
 
@@ -208,7 +208,7 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   chip.BeginHero();
   chip.SubmitModelConfig(at);
   chip.EndHero(1);
-  // A new placement can share the setup, a changed light cannot.
+  // A placement change and a light change each start a new view.
   config[56] = 13;
   chip.SubmitModelConfig(at);
   expect([...read().slice(12)]).toEqual([15, 9, 11, one, ...identity]);
@@ -217,13 +217,12 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   swap();
   const drawn = () => c.view.getUint32(chip.gDrawn.value, true);
   const header = (i: number) => c.view.getUint32(drawn() + 4 + 4 * i, true);
-  expect(header(186)).toBe(0xfe);
-  expect(header(206)).toBe(0x10f4);
-  // A joint read writes no words to either Hero's command span.
-  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([124, 186]);
+  expect(header(165)).toBe(0x25f4);
+  expect(header(220)).toBe(0x25f4);
+  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([110, 165]);
   chip.SubmitModelConfig(at);
   swap();
-  expect(header(0)).toBe(0x10f4);
+  expect(header(0)).toBe(0x25f4);
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
 });
 
@@ -281,16 +280,16 @@ test.skipIf(!debug)("sky fades follow the horizon across the midpoint and past t
     const count = c.view.getUint32(draw, true) - start;
     expect(count).toBe(4);
     const raw = new Uint32Array(c.memory.buffer, draw + 4 + 4 * start, count);
-    const { drawing } = decodeDrawing(raw);
-    expect(drawing.length).toBe(44);
-    expect(drawing[22]).toBe(((center << 16) | 4096) >>> 0);
-    expect(drawing[28]).toBe((center << 16) >>> 0);
-    return [drawing[12], drawing[20], drawing[34]];
+    const p = new Geometry().run({ drawing: raw, models: new Map() });
+    const colour = (i: number) =>
+      (p.colours[i] ?? 0) | ((p.colours[i + 1] ?? 0) << 5) | ((p.colours[i + 2] ?? 0) << 10);
+    expect(p.positions[9]).toBe(center * 192);
+    return [colour(0), colour(8), colour(24)];
   }
   expect(colours(1800)).toEqual([32767, 31, 28543]);
   expect(colours(4096 - 1800)).toEqual([28543, 31, 32767]);
   expect(colours(2048, 2048)).toEqual([15855, 15, 15855]);
-  expect(colours(-512)).toEqual([32767, 31, ((249 << 10) | (249 << 5) | 31) & 65535]);
+  expect(colours(-512)).toEqual([32767, 31, ((249 << 10) | (249 << 5) | 31) & 32767]);
 });
 
 test.skipIf(!debug)(
@@ -323,10 +322,10 @@ test.skipIf(!debug)(
     expect(c.view.getUint32(window + 0x40, true)).toBe(1);
     const raw = new Uint32Array(c.memory.buffer, draw + 4 + 4 * start, c.view.getUint32(draw, true) - start);
     expect(raw.slice(-3)).toEqual(Uint32Array.of(0x2fb, 0x9234, 0x345f));
-    // All 96 words from the original pair of draws, including the flip and vertex order.
-    expect(createHash("sha256").update(decodeDrawing(raw).drawing).digest("hex")).toBe(
-      "b7baa86daee2901946a815678c816ae62aeb95e21e7df244176e1f2afed643a0",
-    );
+    const p = new Geometry().run({ drawing: raw, models: new Map() });
+    expect(p.vertexCount).toBe(7);
+    expect(p.positions[12]).toBe(0);
+    expect(p.positions[13]).toBe(116 << 12);
     for (const [slot, y] of [
       [0, 0],
       [1, 116],

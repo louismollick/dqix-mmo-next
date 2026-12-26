@@ -22,19 +22,11 @@ import {
   UnclassifiedArt,
 } from "./art.ts";
 import { Reader, Writer } from "./bytes.ts";
-import {
-  COMMANDS,
-  type Command,
-  configArgs,
-  expandCommands,
-  expandedScene,
-  MODEL_CONFIG,
-} from "./commands.ts";
+import { MODEL_CONFIG, validateDrawing } from "./commands.ts";
 import type { Ghost } from "./ghost.ts";
 import { type Drawing, ModelResources } from "./model/drawing.ts";
-import { MODEL } from "./model.ts";
 import type { MovieCue } from "./movies.ts";
-import { COMMAND_WORDS, MAX_DRAWING, type Movie, type Picture, REGIONS, type Scene } from "./picture.ts";
+import { MAX_DRAWING, type Movie, type Picture, REGIONS, type Scene } from "./picture.ts";
 import { type Binding, TextureReader, type Textures, writeTextures } from "./textures.ts";
 
 // Only the fixed display controls and sprite attributes carry direct words.
@@ -75,33 +67,6 @@ export type Shown = {
   scene: Scene;
   movie: Movie | null;
 };
-
-function validateDrawing(drawing: Uint32Array, commands?: Command[]) {
-  let expanded = drawing.length;
-  if (expanded > MAX_DRAWING) throw new Error("Oversized drawing");
-  for (let i = 0; i < drawing.length; ) {
-    const header = drawing[i++] ?? 0;
-    const op = header & 255;
-    const kind = COMMANDS[op];
-    const count = op === (MODEL_CONFIG & 255) ? configArgs(drawing, i - 1) : header >>> 8;
-    const expected = op === MODEL ? count : (kind?.args ?? COMMAND_WORDS[op]);
-    if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
-    if (kind) {
-      const size = kind.size(drawing, i - 1);
-      expanded += size - count - 1;
-      if (expanded > MAX_DRAWING) throw Error("Oversized drawing");
-      commands?.push({ at: i - 1, kind, size });
-    }
-    i += count;
-  }
-}
-
-/** Live updates and offline pictures share the same command expansion. */
-export function decodeDrawing(raw: Uint32Array) {
-  const commands: Command[] = [];
-  validateDrawing(raw, commands);
-  return { drawing: expandCommands(raw, commands), commands };
-}
 
 /** A field Ghost is a delta. An inn guest uses the same model format, captured
  * just once before the temporary NPC model and its textures are released. */
@@ -373,8 +338,7 @@ function inCamera(raw: Uint32Array, camera: Uint32Array) {
   for (let at = 0; at < raw.length; ) {
     const header = raw[at] ?? 0;
     if (header === MODEL_CONFIG) {
-      configArgs(raw, at);
-      result.set(camera.subarray(1, 30), at + 1);
+      result.set(camera.subarray(1, 29), at + 1);
     }
     at += (header >>> 8) + 1;
   }
@@ -384,10 +348,6 @@ function inCamera(raw: Uint32Array, camera: Uint32Array) {
 /** The client's side: one for each connection. Every message must go through it, in order. */
 export class Decoder {
   readonly #art: ArtReader;
-  // Keep the delta baseline separate from the exact drawing used by
-  // rendering, portraits and Ghost projection.
-  #raw = new Uint32Array(0);
-  #commands: Command[] = [];
   readonly #resources: ModelResources;
   #models: Drawing["models"] = new Map();
   #drawing: Uint32Array = new Uint32Array(0);
@@ -434,12 +394,10 @@ export class Decoder {
     }
     const size = from.number();
     if (size) {
-      const raw = apply(this.#raw, readChanges(from, size - 1));
-      this.#raw = raw;
-      const decoded = decodeDrawing(raw);
-      this.#models = this.#resources.resolve(decoded.drawing);
-      this.#drawing = decoded.drawing;
-      this.#commands = decoded.commands;
+      const raw = apply(this.#drawing, readChanges(from, size - 1));
+      validateDrawing(raw);
+      this.#models = this.#resources.resolve(raw);
+      this.#drawing = raw;
     }
     const previous = this.#ghosts;
     const count = from.number();
@@ -456,18 +414,18 @@ export class Decoder {
         !Number.isInteger(end) ||
         begin < 0 ||
         begin >= end ||
-        end > this.#raw.length
+        end > this.#drawing.length
       )
         throw Error("Invalid Hero range");
     }
-    const scene = expandedScene(this.#scene, this.#commands);
-    const camera = this.#scene.hero && this.#raw.subarray(...this.#scene.hero);
+    const scene = this.#scene;
+    const camera = this.#scene.hero && this.#drawing.subarray(...this.#scene.hero);
     this.#projected = this.#ghosts.map((model, i) => {
       const cached = this.#projected[i];
-      if (cached && previous[i] === model && this.#camera === this.#raw) return cached;
+      if (cached && previous[i] === model && this.#camera === this.#drawing) return cached;
       return this.#display(model, camera);
     });
-    this.#camera = this.#raw;
+    this.#camera = this.#drawing;
     return {
       frame,
       input,
@@ -507,8 +465,8 @@ export class Decoder {
   }
 
   #display(model: Actor, camera?: Uint32Array): DisplayGhost {
-    const raw = camera ? inCamera(model.drawing, camera) : model.drawing;
-    const { drawing } = decodeDrawing(raw);
+    const drawing = camera ? inCamera(model.drawing, camera) : model.drawing;
+    validateDrawing(drawing);
     return { ...model, drawing, models: this.#resources.resolve(drawing) };
   }
 }

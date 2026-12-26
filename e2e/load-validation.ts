@@ -3,7 +3,7 @@ import { ArtReader } from "../packages/wire/src/art.ts";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "../packages/wire/src/ghost.ts";
 import type { ClientMessage } from "../packages/wire/src/messages.ts";
 import { type Drawing, ModelResources } from "../packages/wire/src/model/drawing.ts";
-import { Decoder, type DisplayGhost, decodeDrawing } from "../packages/wire/src/stream.ts";
+import { Decoder, type DisplayGhost } from "../packages/wire/src/stream.ts";
 import { TextureReader, textureBytes } from "../packages/wire/src/textures.ts";
 import { BUTTONS, type Program } from "../server/src/console.ts";
 import type { Game } from "../server/src/game.ts";
@@ -43,7 +43,7 @@ export function appearance(picture: Drawing, texture: (key: number, size: number
 export function localLook({ console: c, frame }: Game, picture = shownBy(c, frame)) {
   const { scene, drawing } = picture;
   if (!scene.hero) return;
-  const hero = decodeDrawing(drawing.subarray(...scene.hero)).drawing;
+  const hero = drawing.subarray(...scene.hero);
   const reader = new ArtReader(c.models.program.rom);
   const models = new ModelResources(reader).resolve(hero);
   const textures = new TextureReader(reader);

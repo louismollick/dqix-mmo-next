@@ -1,5 +1,4 @@
 import type { ModelRecord } from "../model.ts";
-import { MODEL_BOUNDS } from "../picture.ts";
 import {
   get,
   type Joint,
@@ -17,7 +16,6 @@ import { model } from "./model.ts";
 
 type Resolve = (handle: number) => Uint8Array | undefined;
 type Mesh = ReturnType<typeof model>["meshes"][number];
-type Bind = (material: Material) => void;
 type Draw = (mesh: Mesh, matrices: Matrices, material: Material) => void;
 
 // The handle can be rebound after a scene change. Cache by the immutable
@@ -49,35 +47,13 @@ function length(m: Int32Array, i: number) {
 
 export class ModelPlayer {
   readonly matrices = new Matrices();
-  #pending = new Material();
-  #bound = new Material();
-  get material() {
-    return this.#bound;
-  }
+  readonly material = new Material();
   readonly #pose = new Pose();
   readonly #scales: Int32Array[] = [];
   readonly #translation = new Int32Array(12);
   readonly #axis = new Int32Array(3);
   constructor(private readonly resolve: Resolve) {}
 
-  command(words: Uint32Array, at: number) {
-    const h = get(words, at);
-    if (h === MODEL_BOUNDS) {
-      // The bounds test pushes and pops the current position. Its slot
-      // remains readable by a later restore, even when the draw was culled.
-      this.matrices.store(this.matrices.level & 31);
-      this.material.polygon = 0x30c1;
-    } else if (h === 0x130) this.material.diffuse = get(words, at + 1);
-    else if (h === 0x131) this.material.specular = get(words, at + 1);
-    else if (h === 0x129) this.material.polygon = get(words, at + 1);
-    else if (h === 0x12a) this.material.texture = get(words, at + 1);
-    else if (h === 0x12b) this.material.palette = get(words, at + 1);
-    else this.matrices.command(words, at);
-  }
-
-  #scale(x: number, y = x, z = x) {
-    this.matrices.scale(x, y, z);
-  }
   #joint(base: Joint, index: number, parent: number, rule: number, layers: JointLayer[]) {
     // With hierarchical scale compensation, the local draw uses the
     // blended scale. Children inherit the last contributing layer's scale.
@@ -99,7 +75,7 @@ export class ModelPlayer {
     const local = channels & SCALE;
     scale[6] = inherited ? 1 : last.channels & SCALE;
     if (inherited) {
-      this.#scale(get(p, 3), get(p, 4), get(p, 5));
+      this.matrices.scale(get(p, 3), get(p, 4), get(p, 5));
     }
     const t = !!(channels & TRANSLATION),
       r = !!(channels & ROTATION);
@@ -108,8 +84,8 @@ export class ModelPlayer {
       this.matrices.multiply(this.#translation, true, false);
     }
     this.matrices.multiply(m, t && !inherited, r);
-    if (inherited) this.#scale(get(p, 0), get(p, 1), get(p, 2));
-    if (local) this.#scale(get(m, 12), get(m, 13), get(m, 14));
+    if (inherited) this.matrices.scale(get(p, 0), get(p, 1), get(p, 2));
+    if (local) this.matrices.scale(get(m, 12), get(m, 13), get(m, 14));
     if (scale[6] && !(root && inherited))
       for (let i = 0; i < 6; i++)
         scale[i] = Math.floor(((inherited && prev ? get(prev, i) : 4096) * get(last.values, 12 + i)) / 4096);
@@ -160,11 +136,11 @@ export class ModelPlayer {
       }
     }
     normal.set(m);
-    if (r.hook !== kind) this.#scale(x, y, z);
+    if (r.hook !== kind) this.matrices.scale(x, y, z);
     return !free && upright;
   }
-  #bind(r: ModelRecord, index: number, bind?: Bind) {
-    const m = this.#pending,
+  #bind(r: ModelRecord, index: number) {
+    const m = this.material,
       src = r.materials;
     m.bind(get(read(this.resolve, src.model).materials, index), src);
     for (const c of src.clips) {
@@ -174,26 +150,17 @@ export class ModelPlayer {
       const frame = Math.min(clip.frames - 1, Math.max(0, c.time >> 12));
       clip.tracks[id & 255]?.(m, frame, c.texture ? textures(this.resolve, c.texture) : undefined);
     }
-    if (!(m.polygon & 0x1f0000)) return false;
-    // A fully transparent material does not write any registers. A later
-    // unbound part must still see the last material that reached the chip.
-    this.#pending = this.#bound;
-    this.#bound = m;
-    bind?.(m);
-    return true;
+    return !!(m.polygon & 0x1f0000);
   }
 
-  /** A mesh consumer borrows live state, including all 32 matrix slots, until
-   * its callback returns. A bind writes the registers even if no visible
-   * mesh follows. A single-part draw without a bind inherits those writes. */
-  draw(r: ModelRecord, visit?: Draw, onBind?: Bind) {
+  /** The callback borrows the model's material and all 32 matrix slots. */
+  draw(r: ModelRecord, visit?: Draw) {
     const data = read(this.resolve, r.model);
     if (r.single) {
-      const { material, mesh, bind } = r.single;
-      if (data.scale !== 4096) this.#scale(data.scale);
-      if (!bind || this.#bind(r, material, onBind))
-        visit?.(get(data.meshes, mesh), this.matrices, this.material);
-      if (data.inverse !== 4096) this.#scale(data.inverse);
+      const { material, mesh } = r.single;
+      if (data.scale !== 4096) this.matrices.scale(data.scale);
+      if (this.#bind(r, material)) visit?.(get(data.meshes, mesh), this.matrices, this.material);
+      if (data.inverse !== 4096) this.matrices.scale(data.inverse);
       return;
     }
     const source = read(this.resolve, r.joints.model);
@@ -206,7 +173,7 @@ export class ModelPlayer {
     this.#axis.set(r.upright);
     let bound = -1,
       visible = true,
-      opaque = true,
+      opaque = false,
       refresh = r.refresh;
     // A tracked camera still evaluates joints and their stored matrices.
     const pose = !(r.flags & 2),
@@ -218,14 +185,12 @@ export class ModelPlayer {
           visible = cmd.visible;
           break;
         case 3:
-          if (visible) {
-            this.matrices.restore(cmd.index);
-          }
+          if (visible) this.matrices.restore(cmd.index);
           break;
         case 4:
           if (visible || bound !== cmd.index) {
             bound = cmd.index;
-            opaque = this.#bind(r, cmd.index, onBind);
+            opaque = this.#bind(r, cmd.index);
           }
           break;
         case 5:
@@ -235,14 +200,10 @@ export class ModelPlayer {
         case 7:
         case 8: {
           if (cmd.kind === 6 && r.flags & 8) {
-            if (cmd.store >= 0) {
-              this.matrices.restore(cmd.store);
-            }
+            if (cmd.store >= 0) this.matrices.restore(cmd.store);
             break;
           }
-          if (cmd.restore >= 0) {
-            this.matrices.restore(cmd.restore);
-          }
+          if (cmd.restore >= 0) this.matrices.restore(cmd.restore);
           if (cmd.kind === 6) {
             const base = source.joints[cmd.index] ?? get(data.joints, cmd.index);
             this.#joint(base, cmd.index, cmd.parent, data.rule, layers);
@@ -250,9 +211,7 @@ export class ModelPlayer {
             if (this.#billboard(r, cmd.kind, refresh || r.hook !== cmd.kind, data.billboardOffset))
               refresh = false;
           }
-          if (cmd.store >= 0) {
-            this.matrices.store(cmd.store);
-          }
+          if (cmd.store >= 0) this.matrices.store(cmd.store);
           break;
         }
         case 9: {
@@ -261,7 +220,7 @@ export class ModelPlayer {
           break;
         }
         case 11:
-          this.#scale(cmd.scale);
+          this.matrices.scale(cmd.scale);
           break;
       }
     }
