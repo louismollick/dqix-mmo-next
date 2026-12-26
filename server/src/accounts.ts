@@ -69,6 +69,10 @@ export function openDatabase(
     CREATE TABLE IF NOT EXISTS snapshots (
       hero TEXT PRIMARY KEY REFERENCES games ON DELETE CASCADE, state BLOB NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS snapshot_parts (
+      hero TEXT NOT NULL REFERENCES games ON DELETE CASCADE, part INTEGER NOT NULL, data BLOB NOT NULL,
+      PRIMARY KEY(hero,part)
+    );
     CREATE TABLE IF NOT EXISTS canvassed (
       hero TEXT REFERENCES heroes, player BLOB NOT NULL, PRIMARY KEY(hero,player)
     );

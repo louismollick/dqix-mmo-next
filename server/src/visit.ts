@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
+import { readSnapshot } from "./checkpoint.ts";
 import type { Input, Program } from "./console.ts";
-import { Game, type GameRecord, readSnapshot } from "./game.ts";
+import { Game, type GameRecord } from "./game.ts";
 import { Party } from "./party.ts";
 import { SHOP_END, SHOP_ROWS, shopWeek } from "./shop.ts";
 

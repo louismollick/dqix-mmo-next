@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { HeroCollection, TitleId } from "@dqix/wire/collection";
 import type { Opening } from "@dqix/wire/messages";
 import { packPicture, unpackPicture } from "@dqix/wire/picture";
+import { readSnapshot, writeSnapshot } from "./checkpoint.ts";
 import { readCollection, recordMaps } from "./collection.ts";
 import { BUTTONS, Console, type Guest, type Input, type Language, type Program } from "./console.ts";
 import { takePicture } from "./picture.ts";
@@ -16,14 +17,6 @@ export type GameRecord = {
   checkpoint: number;
   held: string;
 };
-export function readSnapshot(db: Database, hero: string) {
-  const snapshot = db
-    .query<{ state: Uint8Array }, [string]>("SELECT state FROM snapshots WHERE hero=?")
-    .get(hero);
-  if (!snapshot) throw new Error("Missing game snapshot");
-  return Bun.zstdDecompressSync(snapshot.state);
-}
-
 // A solo session may have been opened before this Hero joined a Visit.
 // Frame alone cannot detect that change. Match the seat in the write itself.
 const ownership = "hero=? AND frame=? AND (SELECT host FROM seats WHERE hero=games.hero) IS ?";
@@ -184,9 +177,7 @@ export class Game {
   }
 
   #snapshot(state: Uint8Array) {
-    this.db
-      .query("INSERT OR REPLACE INTO snapshots VALUES(?,?)")
-      .run(this.hero, Bun.zstdCompressSync(state, { level: 1 }));
+    writeSnapshot(this.db, this.hero, state);
     this.db.query("DELETE FROM inputs WHERE hero=?").run(this.hero);
   }
 

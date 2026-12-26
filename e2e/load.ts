@@ -103,6 +103,10 @@ async function seed(index: number) {
       first,
     );
     db.query("INSERT INTO snapshots SELECT ?,state FROM snapshots WHERE hero=?").run(hero, first);
+    db.query("INSERT INTO snapshot_parts SELECT ?,part,data FROM snapshot_parts WHERE hero=?").run(
+      hero,
+      first,
+    );
     db.query("INSERT INTO profiles SELECT ?,name,level,vocation,updated FROM profiles WHERE hero=?").run(
       hero,
       first,
