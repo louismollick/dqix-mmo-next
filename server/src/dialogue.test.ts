@@ -67,7 +67,10 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
         const ref = new Reader(packet);
         expect(ref.number()).toBe(128 * 2 + 1);
         expect(program.rom.paths.get("data/pack_lv5/fi_me.bin")).toBe(ref.number());
-        expect(art.read(new Reader(packet), 128)).toEqual(glyph);
+        const texture = reader.resolve(set);
+        expect(texture.glyphs).toHaveLength(1);
+        expect(texture.glyphs[0]?.offset).toBe(0);
+        expect(art.read(new Reader(packet), 128)).toEqual(glyph.slice());
         checked++;
       }
       expect(checked).toBeGreaterThan(0);

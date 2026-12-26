@@ -1,4 +1,4 @@
-import { firstEndingAfter } from "@dqix/wire/art";
+import { firstEndingAfter, UnclassifiedArt } from "@dqix/wire/art";
 import { Writer } from "@dqix/wire/bytes";
 import { PALETTES, texturePaletteSlots, textureSlots } from "@dqix/wire/ghost";
 import { type Binding, DISPLAY, select } from "@dqix/wire/textures";
@@ -38,7 +38,15 @@ export class TextureSets {
         ? new Uint32Array(memory.slice(src, src + length).buffer)
         : new Uint32Array(memory.buffer, src, length / 4);
     this.#out.clear();
-    models.program.art.upload(this.#out, words, src, origins.ranges);
+    try {
+      models.program.art.upload(this.#out, words, src, origins.ranges);
+    } catch (error) {
+      // As for 2D and model uploads, a missing source must never interrupt
+      // the game. Keep the last verified binding and report the miss.
+      if (!(error instanceof UnclassifiedArt)) throw error;
+      models.program.missingArt++;
+      return;
+    }
     this.replace(dst - START, dst + length - START, Buffer.from(this.#out.bytes).toString("base64"));
   }
 

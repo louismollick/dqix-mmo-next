@@ -5,6 +5,7 @@ import { faces, GLYPH_SIZE, glyphOrigin, readFont } from "@dqix/rom/glyph";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { Reader, Writer } from "@dqix/wire/bytes";
+import { select, TextureReader, textureBytes } from "@dqix/wire/textures";
 import { border, rectangle, stamp, Tiles, WINDOW_TILES } from "@dqix/wire/tiles";
 import { Console, loadProgram } from "../src/console.ts";
 import { Origins } from "../src/origins.ts";
@@ -324,27 +325,29 @@ test.skipIf(!program)("the initial dialogue palette is a fixed local table even 
   if (!program) throw new Error("Missing program");
   const c = new Console(program, { bootTime: 1760000000 });
   for (let i = 0; i < 4; i++) c.frame({ buttons: 0 });
-  const dst = 0x06897c00;
-  const bytes = c.memory.slice(dst, dst + 32);
-  expect(bytes.some(Boolean)).toBe(true);
-  const index = new ArtIndex(program.rom),
-    reader = new ArtReader(program.rom),
-    out = new Writer();
-  for (const start of [0, 12]) {
-    out.clear();
-    const length = start ? 4 : 32;
-    index.upload(out, new Uint32Array(bytes.buffer, start, length / 4), dst + start, c.origins.ranges);
-    const packet = new Reader(out.bytes);
-    expect([packet.number(), packet.number(), packet.number(), packet.number(), packet.number()]).toEqual([
-      length * 2 + 1,
-      program.rom.files.length,
-      0,
-      2,
-      start,
-    ]);
-    expect(packet.isDone).toBe(true);
-    expect(reader.read(new Reader(out.bytes), length)).toEqual(bytes.slice(start, start + length));
-  }
+  const at = 0x97c00;
+  const [binding] = select(c.textures.physical, at, at + 32);
+  if (!binding) throw Error("Missing dialogue palette");
+  const packet = new Reader(Buffer.from(binding.name, "base64"));
+  expect([packet.number(), packet.number(), packet.number(), packet.number(), packet.number()]).toEqual([
+    65,
+    program.rom.files.length,
+    0,
+    2,
+    0,
+  ]);
+  expect(packet.isDone).toBe(true);
+  const reader = new TextureReader(new ArtReader(program.rom));
+  const palette = reader.resolve(binding);
+  expect(palette.bytes.some(Boolean)).toBe(true);
+  const fragment = select([binding], at + 12, at + 16);
+  expect(
+    textureBytes(
+      fragment.map((set) => reader.resolve(set)),
+      at + 12,
+      4,
+    ),
+  ).toEqual(palette.bytes.slice(12, 16));
 });
 
 test.skipIf(!debug)("window corners and edges cross tiles, overlap and survive a checkpoint", () => {

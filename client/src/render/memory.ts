@@ -108,7 +108,6 @@ export class Memory {
         });
       return;
     }
-    if (!("writers" in piece)) return;
     const { writers } = piece;
     if (writers.length === 64 && !(offset & 31)) {
       region.tiles.set(offset, writers);

@@ -382,15 +382,10 @@ export class ArtIndex {
   }
 }
 
-/** Retain the names already in an upload alongside its decoded pixels.
- * A message glyph can arrive in several independent 32-byte deltas. */
-export type MessageGlyph = { address: number; font: number; glyph: number; style: number };
+/** A 3D message letter and its offset in the named texture set. */
+export type MessageGlyph = { offset: number; font: number; glyph: number; style: number };
 export type Sheet = { address: number; sheet: string; offset: number; length: number; base?: Uint32Array };
-export type Paint = MessageGlyph | Sheet | { address: number; writers: Uint32Array };
-
-export function messageGlyph(address: number, offset: number, font: number, style: number): MessageGlyph {
-  return { address: address - (offset % GLYPH_SIZE), font, glyph: Math.floor(offset / GLYPH_SIZE), style };
-}
+export type Paint = Sheet | { address: number; writers: Uint32Array };
 
 /** Reads what ArtIndex wrote, with the player's ROM. The client's side. */
 export class ArtReader {
@@ -456,7 +451,13 @@ export class ArtReader {
     return readMesh(from, part, size);
   }
 
-  read(from: Reader, bytes: number, address = 0, paint?: Paint[]): Uint8Array<ArrayBuffer> {
+  read(
+    from: Reader,
+    bytes: number,
+    address = 0,
+    paint?: Paint[],
+    glyphs?: MessageGlyph[],
+  ): Uint8Array<ArrayBuffer> {
     const out = new Uint8Array(bytes);
     for (let at = 0; at < bytes; ) {
       const head = from.number();
@@ -513,13 +514,20 @@ export class ArtReader {
       const length = head >>> 1;
       if (!length || at + length > bytes) throw new Error("Invalid art length");
       if (!(head & 1)) throw new Error("Literal art is not supported");
-      out.set(this.#piece(from, length, paint, address + at), at);
+      out.set(this.#piece(from, length, paint, address + at, false, glyphs), at);
       at += length;
     }
     return out;
   }
 
-  #piece(from: Reader, length: number, paint?: Paint[], address = 0, underInk = false) {
+  #piece(
+    from: Reader,
+    length: number,
+    paint?: Paint[],
+    address = 0,
+    underInk = false,
+    glyphs?: MessageGlyph[],
+  ) {
     const file = from.number(),
       member = from.number(),
       index = from.number();
@@ -535,9 +543,15 @@ export class ArtReader {
         length,
         ...(underInk && { base: new Uint32Array(part.slice(start, start + length).buffer) }),
       });
-    if (paint && index && !member && address >= 0x06800000) {
+    if (glyphs && index && !member) {
       const font = faces.findIndex((face) => this.#rom.paths.get(`data/pack_lv5/fi_${face}.bin`) === file);
-      if (font >= 0) paint.push(messageGlyph(address, start, font, index - 1));
+      if (font >= 0)
+        glyphs.push({
+          offset: address - (start % GLYPH_SIZE),
+          font,
+          glyph: Math.floor(start / GLYPH_SIZE),
+          style: index - 1,
+        });
     }
     return part.subarray(start, start + length);
   }

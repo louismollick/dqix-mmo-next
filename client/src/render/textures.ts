@@ -54,7 +54,7 @@ function letter(ink: Ink, sets: Sets, image: number, palette: number, by: number
   if (!mayBeLetter(image)) return;
   const address = (image & 0xffff) << 3;
   const [set] = select(sets, address, address + 1);
-  const ref = set?.glyphs.find((g) => g.address === 0x06800000 + set.offset);
+  const ref = set?.glyphs.find((g) => g.offset === set.offset);
   if (!ref) return;
   const [colour = 0] = halves(textureBytes(sets, PALETTES + (palette << 4) + 30, 2));
   return inkTexture(ink, ref, RGB[colour & 0x7fff] ?? 0, by);

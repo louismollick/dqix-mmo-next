@@ -1,4 +1,4 @@
-import { type ArtReader, firstEndingAfter, type MessageGlyph, type Paint } from "./art.ts";
+import { type ArtReader, firstEndingAfter, type MessageGlyph } from "./art.ts";
 import { Reader, type Writer } from "./bytes.ts";
 import { PALETTES } from "./ghost.ts";
 import { Kept } from "./kept.ts";
@@ -83,10 +83,9 @@ export class TextureReader {
     const { name, size } = set;
     const source = this.#sources.get(name, () => {
       const recipe = new Reader(Uint8Array.from(atob(name), (c) => c.charCodeAt(0)));
-      const paint: Paint[] = [];
-      const bytes = this.art.read(recipe, size, 0x06800000, paint);
+      const glyphs: MessageGlyph[] = [];
+      const bytes = this.art.read(recipe, size, 0, undefined, glyphs);
       if (!recipe.isDone) throw Error("Trailing texture recipe");
-      const glyphs = paint.filter((item): item is MessageGlyph => "font" in item);
       return { bytes, glyphs };
     });
     if (source.bytes.length !== size) throw Error("Invalid texture size");
