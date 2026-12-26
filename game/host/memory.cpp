@@ -27,7 +27,9 @@ static inline void fill16(unsigned short value, void* dst, unsigned int size)
 static inline void fill32(unsigned int value, void* dst, unsigned int size)
 {
     if ((int)size <= 0) return;
-    track(nullptr, dst, (size + 3) & ~3);
+    if (!value && (unsigned int)dst >= 0x05000000 && (unsigned int)dst < 0x07000000)
+        host_map_row(nullptr, dst, (size + 3) & ~3, 0);
+    else track(nullptr, dst, (size + 3) & ~3);
     if (value == 0) { __builtin_memset(dst, 0, (size + 3) & ~3); return; }
     unsigned int* p = (unsigned int*)dst;
     for (size = (size + 3) / 4; size != 0; size--) *p++ = value;

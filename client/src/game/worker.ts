@@ -66,7 +66,7 @@ export type ToPage =
       windows: Rect[];
       map: MapImage | null;
     }
-  | { type: "closed"; code: number; reason: string }
+  | { type: "closed"; code: number; reason: string; badStart?: boolean }
   /** Once a second: milliseconds from an input to the picture that answers it, how long pictures waited, the work each took; and what came in. */
   | { type: "feel"; answer: number; wait: number; work: number; pictures: number; kilobytes: number };
 
@@ -126,6 +126,7 @@ class Game {
   #pressed = false;
   #reader = "[]";
   #layout = "";
+  #badStart = false;
   #plates = "[]";
   #free = 0;
   #nextPortrait = 0;
@@ -164,7 +165,7 @@ class Game {
     const heartbeat = setInterval(() => this.send({ type: "heartbeat" }), 4000);
     this.#socket.onclose = ({ code, reason }) => {
       clearInterval(heartbeat);
-      page.postMessage({ type: "closed", code, reason });
+      page.postMessage({ type: "closed", code, reason, badStart: this.#badStart });
     };
     requestAnimationFrame(this.#draw);
   }
@@ -234,6 +235,7 @@ class Game {
       update = this.#decoder.decode(message);
     } catch {
       // The next delta depends on this one. Reconnect for a full picture.
+      this.#badStart = !this.#layout;
       this.#socket.close(4000, "Display out of sync");
       return;
     }
@@ -259,7 +261,7 @@ class Game {
       this.#waiting.shift();
       latest = update;
       memory.now++;
-      for (const { address, data } of update.memory) memory.write(address, data);
+      for (const { address, data, paint } of update.memory) memory.write(address, data, paint);
       this.#renderer.show(update);
       const turn = this.#turn.show(update, now);
       if (turn) this.#renderer.previewTurn(turn);

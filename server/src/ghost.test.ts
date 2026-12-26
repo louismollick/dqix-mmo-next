@@ -7,13 +7,14 @@ import { MODEL } from "@dqix/wire/model";
 import { type Drawing, ModelResources } from "@dqix/wire/model/drawing";
 import { REGIONS } from "@dqix/wire/picture";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
+import { TextureReader, textureBytes } from "@dqix/wire/textures";
 import { Geometry } from "../../client/src/render/geometry.ts";
-import { Memory } from "../../client/src/render/memory.ts";
 import { JOINT_WORDS } from "../../client/src/render/mesh.ts";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
 import { FieldModels, fieldHero } from "./ghost.ts";
 import { shownBy, takePicture } from "./picture.ts";
 import { crc32, SLOT } from "./save.ts";
+import { texturePaletteSlots, textureSlots } from "./textures.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
 const withSaves = test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES);
@@ -98,16 +99,18 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     const update = decoder.decode(packet);
     expect(update.memory).toEqual([]);
     // Physical addresses and source spans are private to the encoder.
-    expect(sent[0]?.source?.addresses.size).toBeGreaterThan(0);
-    expect(sent[0]?.lists.size).toBe(0);
+    expect(sent[0]?.textures.length).toBeGreaterThan(0);
     expect(update.ghosts[0]?.models.size).toBeGreaterThan(0);
-    expect(update.ghosts[0]?.textures).toEqual(sent[0]?.textures);
+    expect(update.ghosts[0]?.textures.map(({ bytes, glyphs, ...name }) => name)).toEqual([
+      ...(sent[0]?.textures ?? []),
+    ]);
     const [ghost] = update.ghosts;
     if (!ghost) throw new Error("Missing field Hero");
     const result = projected(ghost);
     const { polygons } = result;
-    const memory = new Memory();
-    memory.load(takePicture(other).memory);
+    const reader = new TextureReader(new ArtReader(program.rom));
+    const physical = other.textures.physical.map((set) => reader.resolve(set));
+    const control = other.memory.subarray(0x04000240, 0x04000247);
     const seen = new Set<number>();
     for (let i = 0; i < polygons.count; i++) {
       const image = polygons.textures[i] ?? 0;
@@ -116,12 +119,12 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
       seen.add(image);
       const at = (image & 0xffff) << 3;
       const length = (widthOf(image) * heightOf(image) * (BITS[format] ?? 0)) >> 3;
-      const start = (memory.textureSlots()[at >> 17] ?? -1) + (at & 0x1ffff);
-      expect(ghost.textures.get(at)).toEqual(memory.banks.bytes.subarray(start, start + length));
+      const start = (textureSlots(control)[at >> 17] ?? -1) + (at & 0x1ffff);
+      expect(textureBytes(ghost.textures, at, length)).toEqual(textureBytes(physical, start, length));
       const palette = (polygons.palettes[i] ?? 0) << (format === 2 ? 3 : 4);
-      const colours = (memory.texturePaletteSlots()[palette >> 14] ?? -1) + (palette & 0x3fff);
-      expect(ghost.textures.get(PALETTES + palette)).toEqual(
-        memory.banks.bytes.subarray(colours, colours + (COLOURS[format] ?? 0) * 2),
+      const colours = (texturePaletteSlots(control)[palette >> 14] ?? -1) + (palette & 0x3fff);
+      expect(textureBytes(ghost.textures, PALETTES + palette, (COLOURS[format] ?? 0) * 2)).toEqual(
+        textureBytes(physical, colours, (COLOURS[format] ?? 0) * 2),
       );
     }
     expect(seen.size).toBe(8);
@@ -142,19 +145,19 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const span = other.game.DrawnHero();
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
-  function display(raw: Uint32Array, lists: Map<number, Uint8Array>) {
+  function display(raw: Uint32Array) {
     const { drawing } = decodeDrawing(raw);
-    return { drawing, lists, models: new ModelResources(new ArtReader(program.rom)).resolve(drawing) };
+    return { drawing, models: new ModelResources(new ArtReader(program.rom)).resolve(drawing) };
   }
-  const original = display(source.drawing.subarray(begin, end), source.lists);
+  const original = display(source.drawing.subarray(begin, end));
   const native = projected(original);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
-  expect(native.vertexCount).not.toBe(projected(display(reverse.drawing, reverse.lists)).vertexCount);
+  expect(native.vertexCount).not.toBe(projected(display(reverse.drawing)).vertexCount);
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
-  const local = display(takePicture(viewer).drawing.subarray(localStart), new Map());
+  const local = display(takePicture(viewer).drawing.subarray(localStart));
   const dx =
     ((((local.drawing[31] ?? 0) | 0) - ((original.drawing[31] ?? 0) | 0)) * (original.drawing[3] ?? 0)) /
     4096;
@@ -170,15 +173,28 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const snapshot = () => new FieldModels().visible(viewer, [player(other)])[0];
   const before = snapshot();
   expect(snapshot()).toBe(before);
-  const texture = before?.source?.addresses.entries().next().value;
+  const texture = before?.textures[0];
   if (!texture) throw Error("Missing texture");
-  const [key, address] = texture;
-  const byte = other.view.getUint8(address);
-  other.view.setUint8(address, byte ^ 1);
+  const key = texture.start;
+  const reader = new TextureReader(new ArtReader(program.rom));
+  const read = (model: ReturnType<typeof snapshot>) =>
+    textureBytes(
+      (model?.textures ?? []).map((set) => reader.resolve(set)),
+      key,
+      4,
+    )[0] ?? 0;
+  const byte = read(before);
+  const bank = textureSlots(other.memory.subarray(0x04000240, 0x04000247))[key >> 17];
+  if (bank === undefined || bank < 0) throw Error("Unmapped texture");
+  const scratch = 0x02000000;
+  const saved = other.view.getUint32(scratch, true);
+  other.memory.fill(byte ^ 1, scratch, scratch + 4);
+  other.textures.upload(scratch, 0x06800000 + bank + (key & 0x1ffff), 4);
+  other.view.setUint32(scratch, saved, true);
   const after = snapshot();
   expect(after?.drawing).toEqual(before?.drawing);
-  expect(before?.textures.get(key)?.[0]).toBe(byte);
-  expect(after?.textures.get(key)?.[0]).toBe(byte ^ 1);
+  expect(read(before)).toBe(byte);
+  expect(read(after)).toBe(byte ^ 1);
   expect(snapshot()).toBe(after);
 
   const words = fieldHero(other)?.words;
@@ -196,6 +212,9 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     models++;
   }
   expect(models).toBeGreaterThan(1);
+  other.memory.fill(0, 0x04000244, 0x04000247);
+  expect(other.textures.bindings().some((set) => set.start < PALETTES)).toBe(true);
+  expect(snapshot()).toBeUndefined();
   other.memory.fill(0, 0x04000240, 0x04000247);
   expect(snapshot()).toBeUndefined();
 });
@@ -249,7 +268,6 @@ withSaves("field Heroes use the same commands across movement, camera turns, men
         drawingNumber: -2,
         memory,
         drawing: shown.drawing,
-        lists: new Map(),
         scene: shown.scene,
         movie: null,
       },

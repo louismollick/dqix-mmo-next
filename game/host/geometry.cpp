@@ -333,7 +333,7 @@ static bool sameSetup(const Nitro3DRenderConfig* config)
 
 // Keep the game-visible matrix state, including direction before scale.
 // The browser supplies the fixed mode changes and light register commands.
-// Group parameters in chunks of at most 32 for sparse drawing deltas.
+// Separate headers let the encoder send signed parameter changes for just the affected commands.
 extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
 {
     if (sameSetup(config)) write(0xfe);
@@ -725,13 +725,12 @@ extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler*) {}
 
 extern int data_020f2270;
 extern "C" __attribute__((import_module("env"), import_name("host_model")))
-void host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
+unsigned host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
     const Nitro3DRenderConfig*, const Vector3fix*, int, int, unsigned*, unsigned);
 
 extern "C" void BeginModel(Nitro3DModel* model, Nitro3DRenderContext* context, int material, int mesh, int bind)
 {
     auto* out = gDrawing->words + gDrawing->length;
-    host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &upright,
+    gDrawing->length += host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &upright,
         data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length);
-    gDrawing->length += 1 + (*out >> 8);
 }

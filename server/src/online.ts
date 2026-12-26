@@ -405,7 +405,7 @@ export class Online {
           !this.sockets.has(g.hero) &&
           !readVitals(g.console) &&
           readVitals(g.console, true)?.battle === false &&
-          g.console.game.party_progress_current?.()
+          g.console.game.party_progress_current()
         );
       }) ||
       (host && !settled(group.host))

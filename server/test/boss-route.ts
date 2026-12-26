@@ -201,7 +201,7 @@ export function journey(
         if (!hero) throw Error("Missing imported Hero");
         const game = await Game.open(db, program, hero.id, save);
         // Long battles can complete correctly while the encoder would disconnect
-        // a real player. Check both browser paths on every committed tick.
+        // a real player. Compare tracked and full packets and play the models every tick.
         const viewers = comparePictures(program);
         const session: Session = {
           console: game.console,

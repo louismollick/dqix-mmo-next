@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "./art.ts";
 import { Writer } from "./bytes.ts";
-import { MODEL_CONFIG, MODEL_LIGHTS } from "./commands.ts";
 import { PALETTES } from "./ghost.ts";
 import { type Picture, REGIONS } from "./picture.ts";
 import { Decoder, decodeDrawing, Encoder } from "./stream.ts";
@@ -18,7 +17,6 @@ test("drawing deltas keep signed limits, repeated commands and fresh backgrounds
   const art = new ArtIndex(rom);
   const view: Picture = {
     drawing: new Uint32Array(),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
@@ -35,9 +33,9 @@ test("drawing deltas keep signed limits, repeated commands and fresh backgrounds
 
 test("reject oversized, truncated and invalid drawing changes", () => {
   expect(() => decode(0, 0xffffffff, 0)).toThrow("Oversized drawing changes");
-  expect(() => decode(0, 3, 0, 1)).toThrow("ends too early");
-  expect(() => decode(0, 2, 0, 1)).toThrow("drawing run");
-  expect(() => decode(0, 2, 0, 0x220)).toThrow("Truncated drawing command");
+  expect(() => decode(0, 3, 1)).toThrow("ends too early");
+  expect(() => decode(0, 2, 1)).toThrow("drawing run");
+  expect(() => decode(0, 2, 0x220)).toThrow("Truncated drawing command");
 });
 
 test("validate region spans before expanding a fill", () => {
@@ -65,18 +63,28 @@ test("oversized crowds fail before decoding actors", () => {
 
 test("Ghost uploads stay in their texture or palette area", () => {
   for (const end of [PALETTES, PALETTES + 6 * 0x4000]) {
-    const header = [0, 0, 1, 0, 0, end - 4 + 1];
-    expect(decode(...header, 1, 0, 4, 0, 0).ghosts[0]?.textures.get(end - 4)).toEqual(new Uint8Array(4));
-    expect(() => decode(...header, 2)).toThrow("Invalid Ghost texture span");
-    expect(() => decode(...header, 0xffffffff)).toThrow("Invalid Ghost texture span");
+    const header = [0, 0, 1, 0, end - 4 + 1];
+    expect(decode(...header, 4, 6, 0, 4, 0, 0).ghosts[0]?.textures[0]?.bytes).toEqual(new Uint8Array(4));
+    expect(() => decode(...header, 8)).toThrow("Invalid texture span");
+    expect(() => decode(...header, 0xffffffff)).toThrow("Invalid texture span");
   }
+});
+
+test("misaligned texture slices fail in the decoder before rendering", () => {
+  const read = (start: number, length: number, offset: number, size: number) =>
+    decode(0, 0, 1, 0, PALETTES + start + 1, length, 7, offset, size, 0, size, 0, 0);
+  expect(read(2, 4, 2, 8).ghosts[0]?.textures[0]?.offset).toBe(2);
+  expect(() => read(1, 4, 0, 8)).toThrow("Invalid texture range");
+  expect(() => read(0, 3, 0, 8)).toThrow("Invalid texture range");
+  expect(() => read(0, 4, 1, 8)).toThrow("Invalid texture range");
+  expect(() => read(0, 4, 0, 7)).toThrow("Invalid texture range");
 });
 
 test("literal pixels cannot enter through a texture, a tile, or a Ghost", () => {
   for (const region of [6, 7, 8, 9, 10, 11]) {
     expect(() => decode(region, 0, 1, 8, 1, 2, 3, 4, 0, 0, 0)).toThrow("Literal art");
   }
-  expect(() => decode(0, 0, 1, 0, 0, 1, 1, 8, 1, 2, 3, 4, 0)).toThrow("Literal art");
+  expect(() => decode(0, 0, 1, 0, 1, 4, 10, 8, 1, 2, 3, 4, 0)).toThrow("Literal art");
 });
 
 test("deltas preserve repeated matrices, bit 31 and earlier pictures", () => {
@@ -84,7 +92,6 @@ test("deltas preserve repeated matrices, bit 31 and earlier pictures", () => {
   const art = new ArtIndex(rom);
   const view: Picture = {
     drawing: new Uint32Array(),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
@@ -120,7 +127,6 @@ test("message letters scroll without shifting portraits or corrupting later draw
   const hero = [0x110, 2, 0x15];
   const view: Picture = {
     drawing: new Uint32Array(),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [], hero: [9, 12] },
     movie: null,
@@ -151,6 +157,7 @@ test("message letters scroll without shifting portraits or corrupting later draw
   expect(previous.drawing).toEqual(view.drawing);
   expect(previous.scene.hero).toEqual([0, 3]);
   view.scene.hero = [9, 12];
+  expect(() => decoder.decode(encoder.background(view))).toThrow("Invalid Hero range");
 });
 
 test("animated sprite pieces retain palette units, tint and both dimensions beside text", () => {
@@ -168,7 +175,6 @@ test("animated sprite pieces retain palette units, tint and both dimensions besi
   ));
   expect(drawing[30]).toBe(0x02000100);
   expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
-  expect(() => decodeDrawing(raw, 3, 7)).toThrow("splits a command");
 });
 
 test("window borders resize across updates without moving the following portrait", () => {
@@ -178,7 +184,6 @@ test("window borders resize across updates without moving the following portrait
   const raw = Uint32Array.of(0x16f9, -4096, 0, 252 << 12, 72 * 3166, 0x1234, 0, ...new Uint32Array(16), 0x15);
   const view: Picture = {
     drawing: raw,
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [], hero: [23, 24] },
     movie: null,
@@ -213,7 +218,6 @@ test("only opaque scene fades repeat the quad, even across an opacity change", (
   const decoder = new Decoder(new ArtReader(rom));
   const view: Picture = {
     drawing: Uint32Array.of(0x3f6, 0, 0x3210, 30, 0x15),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [], hero: [4, 5] },
     movie: null,
@@ -242,7 +246,6 @@ test("reject oversized browser drawings before sending, including fade and borde
   const rom = new Rom(() => new Uint8Array(512));
   const view: Picture = {
     drawing: new Uint32Array(2049 * 9),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
@@ -276,80 +279,12 @@ test("reject oversized browser drawings before sending, including fade and borde
   expect(() => encoder.background(view)).toThrow("Oversized drawing");
 });
 
-test("material pivots and matrix formats survive changes inside a Hero and a Ghost", () => {
-  const rom = new Rom(() => new Uint8Array(512));
-  const art = new ArtIndex(rom);
-  // A 4x2 texture shifted a quarter across and an eighth down. A quarter
-  // turn reverses direction between the centre and lower-left conventions.
-  // biome-ignore format: header, material size, scale, rotation and offset
-  const transform = (type: number, load: number) => [
-    0x9f8, (type << 4) | load, 0x20004, 4096, 4096, 4096, 4096, type === 1 ? 4096 << 16 : 4096, 1024, 512,
-  ];
-  // biome-ignore format: one matrix per row
-  const matrices = [
-    [0, -2048, 0, 0, 8192, 0, 0, 0, 0, 0, 0, 0, -65536, 147456, 0, 4096],
-    [4096, 0, 0, 0, 4096, 0, 0, 0, 0, -65536, -16384, 0],
-    [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 180224, -131072, 0, 4096],
-    [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 229376, 98304, 0, 4096],
-  ];
-  const camera = [
-    MODEL_CONFIG,
-    ...new Uint32Array(16),
-    0xc17,
-    ...new Uint32Array(12),
-    MODEL_LIGHTS,
-    ...new Uint32Array(12),
-    0xc19,
-    ...new Uint32Array(12),
-    0x31b,
-    0,
-    0,
-    0,
-    0x12a,
-    0,
-  ];
-  const setup = decodeDrawing(Uint32Array.from(camera)).drawing;
-  const memory = REGIONS.map(([, size]) => new Uint8Array(size));
-  const encoder = new Encoder(art);
-  const decoder = new Decoder(new ArtReader(rom));
-  for (const [type, matrix] of matrices.entries()) {
-    const drawing = Uint32Array.of(...camera, ...transform(type, 8), ...transform(type, 0));
-    const scene: Picture["scene"] = { map: "", place: 1, overlays: [], hero: [0, drawing.length] };
-    const model = {
-      drawing,
-      lists: new Map<number, Uint8Array>(),
-      textures: new Map<number, Uint8Array>(),
-    };
-    encoder.invalidateDrawing();
-    const packet = encoder.encode(
-      { ...model, scene, movie: null, memory, frame: 0, drawingNumber: -2 },
-      [],
-      0,
-      [model],
-    );
-    const frame = decoder.decode(packet);
-    const op = type === 1 ? 0xc17 : 0x1016;
-    // biome-ignore format: load, then multiply
-    const expected = Uint32Array.of(...setup,
-        0x110, 3, op, ...matrix, 0x110, 2,
-        0x110, 3, op + 2, ...matrix, 0x110, 2,
-      );
-    expect(frame.scene.hero).toEqual([0, expected.length]);
-    expect(frame.drawing).toEqual(expected);
-    expect(frame.ghosts[0]?.drawing).toEqual(expected);
-    expect(decodeDrawing(expected).drawing).toBe(expected);
+test("obsolete address, billboard and texture commands cannot enter the drawing", () => {
+  for (const header of [0x2f0, 0x7fa, 0x9f8]) {
+    const raw = new Uint32Array((header >>> 8) + 1);
+    raw[0] = header;
+    expect(() => decodeDrawing(raw)).toThrow("Invalid drawing command");
   }
-  expect(() => decodeDrawing(Uint32Array.from(transform(4, 8)))).toThrow("Invalid texture transform");
-  expect(() => decodeDrawing(Uint32Array.from(transform(0, 8).slice(0, -1)))).toThrow(
-    "Invalid drawing command",
-  );
-});
-
-test("texture scale rounds down before wrapping even beyond double precision", () => {
-  const max = 0x7fffffff;
-  const raw = Uint32Array.of(0x9f8, 0x1e, 0x20004, max, 4096, -max, 4096, 4096 << 16, 0, 0);
-  // -(2^31 - 1)^2 is one below a multiple of 4096.
-  expect(decodeDrawing(raw).drawing[3]).toBe(0xfffff);
 });
 
 test("NPC pieces mirror inside the whole frame and preserve the next operation", () => {
@@ -380,4 +315,40 @@ test("NPC pieces mirror inside the whole frame and preserve the next operation",
     expect([...drawing.slice(35)]).toEqual([0x41, 0x112, 1, 0x150, 1]);
     expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
   }
+});
+
+test("an unknown tile holds only that tile through repeated frames and catches up when named", () => {
+  const rom = new Rom(() => new Uint8Array(512));
+  const memory = REGIONS.map(([, size]) => new Uint8Array(size));
+  const picture: Picture = {
+    memory,
+    drawing: new Uint32Array(),
+    scene: { place: 1, map: "", overlays: [] },
+    movie: null,
+  };
+  const address = 0x06000000;
+  const tiles = memory[REGIONS.findIndex(([start]) => start === address)];
+  if (!tiles) throw Error("No background");
+  let missed = 0;
+  const encoder = new Encoder(new ArtIndex(rom), () => missed++);
+  const decoder = new Decoder(new ArtReader(rom));
+  const shown = new Uint8Array(96);
+  const draw = () => {
+    for (const change of decoder.decode(encoder.background(picture)).memory)
+      shown.set(change.data, change.address - address);
+  };
+  tiles.fill(1, 0, 96);
+  draw();
+  tiles[35] = 77;
+  for (let i = 2; i < 7; i++) {
+    tiles.fill(i, 0, 32);
+    tiles.fill(i + 1, 64, 96);
+    draw();
+    expect([shown[0], shown[35], shown[64]]).toEqual([i, 1, i + 1]);
+  }
+  expect(missed).toBe(5);
+  tiles.fill(9, 32, 64);
+  draw();
+  expect(shown).toEqual(tiles.slice(0, 96));
+  expect(missed).toBe(5);
 });

@@ -160,7 +160,8 @@ async function compile(): Promise<Map<string, string>> {
       }
     }
   };
-  await Promise.all(Array.from({ length: cpus().length }, worker));
+  const jobs = Number(process.env.JOBS) || cpus().length;
+  await Promise.all(Array.from({ length: jobs }, worker));
   if (failed.length) {
     writeFileSync(join(OUT, "failed.txt"), failed.sort().join("\n\n"));
     console.log(`${failed.length} files don't compile: ${relative(process.cwd(), join(OUT, "failed.txt"))}`);
@@ -437,7 +438,10 @@ function link(objects: Map<string, string>, config: ModuleConfig[]) {
     { encoding: "utf8" },
   );
   if (optimized.status !== 0) throw new Error(optimized.stderr.slice(0, 3000));
-  writeFileSync(join(OUT, "game.json"), JSON.stringify({ fixups, functions: functions.map((f) => f.name) }));
+  writeFileSync(
+    join(OUT, "game.json"),
+    JSON.stringify({ fixups, ...(DEBUG && { functions: functions.map((f) => f.name) }) }),
+  );
   console.log(`linked ${relative(process.cwd(), wasm)}: ${(readFileSync(wasm).length / 1e6).toFixed(1)} MB`);
 }
 

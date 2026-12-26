@@ -71,10 +71,8 @@ export function hasQuickSave(save: Uint8Array): boolean {
 }
 
 /**
- * Slot 0 holds an adventure log (a church save). Not yet in the prologue,
- * where a Hero's only save is the auto-save's quick save (engine/runtime/
- * autosave.c). A Visit needs one: it boots the Quester's Rest, far beyond
- * the prologue's story.
+ * A Visit starts at the Quester's Rest and needs a church save in slot 0.
+ * A Hero still in the prologue may have only an automatic Quick Save.
  */
 export function hasAdventureLog(save: Uint8Array): boolean {
   return save.length === SAVE_SIZE && save[EXISTS] === 1 && sealed(save, 0);
@@ -117,8 +115,7 @@ export interface HeroSummary {
 }
 
 /** The Hero of the slot the title resumes, or null when there is none. */
-export function summarize(save: Uint8Array): HeroSummary | null {
-  const o = resumeSlot(save);
+export function summarize(save: Uint8Array, o = resumeSlot(save)): HeroSummary | null {
   if (o === null) return null;
   const v = view(save);
   // The Hero is the first character after those waiting at Patty's.

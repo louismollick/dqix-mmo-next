@@ -4,16 +4,16 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
-import { expandedScene } from "@dqix/wire/commands";
 import { ModelDrawing } from "@dqix/wire/model/reference";
-import { Decoder, decodeDrawing, Encoder, type Update } from "@dqix/wire/stream";
+import { Decoder, Encoder, type Update } from "@dqix/wire/stream";
+import { type Binding, TextureReader, type Textures } from "@dqix/wire/textures";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";
 import { hasQuickSave, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
 import { newDirectory } from "./library.ts";
 import { bootTime, referenceMovie } from "./replay.ts";
-import { inlineScenery, normalizeSetup } from "./scenery.ts";
+import { inlineScenery, type ReferencePicture } from "./scenery.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const windowSize = 360;
@@ -21,7 +21,7 @@ const windowSize = 360;
 // Reading the current bone temporarily replaces the projection with identity
 // and restores it without drawing. Match only whole commands at a boundary.
 const trackingRead = [0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2];
-export function withoutTrackingReads(picture: Update): Update {
+export function withoutTrackingReads(picture: ReferencePicture): ReferencePicture {
   const { drawing, scene } = picture;
   let out: Uint32Array | undefined;
   let to = 0,
@@ -50,6 +50,98 @@ export function withoutTrackingReads(picture: Update): Update {
   };
 }
 
+function changedRuns(
+  rows: Update["memory"],
+  base: number,
+  now: Uint8Array<ArrayBuffer>,
+  previous: Uint8Array,
+) {
+  let start = -1,
+    end = -1;
+  const emit = () => {
+    if (start >= 0) rows.push({ address: base + start, data: now.subarray(start, end) });
+  };
+  const a = new Uint32Array(now.buffer, now.byteOffset, now.length / 4),
+    b = new Uint32Array(previous.buffer, previous.byteOffset, previous.length / 4);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const at = (i * 4) & ~31;
+    if (start < 0 || at > end + 32) {
+      emit();
+      start = at;
+    }
+    end = at + 32;
+    i |= 7;
+  }
+  emit();
+}
+
+// A new letter can own exactly the old dots. The original hashes record
+// pixel changes only. Reconstruct their runs from the decoded bytes,
+// including the unchanged tile between two adjacent runs.
+function pixelChanges() {
+  const tiles = new Map<number, Uint8Array>();
+  return (memory: Update["memory"]) => {
+    const rows: Update["memory"] = [];
+    for (const row of memory) {
+      const { address, data } = row;
+      if (address < 0x06000000 || address >= 0x06800000) {
+        rows.push(row);
+        continue;
+      }
+      const page = address & ~0xfffff;
+      let previous = tiles.get(page);
+      if (!previous) {
+        previous = new Uint8Array(0x80000);
+        tiles.set(page, previous);
+      }
+      const saved = previous.subarray(address - page, address - page + data.length);
+      changedRuns(rows, address, data, saved);
+      saved.set(data);
+    }
+    return rows;
+  };
+}
+
+// The golden hashes include every transfer, even to a bank that no
+// material currently uses. Expand the named sources, then reproduce the
+// original 32-byte runs, coalescing runs one piece apart.
+function bankChanges(program: Program) {
+  const reader = new TextureReader(new ArtReader(program.rom));
+  const base = 0x06800000;
+  const previous = new Uint8Array(0xa4000);
+  const palettes = new Uint8Array(0x24000);
+  let last: Textures | undefined;
+  let previousNames: readonly Binding[] | undefined;
+  return (c: Console, { textures, memory }: Update) => {
+    const changed = memory.filter((m) => m.address >= base && m.address < base + previous.length);
+    const names = c.textures.bindings();
+    if (last === textures && previousNames === names && !changed.length) return memory;
+    previousNames = names;
+    last = textures;
+    if (
+      textures.length !== names.length ||
+      textures.some(({ bytes, glyphs, ...name }, i) => !Bun.deepEquals(name, names[i]))
+    )
+      throw Error("Different texture bindings");
+    const now = new Uint8Array(previous.length);
+    for (const { address, data } of changed) palettes.set(data, address - base - 0x80000);
+    now.set(palettes, 0x80000);
+    // Only inactive banks need names from the checkpoint. Prefer exactly
+    // what the browser received for every source used on screen.
+    const decoded = new Map(textures.map((t) => [t.name, t.bytes]));
+    for (const ref of c.textures.physical) {
+      const bytes = decoded.get(ref.name) ?? reader.resolve(ref).bytes;
+      now.set(bytes.subarray(ref.offset, ref.offset + ref.end - ref.start), ref.start);
+    }
+    const rows = memory.filter((m) => m.address < base);
+    changedRuns(rows, base, now, previous);
+    previous.set(now);
+    rows.push(...memory.filter((m) => m.address >= base + previous.length));
+    return rows;
+  };
+}
+
 export function comparePictures(program: Program) {
   let misses = 0;
   const missing = () => {
@@ -58,8 +150,8 @@ export function comparePictures(program: Program) {
   const complete = new Encoder(program.art, missing),
     tracked = new Encoder(program.art, missing);
   const reference = new ModelDrawing();
-  const normal = new Decoder(new ArtReader(program.rom)),
-    browser = new Decoder(new ArtReader(program.rom));
+  const expandBanks = bankChanges(program);
+  const browser = new Decoder(new ArtReader(program.rom));
   return {
     get misses() {
       return misses;
@@ -75,17 +167,13 @@ export function comparePictures(program: Program) {
         const { video, ...full } = shown;
         const raw = complete.encode(full, c.sound.messages, frame);
         const packet = tracked.encode(shown, c.sound.messages, frame);
-        const legacy = normal.decode(raw);
+        if (!Bun.deepEquals(raw, packet)) throw Error(`Encoded pictures differ at tick ${frame}`);
         const current = browser.decode(packet);
-        if (!Bun.deepEquals(legacy, current)) throw Error(`Decoded pictures differ at tick ${frame}`);
-        const words = reference.expand(legacy);
-        const { drawing, commands } = decodeDrawing(words.drawing);
         return {
-          ...legacy,
-          drawing,
-          lists: words.lists,
+          ...current,
+          ...reference.expand(current),
+          memory: expandBanks(c, current),
           models: new Map(),
-          scene: expandedScene(words.scene, commands),
         };
       } catch (error) {
         throw new Error(`Picture at server tick ${frame}`, { cause: error });
@@ -113,19 +201,20 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   match(digest(save));
   const viewers = comparePictures(program);
   const kept = new Map<number, Uint8Array>();
+  const pixels = pixelChanges();
   const start = c.state();
   function tick(input: Input) {
     frame++;
     c.frame(input);
-    const legacy = withoutTrackingReads(normalizeSetup(inlineScenery(viewers.check(c, frame), kept)));
+    const legacy = withoutTrackingReads(inlineScenery(viewers.check(c, frame), kept));
     const state = 0x020f33d8;
     const player = c.view.getUint32(state + 8, true);
-    // The decoders can share a bug. Also compare what they produced with
-    // the previous release, independent of how the stream was compressed.
+    // Compare decoded content with the frozen build independently of packet encoding.
     const hash = createHash("sha256")
       .update(JSON.stringify([legacy.scene, legacy.movie, legacy.sound]))
       .update(legacy.drawing);
-    for (const { address, data } of legacy.memory) hash.update(`m${address}:${data.length}:`).update(data);
+    for (const { address, data } of pixels(legacy.memory))
+      hash.update(`m${address}:${data.length}:`).update(data);
     for (const [address, data] of legacy.lists) hash.update(`l${address}:${data.length}:`).update(data);
     hash
       .update(c.memory.subarray(state + 0x5cb0, state + 0x5cc0))
@@ -140,8 +229,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
     for (const input of inputs) tick(input);
     const portable = c.portable(save);
     match(portable ? digest(portable) : "busy");
-    // Fresh decoders are not needed. Keep both viewers through the restore
-    // and invalidate their drawing counters, just as on a session change.
+    // Keep the connection through a restore. Both encoders must resend the drawing.
     c.restore(start);
     viewers.restore();
     // Field control returns before the game accepts the first menu key.
@@ -214,6 +302,7 @@ if (import.meta.main) {
       const result = scenario(program, readFileSync(join(dir, name)), controls, expected);
       if (!expected) writeFileSync(path, `${result.rows.join("\n")}\n`, { mode: 0o600, flag: "wx" });
       misses += result.misses;
+      if (misses || program.missingArt) throw Error("Missing art");
       ticks += controls.length + 120;
     } catch (error) {
       throw new Error(`Original frame ${at}`, { cause: error });

@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "Resource/FontBankLoader.h"
 #include "GameState/GameState.h"
@@ -302,12 +303,14 @@ extern "C" ARM void UpdateProfileMenuLoad_ov012_021863fc(Struct_ov012_021863fc_2
             void* paletteBuffer = profileMenu->pCharacterData_137c_;
             memcpy(paletteBuffer, &dimColor, sizeof(dimColor));
             CleanInvalidateCacheRange((const void*)(paletteBuffer), sizeof(dimColor));
+            host_window_tint(paletteBuffer, dimColor);
             LoadToMainBGStandardPalette(paletteBuffer, 4, sizeof(dimColor));
             CleanCacheRange(paletteBuffer, sizeof(dimColor));
             unsigned short darkColor = 0x1ce7;
             void* darkPaletteBuffer = profileMenu->pCharacterData_137c_;
             memcpy(darkPaletteBuffer, &darkColor, sizeof(darkColor));
             CleanInvalidateCacheRange((const void*)(darkPaletteBuffer), sizeof(darkColor));
+            host_window_tint(darkPaletteBuffer, darkColor);
             LoadToMainBGStandardPalette(darkPaletteBuffer, 8, sizeof(darkColor));
             CleanCacheRange(darkPaletteBuffer, sizeof(darkColor));
             return;

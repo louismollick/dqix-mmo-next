@@ -1,7 +1,7 @@
 /**
  * What stands in for the DS: a clock that only runs while the game waits, the
- * interrupts that end a wait, and the calls out to the server (all of them
- * are listed here).
+ * interrupts that end a wait, and shared calls out to the server.
+ * Model and sound imports live with their callers.
  */
 #pragma once
 
@@ -108,13 +108,19 @@ extern "C"
     __attribute__((import_module("env"), import_name("host_glyph"))) void host_glyph(void* dst, const void* glyph, int font, int style);
     /** A module's code and data land in memory: the server puts its function pointers right. */
     __attribute__((import_module("env"), import_name("host_module_loaded"))) void host_module_loaded(int overlayId);
-    /** Prints a line on the server, for debugging. */
-    __attribute__((import_module("env"), import_name("host_log"))) void host_log(const char* text, int a = 0, int b = 0);
     /** The game stopped for good. */
     __attribute__((import_module("env"), import_name("host_halt"), noreturn)) void host_halt(int reason);
 
     /** The save chip's 64 KB. */
     extern unsigned char gSaveMemory[0x10000];
+}
+
+// Pulse and fade colours are additive tints of the window's black ink.
+// Only the drawing routines call this, never the generic upload path.
+inline void host_window_tint(void* slot, unsigned short colour)
+{
+    host_canvas_palette(slot, 1);
+    host_tint(slot, slot, 2, colour);
 }
 
 extern "C" __attribute__((import_module("env"), import_name("host_party"))) int host_party(void* records);

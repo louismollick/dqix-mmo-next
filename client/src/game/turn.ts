@@ -56,7 +56,7 @@ function rotate(update: Update, hero: NonNullable<ReturnType<typeof model>>, ang
       raw.set([cos, 0, -sin, 0, 4096, 0, sin, 0, cos], i + 1);
     i += 1 + (header >>> 8);
   }
-  return { drawing, lists: update.lists, models: update.models };
+  return { drawing, models: update.models };
 }
 
 /** Begin turning on a D-pad edge. Never extrapolate travel, even on a

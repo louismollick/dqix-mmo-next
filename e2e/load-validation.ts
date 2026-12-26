@@ -1,18 +1,10 @@
 import { Geometry } from "../client/src/render/geometry.ts";
 import { ArtReader } from "../packages/wire/src/art.ts";
-import {
-  BITS,
-  COLOURS,
-  formatOf,
-  heightOf,
-  PALETTES,
-  texturePaletteSlots,
-  textureSlots,
-  widthOf,
-} from "../packages/wire/src/ghost.ts";
+import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "../packages/wire/src/ghost.ts";
 import type { ClientMessage } from "../packages/wire/src/messages.ts";
 import { type Drawing, ModelResources } from "../packages/wire/src/model/drawing.ts";
 import { Decoder, type DisplayGhost, decodeDrawing } from "../packages/wire/src/stream.ts";
+import { TextureReader, textureBytes } from "../packages/wire/src/textures.ts";
 import { BUTTONS, type Program } from "../server/src/console.ts";
 import type { Game } from "../server/src/game.ts";
 import type { Socket } from "../server/src/main.ts";
@@ -51,21 +43,12 @@ export function appearance(picture: Drawing, texture: (key: number, size: number
 export function localLook({ console: c, frame }: Game, picture = shownBy(c, frame)) {
   const { scene, drawing } = picture;
   if (!scene.hero) return;
-  const control = c.memory.subarray(0x04000240, 0x04000247);
-  const dots = textureSlots(control),
-    colours = texturePaletteSlots(control);
-  const read = (at: number, size: number) => c.memory.subarray(at, at + size);
   const hero = decodeDrawing(drawing.subarray(...scene.hero)).drawing;
-  const models = new ModelResources(new ArtReader(c.models.program.rom)).resolve(hero);
-  return appearance({ drawing: hero, models, lists: new Map() }, (key, size) => {
-    const palette = key >= PALETTES;
-    const span = palette ? 0x4000 : 0x20000;
-    const offset = palette ? key - PALETTES : key;
-    const bank = (palette ? colours : dots)[Math.floor(offset / span)];
-    if (bank === undefined || bank < 0 || (offset % span) + size > span)
-      throw Error("Unsupported fixture texture");
-    return read(0x06800000 + bank + (offset % span), size);
-  });
+  const reader = new ArtReader(c.models.program.rom);
+  const models = new ModelResources(reader).resolve(hero);
+  const textures = new TextureReader(reader);
+  const local = c.textures.bindings().map((s) => textures.resolve(s));
+  return appearance({ drawing: hero, models }, (key, size) => textureBytes(local, key, size));
 }
 
 export function checkActors(
@@ -79,7 +62,7 @@ export function checkActors(
     const model = ghosts[i];
     if (!model || seen.has(id) || !expected.has(id)) throw Error("Duplicate or unauthorized actor");
     seen.add(id);
-    const look = appearance(model, (key) => model.textures.get(key));
+    const look = appearance(model, (key, size) => textureBytes(model.textures, key, size));
     if (look !== expected.get(id)) throw Error(`Wrong appearance at slot ${i}`);
   }
 }

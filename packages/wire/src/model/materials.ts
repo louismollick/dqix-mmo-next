@@ -1,5 +1,4 @@
 import { latin1, view } from "@dqix/rom/rom";
-import { writeTextureMatrix } from "../commands.ts";
 import type { ModelRecord } from "../model.ts";
 import { get, key } from "./joints.ts";
 
@@ -15,24 +14,73 @@ export function name(d: DataView, p: number) {
 
 export function textureSet(data: Uint8Array) {
   const d = view(data);
-  function entries(at: number) {
+  function entries<T>(at: number, read: (q: number) => T) {
     const table = at + d.getUint16(at + 6, true);
     let p = table + d.getUint16(table + 2, true);
     return new Map(
       dictionary(d, at, (q) => {
         const id = name(d, p);
         p += 16;
-        return [id, d.getUint32(q, true)] as const;
+        return [id, read(q)] as const;
       }),
     );
   }
   return {
-    images: entries(d.getUint16(14, true)),
-    palettes: entries(d.getUint32(52, true)),
+    images: entries(d.getUint16(14, true), (q) => {
+      const dimensions = d.getUint32(q + 4, true);
+      return {
+        params: d.getUint32(q, true),
+        size: (dimensions & 2047) | (((dimensions >>> 11) & 2047) << 16),
+      };
+    }),
+    palettes: entries(d.getUint32(52, true), (q) => d.getUint32(q, true)),
     imageBase: d.getUint16(8, true),
     compressedBase: d.getUint16(24, true),
     paletteBase: d.getUint16(44, true),
   };
+}
+
+// Fixed-point products round down before wrapping to a signed register.
+// Large scale factors can exceed the exact integer range of a JS number.
+function product(a: number, b: number) {
+  const x = a * b;
+  if (Math.abs(x) <= Number.MAX_SAFE_INTEGER) return Math.floor(x / 4096) | 0;
+  return Number(BigInt.asIntN(32, (BigInt(a) * BigInt(b)) >> 12n));
+}
+
+function writeTextureMatrix(raw: Uint32Array, out: Int32Array) {
+  const flags = raw[0] ?? 0;
+  const size = raw[1] ?? 0;
+  const w = size & 65535,
+    h = size >>> 16;
+  const u = (raw[2] ?? 0) | 0,
+    v = (raw[3] ?? 0) | 0;
+  const sx = (raw[4] ?? 0) | 0,
+    sy = (raw[5] ?? 0) | 0;
+  const rotation = raw[6] ?? 0;
+  const sin = (rotation << 16) >> 16,
+    cos = rotation >> 16;
+  const x = (raw[7] ?? 0) | 0,
+    y = (raw[8] ?? 0) | 0;
+
+  out[15] = 4096;
+  const a = product(sx, cos),
+    b = product(sy, sin);
+  const c = product(sx, sin),
+    d = product(sy, cos);
+  // Lower-left pivot. Round the rotated offset before applying scale.
+  const dx = Math.floor((x * cos + y * sin) / 4096);
+  const dy = flags & 2 ? -y | 0 : Math.floor((x * sin - y * cos) / 4096);
+  const tx = Math.imul(w * 16, c - product(sx, dx));
+  const ty = Math.imul(h * 16, 4096 - d - product(sy, dy));
+
+  // Aspect correction uses a rounded ratio and a 32-bit product.
+  out[0] = product(a, u);
+  out[1] = product(Math.imul(b, Math.round((h * 4096) / w)) >> 12, u);
+  out[4] = product(Math.imul(-c, Math.round((w * 4096) / h)) >> 12, v);
+  out[5] = product(d, v);
+  out[12] = product(tx, u);
+  out[13] = product(ty, v);
 }
 
 type Defaults = Pick<ModelRecord, "diffuse" | "specular" | "polygon">;
@@ -50,7 +98,7 @@ export class Material {
   /** Same 4x4 fixed-point texture transform as the draw list, without encoding it. */
   get textureMatrix() {
     if (!this.transform) return undefined;
-    writeTextureMatrix(this.uv, 0, this.#matrix.fill(0), 0, 4);
+    writeTextureMatrix(this.uv, this.#matrix.fill(0));
     return this.#matrix;
   }
 
@@ -65,7 +113,7 @@ export class Material {
   }
 }
 
-export function material(d: DataView, at: number, type: number) {
+export function material(d: DataView, at: number) {
   const w = (p: number) => d.getUint32(at + p, true),
     h = (p: number) => d.getUint16(at + p, true);
   const flags = h(30),
@@ -77,7 +125,7 @@ export function material(d: DataView, at: number, type: number) {
     return v;
   };
   const uv = Uint32Array.of(
-    (type << 4) | 8 | ((flags >> 1) & 7),
+    0x38 | ((flags >> 1) & 7),
     w(32),
     w(36),
     w(40),
@@ -95,7 +143,7 @@ export function material(d: DataView, at: number, type: number) {
     texture: w(20),
     palette: h(28),
     diffuseMask: (flags & 64 ? 65535 : 32768) | (flags & 128 ? 0xffff0000 : 0),
-    specularMask: (flags & 256 ? 65535 : 32768) | (flags & 512 ? 0xffff0000 : 0),
+    specularMask: (flags & 512 ? 65535 : 32768) | (flags & 1024 ? 0xffff0000 : 0),
     transform,
     uv,
   };
@@ -166,8 +214,9 @@ export function materialClip(data: Uint8Array) {
         const image = set.images.get(k.image),
           palette = k.palette && set.palettes.get(k.palette);
         if (image !== undefined) {
-          const base = ((image >>> 26) & 7) === 5 ? set.compressedBase : set.imageBase;
-          m.texture = (m.texture & 0xc00f0000) | (image + base);
+          const base = ((image.params >>> 26) & 7) === 5 ? set.compressedBase : set.imageBase;
+          m.texture = (m.texture & 0xc00f0000) | (image.params + base);
+          m.uv[1] = image.size;
         }
         if (typeof palette === "number")
           m.palette = ((palette & 65535) + set.paletteBase) >>> (((m.texture >>> 26) & 7) === 2 ? 0 : 1);
@@ -202,14 +251,4 @@ export function materialClip(data: Uint8Array) {
     };
   });
   return { frames: h(4), tracks };
-}
-
-export function visibilityClip(data: Uint8Array) {
-  const d = view(data),
-    frames = d.getUint16(4, true),
-    count = d.getUint16(6, true);
-  return (i: number, time: number) => {
-    const bit = i + count * Math.max(0, Math.min(frames - 1, time >> 12));
-    return !!(d.getUint8(12 + (bit >> 3)) & (1 << (bit & 7)));
-  };
 }

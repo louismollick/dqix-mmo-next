@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { ArtIndex, ArtReader } from "@dqix/wire/art";
-import { Reader, Writer } from "@dqix/wire/bytes";
+import { ArtReader } from "@dqix/wire/art";
+import { Reader } from "@dqix/wire/bytes";
 import { decodeDrawing } from "@dqix/wire/stream";
+import { TextureReader, textureBytes } from "@dqix/wire/textures";
 import { BUTTONS, Console, type Language, loadProgram } from "./console.ts";
 import { shownBy } from "./picture.ts";
 
@@ -20,8 +21,9 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
     const program = loadProgram(DQIX_ROM);
     const save = readFileSync(DQIX_BASE_SAVE);
     const bootTime = 1760000000;
-    const index = new ArtIndex(program.rom);
+
     const art = new ArtReader(program.rom);
+    const reader = new TextureReader(art);
     // Compare each layer in display order with the geometry captured before
     // the browser took over drawing letters and window frames.
     const hash = createHash("sha256");
@@ -46,7 +48,12 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       expect(resumed.view.getUint16(0x027ffce4, true)).toBe(0x0401);
       resumed.restore(game.state());
       // The text box itself draws even when the queued glyph uploads never run.
-      const glyphs = () => resumed.memory.slice(0x06810000, 0x06811000);
+      const glyphs = () =>
+        textureBytes(
+          resumed.textures.physical.map((set) => reader.resolve(set)),
+          0x10000,
+          0x1000,
+        );
       for (let frame = 1800; frame < 1945; frame++) resumed.frame({ buttons: frame < 1806 ? BUTTONS.a : 0 });
       sample(resumed);
       const first = glyphs();
@@ -54,20 +61,16 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       for (let i = 0; i < first.length; i += 128) {
         const glyph = first.subarray(i, i + 128);
         if (!glyph.some(Boolean)) continue;
-        const address = 0x06810000 + i;
-        const [origin] = resumed.origins.overlapping(address, address + 128);
-        expect(origin?.archive).toBeLessThan(0);
-        const packet = new Writer();
-        index.upload(
-          packet,
-          new Uint32Array(glyph.buffer, glyph.byteOffset, 32),
-          address,
-          resumed.origins.ranges,
-        );
-        const ref = new Reader(packet.bytes);
+        const set = resumed.textures.physical.find((s) => s.start === 0x10000 + i);
+        if (!set) throw Error("Missing message glyph");
+        const packet = Buffer.from(set.name, "base64");
+        const ref = new Reader(packet);
         expect(ref.number()).toBe(128 * 2 + 1);
         expect(program.rom.paths.get("data/pack_lv5/fi_me.bin")).toBe(ref.number());
-        expect(art.read(new Reader(packet.bytes), 128)).toEqual(glyph);
+        const texture = reader.resolve(set);
+        expect(texture.glyphs).toHaveLength(1);
+        expect(texture.glyphs[0]?.offset).toBe(0);
+        expect(art.read(new Reader(packet), 128)).toEqual(glyph.slice());
         checked++;
       }
       expect(checked).toBeGreaterThan(0);

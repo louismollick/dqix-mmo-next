@@ -1,5 +1,5 @@
 @import "tailwindcss";
-/* The game's HD text fonts (engine/fonts/README.txt): Merriweather for messages, Nunito for menus. */
+/* Use Merriweather for messages and Nunito for menus. */
 @import "@fontsource-variable/merriweather";
 @import "@fontsource-variable/nunito";
 /* Pixel letters for our logo (the landing page). */

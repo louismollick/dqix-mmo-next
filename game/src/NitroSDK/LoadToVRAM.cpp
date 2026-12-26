@@ -335,6 +335,25 @@ void MemoryMapTextureImage()
     data_0211125c.textureImageFirstMapRegionSize_278_ = thirdBlockLookup[banks].entry << 12;
 }
 
+extern "C" __attribute__((import_module("env"), import_name("host_texture")))
+void host_texture(const void* src, unsigned dst, unsigned length);
+unsigned RecordWordDMA(int channel, unsigned src, unsigned dst, unsigned length);
+
+// Retain transfer ordering and channel state. Record the source while
+// staging still owns it, without filling a second copy of the texture.
+static void texture(const void* src, unsigned dst, unsigned length, bool split = false)
+{
+    int channel = data_020f2270;
+    if (channel == -1 || (split && length <= 48))
+        length = (length + 3) & ~3;
+    else
+    {
+        if (!split && length) AwaitDMACompletion(channel);
+        length = RecordWordDMA(channel, (unsigned)src, dst, length);
+    }
+    if (length) host_texture(src, dst, length);
+}
+
 void LoadToTextureImage(const void* data, unsigned int offset, unsigned int length)
 {
     unsigned int secondBlockStart = data_0211125c.textureImageSecondMapAddress_274_;
@@ -354,12 +373,12 @@ void LoadToTextureImage(const void* data, unsigned int offset, unsigned int leng
         firstBlockWriteAddr = data_0211125c.textureImageFirstMapAddress_260_ + offset;
         unsigned int firstWriteSize = data_0211125c.textureImageFirstMapRegionSize_278_ - offset;
         
-        copy32(data, firstBlockWriteAddr, firstWriteSize);
-        upload((const char*)data + firstWriteSize, secondBlockStart, length - firstWriteSize);
+        texture(data, firstBlockWriteAddr, firstWriteSize, true);
+        texture((const char*)data + firstWriteSize, secondBlockStart, length - firstWriteSize);
         return;
     }
 
-    upload(data, firstBlockWriteAddr, length);
+    texture(data, firstBlockWriteAddr, length);
 }
 
 void MemoryUnmapTextureImage()
@@ -383,7 +402,7 @@ void MemoryMapTexturePalette()
 void LoadToTexturePalette(const void* data, unsigned int offset, unsigned int length)
 {
     unsigned int writeAddr = data_0211125c.texturePaletteMapAddress_264_ + offset;
-    upload(data, writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void MemoryUnmapTexturePalette()
@@ -421,13 +440,13 @@ void MemoryMapClearTexture()
 void LoadClearImage(const void* data, unsigned int length)
 {
     unsigned int writeAddr = data_0211125c.clearTextureMapAddress_26c_;
-    upload(data, writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void LoadClearDepthBuffer(const void* data, unsigned int length)
 {
     unsigned int writeAddr = data_0211125c.clearTextureMapAddress_26c_ + 0x20000;
-    upload(data, writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void MemoryUnmapClearTexture()

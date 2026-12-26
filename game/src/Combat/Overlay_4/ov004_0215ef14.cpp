@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "std_library_functions.h"
@@ -654,6 +655,7 @@ extern "C" ARM int OpenAttributesScreen_ov004_0215f770(void* menu) {
     FindMenuObject_ov004_0215e47c(menu, 9)->flags_c_ |= 0x80;
     paletteColor = 0x18c6;
     CleanInvalidateCacheRange((const void*)(&paletteColor), 2);
+    host_menu_ink(&paletteColor, 3);
     LoadToSubBGStandardPalette(&paletteColor, 2, 2);
     CleanCacheRange(&paletteColor, 2);
 

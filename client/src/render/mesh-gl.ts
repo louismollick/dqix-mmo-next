@@ -1,3 +1,4 @@
+import { Kept } from "@dqix/wire/kept";
 import type { Gl, Program } from "./gl.ts";
 import type { Mesh, MeshDraw } from "./mesh.ts";
 import { NO_CORNER } from "./mesh.ts";
@@ -131,6 +132,7 @@ void main() {
 
 type BufferSet = {
   array: WebGLVertexArrayObject | null;
+  buffer: WebGLBuffer | null;
   count: number;
   wire?: { count: number; indices: WebGLBuffer | null };
 };
@@ -189,7 +191,7 @@ function upload(gl: Gl, mesh: Mesh): BufferSet {
     gl.enableVertexAttribArray(i);
     gl.vertexAttribIPointer(i, 4, i === 4 ? gl.INT : gl.SHORT, STRIDE, i * 8);
   }
-  return { array, count };
+  return { array, buffer, count };
 }
 
 // The two triangles of a quad share a diagonal which is never a wire.
@@ -210,7 +212,17 @@ function wireframe(gl: Gl, { corners }: Mesh) {
 }
 
 export class MeshBuffers {
-  private readonly cache = new WeakMap<Mesh, BufferSet>();
+  // Reserve two possible wire indices per vertex. A floor also caps the
+  // number of VAOs for tiny props at 1024.
+  private readonly cache = new Kept<Mesh, BufferSet>(
+    4 << 20,
+    ({ count }) => Math.max(4096, count * (STRIDE + 8)),
+    ({ array, buffer, wire }) => {
+      this.gl.deleteVertexArray(array);
+      this.gl.deleteBuffer(buffer);
+      if (wire) this.gl.deleteBuffer(wire.indices);
+    },
+  );
   private lights?: Int32Array;
   private shine?: Int32Array;
   private viewport?: MeshDraw["viewport"];
@@ -221,11 +233,8 @@ export class MeshBuffers {
 
   bind(draw: MeshDraw, textured: boolean, lines: boolean) {
     const { gl } = this;
-    let gpu = this.cache.get(draw.mesh);
-    if (!gpu) {
-      gpu = upload(gl, draw.mesh);
-      this.cache.set(draw.mesh, gpu);
-    } else gl.bindVertexArray(gpu.array);
+    const gpu = this.cache.get(draw.mesh, () => upload(gl, draw.mesh));
+    gl.bindVertexArray(gpu.array);
     const { at } = this.program;
     gl.uniform4iv(at("joints"), draw.matrices);
     gl.uniform4iv(at("inherited"), draw.inherited);

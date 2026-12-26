@@ -8,7 +8,7 @@
 import { MODEL } from "@dqix/wire/model";
 import type { Drawing, ModelDraw } from "@dqix/wire/model/drawing";
 import { ModelPlayer } from "@dqix/wire/model/player";
-import { DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
+import { MODEL_BOUNDS } from "@dqix/wire/picture";
 import {
   JOINT_WORDS,
   type Mesh,
@@ -138,7 +138,7 @@ export class Geometry {
   private isViewportNew = true;
   private readonly primitive = new Primitive((a, b, c, d) => this.polygon(a, b, c, d));
 
-  run({ drawing, lists, models }: Drawing): Polygons {
+  run({ drawing, models }: Drawing): Polygons {
     this.polygons.clear();
     this.isViewportNew = true;
     for (let i = 0; i < drawing.length; ) {
@@ -149,9 +149,6 @@ export class Geometry {
         this.resources = model.resources;
         this.player.draw(model.record, this.drawPart, this.bind);
         this.isClipOld = true;
-      } else if ((word & 0xff) === DRAW_FROM_MEMORY) {
-        const list = lists.get(drawing[i + 1] ?? 0);
-        if (list) this.drawMesh(meshOf(list));
       } else this.command(word & 0xff, drawing, i + 1);
       i += 1 + (word >>> 8);
     }

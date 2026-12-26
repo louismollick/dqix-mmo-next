@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { meshModel } from "../client/test/mesh-model.ts";
 import { PALETTES } from "../packages/wire/src/ghost.ts";
-import { DRAW_FROM_MEMORY } from "../packages/wire/src/picture.ts";
+import { textureBytes } from "../packages/wire/src/textures.ts";
 import { Commits, probe } from "./load-probe.ts";
 import { appearance, checkActors } from "./load-validation.ts";
 
@@ -27,18 +28,27 @@ test("the slowest player and whole seconds without commits count even if polling
 });
 
 test("decoded identities must each carry the corresponding fixture's mesh and gear", () => {
-  const actor = (mesh: number, colour: number) => ({
-    drawing: Uint32Array.of(0x12a, 2 << 26, 0x12b, 0, 0x200 | DRAW_FROM_MEMORY, 1, 20),
-    lists: new Map([[1, new Uint8Array(Uint32Array.of(0x24242440, 0, 0, mesh, 1024).buffer)]]),
-    models: new Map(),
-    textures: new Map([
-      [0, new Uint8Array(16)],
-      [PALETTES, new Uint8Array(8).fill(colour)],
-    ]),
-  });
+  const actor = (mesh: number, colour: number) => {
+    const model = meshModel(Uint32Array.of(0x24242440, 0, 0, mesh, 1024));
+    return {
+      ...model.picture(0x12a, 2 << 26, 0x12b, 0, ...model.part()),
+      textures: [
+        { start: 0, end: 16, offset: 0, size: 16, name: "image", bytes: new Uint8Array(16), glyphs: [] },
+        {
+          start: PALETTES,
+          end: PALETTES + 8,
+          offset: 0,
+          size: 8,
+          name: "palette",
+          bytes: new Uint8Array(8).fill(colour),
+          glyphs: [],
+        },
+      ],
+    };
+  };
   const a = actor(1, 2),
     b = actor(3, 4);
-  const look = (model: typeof a) => appearance(model, (key) => model.textures.get(key));
+  const look = (model: typeof a) => appearance(model, (key, size) => textureBytes(model.textures, key, size));
   const expected = new Map([
     ["a", look(a)],
     ["b", look(b)],
@@ -49,6 +59,7 @@ test("decoded identities must each carry the corresponding fixture's mesh and ge
   expect(() => checkActors(expected, ["a", "c"], [a, b])).toThrow("unauthorized");
   expect(() => checkActors(expected, ["a", "a"], [a, a])).toThrow("Duplicate");
   expect(() => checkActors(expected, ["a", "b"], [b, a])).toThrow("Wrong appearance");
+  expect(() => checkActors(expected, ["a", "b"], [a, actor(1, 4)])).toThrow("Wrong appearance");
   expect(() => checkActors(expected, ["a", "b"], [a, actor(3, 2)])).toThrow("Wrong appearance");
 });
 

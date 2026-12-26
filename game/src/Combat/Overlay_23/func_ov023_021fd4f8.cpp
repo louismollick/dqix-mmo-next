@@ -2,7 +2,7 @@
 
 struct Struct_ov023_021fd4f8_2 {
 	char unknown_0_[0xb8];
-	void (*unknown_b8_)(void*);
+	int (*isTouched_b8_)(void*);
 };
 
 struct Struct_ov023_021fd4f8 {
@@ -10,6 +10,6 @@ struct Struct_ov023_021fd4f8 {
 };
 
 // USA: func_ov023_021fd4f8
-extern "C" ARM void func_ov023_021fd4f8(struct Struct_ov023_021fd4f8 *arg0) {
-	arg0->unknown_0_->unknown_b8_(arg0);
+extern "C" ARM int func_ov023_021fd4f8(struct Struct_ov023_021fd4f8 *arg0) {
+	return arg0->unknown_0_->isTouched_b8_(arg0);
 }

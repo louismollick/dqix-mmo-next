@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "NitroSDK/Cache.h"
@@ -49,6 +50,7 @@ extern "C" ARM void func_020276dc(Struct_020276dc* arg0) {
             do { *var9++ = *var8++; } while (--var7);
         }
         data_020fdc4c.unknown_0_ = var2[var6];
+        host_copy(&data_020e7044[var6], &data_020fdc4c.unknown_0_, 2);
         CleanInvalidateCacheRange((const void*)(data_020fdc50 - 4), 2);
         LoadToSubObjStandardPalette((int)(data_020fdc50 - 4), var1 * 32 + 0x1e, 2);
     }

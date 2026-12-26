@@ -1,5 +1,8 @@
 import type { SocialAction } from "./social.ts";
 
+/** The tab must load the server's current entry script before reconnecting. */
+export const STALE_CLIENT = 4004;
+
 export type Opening = "before" | "after" | "offering" | "descent";
 
 /** The server answers with binary pictures and, after "online", social events as JSON. */

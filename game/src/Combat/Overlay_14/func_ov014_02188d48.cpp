@@ -47,11 +47,11 @@ extern "C" int func_ov014_02188b18(Struct_ov014_02188d48* arg0);
 extern "C" Struct_ov014_02188d48* func_ov014_021892d4(Struct_ov014_02188d48_3* arg0, int arg1, int (*arg2)(Struct_ov014_02188d48* entry));
 extern "C" char* func_ov014_02188ba0(Struct_ov014_02188d48_3* arg0, char* arg1, char* arg2);
 extern "C" char* func_0205ec34();
-extern "C" bool func_0206dfb0(int, unsigned char*, int arg2);
+extern "C" int func_0206dfb0(int, unsigned char*, int arg2);
 extern "C" void* GetZone3D_02012fe4();
 extern "C" char* func_020da150(SafeAllocator* arg0, const char* arg1);
-extern "C" bool func_0201b588(int arg0);
-extern "C" bool HasVisitedZone_0201bb78(Zone3D_0201bb78* zone, unsigned int zoneId);
+extern "C" int func_0201b588(int arg0);
+extern "C" int HasVisitedZone_0201bb78(Zone3D_0201bb78* zone, unsigned int zoneId);
 
 // USA: func_ov014_02188d48
 extern "C" ARM bool func_ov014_02188d48(Struct_ov014_02188bfc* arg0, SafeAllocator* arg1, void* arg2, unsigned int arg3, short arg4) {
@@ -91,7 +91,7 @@ extern "C" ARM bool func_ov014_02188d48(Struct_ov014_02188bfc* arg0, SafeAllocat
         var4 = func_ov014_021892d4(&var2, arg4, func_ov014_02188b18);
         if (var4 != NULL) {
             char* var5;
-            bool var6;
+            bool showGrottoZones;
             void* var7;
             Struct_ov014_02188d48_2* var8;
             unsigned short* var9;
@@ -104,7 +104,8 @@ extern "C" ARM bool func_ov014_02188d48(Struct_ov014_02188bfc* arg0, SafeAllocat
             char* var16;
 
             var5 = func_0205ec34();
-            var6 = func_0206dfb0((int)var5, (unsigned char*)(var5 + 0x8c), 0x79d) != false;
+            // The flag test returns the selected bit (0x20 here) when set.
+            showGrottoZones = func_0206dfb0((int)var5, (unsigned char*)(var5 + 0x8c), 0x79d) != 0;
             var7 = GetZone3D_02012fe4();
 
             var8 = (Struct_ov014_02188d48_2*)(var2.pData_c_ + var2.unknown_0_);
@@ -159,7 +160,7 @@ extern "C" ARM bool func_ov014_02188d48(Struct_ov014_02188bfc* arg0, SafeAllocat
                     var28 = var22 == 0;
                     var24 = var19;
                     for (int var29 = 0; var29 < var22; var29++, var24++) {
-                        var28 = (func_0201b588(*var24) && var6) || HasVisitedZone_0201bb78((Zone3D_0201bb78*)var7, *var24);
+                        var28 = (func_0201b588(*var24) && showGrottoZones) || HasVisitedZone_0201bb78((Zone3D_0201bb78*)var7, *var24);
                         if (var28)
                             break;
                     }

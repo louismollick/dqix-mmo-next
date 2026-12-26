@@ -259,7 +259,7 @@ withInn(
       expect(lounge.guests.length).toBe(6);
       expect(
         lounge.guests.every(
-          (m) => m.drawing.length > 0 && new Geometry().run(m).meshes.some(Boolean) && m.textures.size > 0,
+          (m) => m.drawing.length > 0 && new Geometry().run(m).meshes.some(Boolean) && m.textures.length > 0,
         ),
       ).toBe(true);
       if (stage === 1) {
