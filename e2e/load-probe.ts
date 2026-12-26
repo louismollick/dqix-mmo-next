@@ -126,9 +126,6 @@ export const probe = {
     this.ghosts += ghosts.length;
     this.minGhosts = Math.min(this.minGhosts, ghosts.length);
     this.maxGhosts = Math.max(this.maxGhosts, ghosts.length);
-    let poses = 0;
-    for (const g of ghosts) if (g.pose) poses++;
-    this.animated += poses;
-    if (this.sampled.has(hero)) this.sampled.set(hero, poses);
+    if (this.sampled.has(hero)) this.sampled.set(hero, ghosts.length);
   },
 };
