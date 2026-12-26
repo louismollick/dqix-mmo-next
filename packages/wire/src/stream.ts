@@ -548,7 +548,8 @@ function compare(old: Uint32Array, now: Uint32Array): Uint32Array {
 }
 
 function apply(old: Uint32Array, changes: Uint32Array): Uint32Array<ArrayBuffer> {
-  let out = new Uint32Array(old.length + changes.length);
+  // Runs consume old words once, literals consume their own space in changes.
+  const out = new Uint32Array(old.length + changes.length);
   let length = 0;
   let at = 0;
   for (let i = 0; i < changes.length; ) {
@@ -560,7 +561,7 @@ function apply(old: Uint32Array, changes: Uint32Array): Uint32Array<ArrayBuffer>
         at += lengthAt(old, at);
       }
       if (head >= SAME) {
-        out = fit(out, length, at - start);
+        if (length + at - start > MAX_DRAWING) throw Error("Oversized drawing");
         out.set(old.subarray(start, at), length);
         length += at - start;
       }
@@ -570,21 +571,13 @@ function apply(old: Uint32Array, changes: Uint32Array): Uint32Array<ArrayBuffer>
     const size = lengthAt(changes, i);
     if (i + size > changes.length) throw Error("Truncated drawing command");
     const isAlike = at < old.length && old[at] === head;
-    out = fit(out, length, size);
+    if (length + size > MAX_DRAWING) throw Error("Oversized drawing");
     out[length++] = head;
     for (let k = 1; k < size; k++) out[length++] = (changes[i + k] ?? 0) + (isAlike ? (old[at + k] ?? 0) : 0);
     if (isAlike) at += size;
     i += size;
   }
   return out.slice(0, length);
-}
-
-function fit(list: Uint32Array<ArrayBuffer>, length: number, more: number): Uint32Array<ArrayBuffer> {
-  if (length + more > MAX_DRAWING) throw Error("Oversized drawing");
-  if (length + more <= list.length) return list;
-  const bigger = new Uint32Array(Math.max(list.length * 2, length + more));
-  bigger.set(list);
-  return bigger;
 }
 
 // Zigzag keeps small signed deltas to one or two bytes.
