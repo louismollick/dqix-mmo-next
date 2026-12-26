@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
 import { REGIONS } from "@dqix/wire/picture";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
@@ -8,7 +9,42 @@ import { BUTTONS, loadProgram } from "../src/console.ts";
 import { Game } from "../src/game.ts";
 import { shownBy } from "../src/picture.ts";
 
-const { DQIX_ROM = "", DQIX_BASE_SAVE = "" } = process.env;
+const { DQIX_ROM = "", DQIX_BASE_SAVE = "", DQIX_PARTY_SAVES = "" } = process.env;
+test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
+  "overworld menus keep the field across reconnect and clear it on return",
+  async () => {
+    const db = openDatabase(":memory:");
+    try {
+      const program = loadProgram(DQIX_ROM);
+      const save = readFileSync(join(DQIX_PARTY_SAVES, "f0.sav"));
+      const accounts = new Accounts(db);
+      const { id } = accounts.provision(save);
+      const hero = accounts.list(id)[0]?.id;
+      if (!hero) throw new Error("Missing Hero");
+      const open = () => Game.open(db, program, hero, save);
+      let game = await open();
+      for (let i = 0; i < 2000 && !game.console.game.party_ready(0); i++)
+        game.advance({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
+      const press = (buttons: number) => {
+        for (let i = 0; i < 90; i++) game.advance({ buttons: i < 4 ? buttons : 0 });
+      };
+      press(0);
+      press(BUTTONS.x);
+      press(BUTTONS.down);
+      press(BUTTONS.a);
+      game = await open();
+      expect(shownBy(game.console, game.frame).scene.overlays[0]).toBe(5);
+      expect(game.background()?.scene.place).toBe(20002);
+      press(BUTTONS.b);
+      expect(game.console.game.party_ready(0)).toBe(1);
+      expect(game.background()).toBeNull();
+    } finally {
+      db.close();
+    }
+  },
+  20000,
+);
+
 test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
   "reconnect in Equip restores the field behind both pages",
   async () => {

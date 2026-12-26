@@ -303,8 +303,8 @@ export class Game {
   }
 
   beforeFrame() {
-    // The field's overlay (3) hands control to the X menu (2) before the
-    // menu paints. Submenus can replace both screens for arbitrarily long.
+    // Both the overworld (0) and towns (3) hand control to the X menu (2)
+    // before it paints. Submenus can replace both screens for arbitrarily long.
     const overlay = this.console.memory[0x01ffd364];
     const writes = this.console.saveWrites;
     return { overlay, writes, page: this.#innPage() };
@@ -348,12 +348,14 @@ export class Game {
       !page &&
       this.#innPage() &&
       this.console.view.getUint32(0x04000050, true) === 0x10000158;
-    if ((overlay === 3 && next === 2) || openedBook) {
+    const openedMenu = (overlay === 0 || overlay === 3) && next === 2;
+    const returned = (next === 0 || next === 3) && overlay !== next;
+    if (openedMenu || openedBook) {
       const picture = takePicture(this.console);
       this.db
         .query("INSERT OR REPLACE INTO backgrounds VALUES (?,?)")
         .run(this.hero, Bun.zstdCompressSync(packPicture(picture)));
-    } else if (next === 3 && (overlay !== 3 || (page && !this.#innPage()))) {
+    } else if (returned || (next === 3 && page && !this.#innPage())) {
       this.db.query("DELETE FROM backgrounds WHERE hero=?").run(this.hero);
     }
     // A new Hero has a name long before the first church save. Show
