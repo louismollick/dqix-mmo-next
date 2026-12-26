@@ -1,4 +1,5 @@
 import { latin1, view } from "@dqix/rom/rom";
+import { writeTextureMatrix } from "../commands.ts";
 import type { ModelRecord } from "../model.ts";
 import { get, key } from "./joints.ts";
 
@@ -8,7 +9,7 @@ export function dictionary<T>(d: DataView, at: number, decode: (p: number) => T)
   return Array.from({ length: d.getUint8(at + 1) }, (_, i) => decode(table + 4 + i * size));
 }
 
-function name(d: DataView, p: number) {
+export function name(d: DataView, p: number) {
   return latin1(new Uint8Array(d.buffer, d.byteOffset + p, 16));
 }
 
@@ -43,6 +44,15 @@ export class Material {
   palette = 0;
   transform = false;
   readonly uv = new Uint32Array(9);
+
+  readonly #matrix = new Int32Array(16);
+
+  /** Same 4x4 fixed-point texture transform as the draw list, without encoding it. */
+  get textureMatrix() {
+    if (!this.transform) return undefined;
+    writeTextureMatrix(this.uv, 0, this.#matrix.fill(0), 0, 4);
+    return this.#matrix;
+  }
 
   bind(base: ReturnType<typeof material>, defaults: Defaults) {
     this.diffuse = (base.diffuse & base.diffuseMask) | (defaults.diffuse & ~base.diffuseMask);

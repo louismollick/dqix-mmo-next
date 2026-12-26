@@ -141,36 +141,49 @@ function product(a: number, b: number, bits = 12, c = 0, d = 0) {
   return Number(BigInt.asIntN(32, sum >> BigInt(bits)));
 }
 
-/** A material maps texture coordinates by a 2D affine transform. The
- * convention selects the pivot, rotation direction and offset units. */
 function textureMatrix(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
-  const flags = raw[at + 1] ?? 0;
-  const type = flags >>> 4;
-  const size = raw[at + 2] ?? 0;
-  const w = size & 65535,
-    h = size >>> 16;
-  const u = (raw[at + 3] ?? 0) | 0,
-    v = (raw[at + 4] ?? 0) | 0;
-  const sx = (raw[at + 5] ?? 0) | 0,
-    sy = (raw[at + 6] ?? 0) | 0;
-  const rotation = raw[at + 7] ?? 0;
-  const sin = (rotation << 16) >> 16,
-    cos = rotation >> 16;
-  const x = (raw[at + 8] ?? 0) | 0,
-    y = (raw[at + 9] ?? 0) | 0;
-
+  const flags = raw[at + 1] ?? 0,
+    load = flags & 8;
+  const stride = flags >>> 4 === 1 ? 3 : 4;
   out[to] = 0x110;
   out[to + 1] = 3;
-  const load = flags & 8;
+  out[to + 2] = stride === 3 ? (load ? 0xc17 : 0xc19) : load ? 0x1016 : 0x1018;
+  writeTextureMatrix(raw, at + 1, out, to + 3, stride);
+  out[to + 3 + 4 * stride] = 0x110;
+  out[to + 4 + 4 * stride] = 2;
+}
+
+/** A material maps texture coordinates by a 2D affine transform. The
+ * convention selects the pivot, rotation direction and offset units. */
+export function writeTextureMatrix(
+  raw: Uint32Array,
+  at: number,
+  out: Uint32Array | Int32Array,
+  to: number,
+  stride: 3 | 4,
+) {
+  const flags = raw[at] ?? 0;
+  const type = flags >>> 4;
+  const size = raw[at + 1] ?? 0;
+  const w = size & 65535,
+    h = size >>> 16;
+  const u = (raw[at + 2] ?? 0) | 0,
+    v = (raw[at + 3] ?? 0) | 0;
+  const sx = (raw[at + 4] ?? 0) | 0,
+    sy = (raw[at + 5] ?? 0) | 0;
+  const rotation = raw[at + 6] ?? 0;
+  const sin = (rotation << 16) >> 16,
+    cos = rotation >> 16;
+  const x = (raw[at + 7] ?? 0) | 0,
+    y = (raw[at + 8] ?? 0) | 0;
+
+  if (stride === 4) out[to + 15] = 4096;
   if (type === 1) {
-    // Origin-relative, with both offsets negated. This form uses a 4x3 matrix.
-    out[to + 2] = load ? 0xc17 : 0xc19;
-    out[to + 3] = product(sx, u);
-    out[to + 7] = product(sy, v);
-    out[to + 12] = product(Math.imul(-w, product(sx, x, 8)), u);
-    out[to + 13] = product(Math.imul(-h, product(sy, y, 8)), v);
-    out[to + 15] = 0x110;
-    out[to + 16] = 2;
+    // Origin-relative, with both offsets negated.
+    out[to] = product(sx, u);
+    out[to + stride + 1] = product(sy, v);
+    out[to + stride * 3] = product(Math.imul(-w, product(sx, x, 8)), u);
+    out[to + stride * 3 + 1] = product(Math.imul(-h, product(sy, y, 8)), v);
     return;
   }
 
@@ -199,16 +212,12 @@ function textureMatrix(raw: Uint32Array, at: number, out: Uint32Array, to: numbe
 
   // Aspect correction uses a rounded ratio and a 32-bit product.
   const sign = type === 0 ? -1 : 1;
-  out[to + 2] = load ? 0x1016 : 0x1018;
-  out[to + 3] = product(a, u);
-  out[to + 4] = product(Math.imul(sign * b, Math.round((h * 4096) / w)) >> 12, u);
-  out[to + 7] = product(Math.imul(-sign * c, Math.round((w * 4096) / h)) >> 12, v);
-  out[to + 8] = product(d, v);
-  out[to + 15] = product(tx, u);
-  out[to + 16] = product(ty, v);
-  out[to + 18] = 4096;
-  out[to + 19] = 0x110;
-  out[to + 20] = 2;
+  out[to] = product(a, u);
+  out[to + 1] = product(Math.imul(sign * b, Math.round((h * 4096) / w)) >> 12, u);
+  out[to + 4] = product(Math.imul(-sign * c, Math.round((w * 4096) / h)) >> 12, v);
+  out[to + 5] = product(d, v);
+  out[to + 12] = product(tx, u);
+  out[to + 13] = product(ty, v);
 }
 
 export type Command = { at: number; kind: Kind; size: number };

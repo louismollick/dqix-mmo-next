@@ -24,6 +24,7 @@ type Matrix = Int32Array | Uint32Array;
 export class Matrices {
   readonly current = pair();
   readonly slots = Array.from({ length: 32 }, pair);
+  readonly #operand = new Int32Array(12);
   readonly #scratch = new Int32Array(12);
   mode = 2;
   level = 0;
@@ -125,7 +126,7 @@ export class Matrices {
       case 0x18:
       case 0x19:
       case 0x1a: {
-        const a = new Int32Array(12);
+        const a = this.#operand;
         for (let i = 0; i < (op === 0x1a ? 9 : 12); i++)
           a[i] = get(words, at + 1 + i + (op === 0x16 || op === 0x18 ? Math.floor(i / 3) : 0));
         if (op <= 0x17) {

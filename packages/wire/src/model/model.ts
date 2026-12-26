@@ -1,6 +1,6 @@
 import { view } from "@dqix/rom/rom";
 import { bindJoint } from "./joints.ts";
-import { dictionary, material } from "./materials.ts";
+import { dictionary, material, name } from "./materials.ts";
 
 type Term = { slot: number; weight: number; position: Int32Array; normal: Int32Array };
 
@@ -66,11 +66,17 @@ export function model(data: Uint8Array) {
   const materials = w(8),
     shapes = w(12),
     type = d.getUint8(22);
+  const joints = dictionary(d, 64, (p) => bindJoint(d, 64 + w(p)));
+  const table = 64 + d.getUint16(70, true);
+  const names = table + d.getUint16(table + 2, true);
+  // A named offset joint moves free billboards along the perspective ray.
+  const offset = joints.find((_, i) => name(d, names + 16 * i).replace(/\0+$/, "") === "zure");
   return {
+    billboardOffset: offset?.values[11] ?? 0,
     scale: d.getInt32(28, true),
     inverse: d.getInt32(32, true),
     rule: d.getUint8(21),
-    joints: dictionary(d, 64, (p) => bindJoint(d, 64 + w(p))),
+    joints,
     materials: dictionary(d, materials + 4, (p) => material(d, materials + w(p), type)),
     meshes: dictionary(d, shapes, (p) => {
       const at = shapes + w(p),

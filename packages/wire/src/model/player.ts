@@ -70,7 +70,12 @@ export class ModelPlayer {
       this.matrices.mode = 2;
       this.matrices.current.position.set(this.#view);
       this.matrices.current.normal.set(this.#view);
-    } else this.matrices.command(words, at);
+    } else if (h === 0x130) this.material.diffuse = get(words, at + 1);
+    else if (h === 0x131) this.material.specular = get(words, at + 1);
+    else if (h === 0x129) this.material.polygon = get(words, at + 1);
+    else if (h === 0x12a) this.material.texture = get(words, at + 1);
+    else if (h === 0x12b) this.material.palette = get(words, at + 1);
+    else this.matrices.command(words, at);
   }
 
   /** Returned words live until the next call. */
@@ -102,6 +107,8 @@ export class ModelPlayer {
     this.matrices.scale(x, y, z);
   }
   #joint(base: Joint, index: number, parent: number, rule: number, layers: JointLayer[]) {
+    // With hierarchical scale compensation, the local draw uses the
+    // blended scale. Children inherit the last contributing layer's scale.
     const prev = index !== parent && rule === 2 ? this.#scales[parent] : undefined;
     const value = this.#pose.evaluate(index, base, layers, prev?.[6] ? prev : undefined);
     const last = this.#pose.last;
@@ -132,7 +139,7 @@ export class ModelPlayer {
         scale[i] = Math.floor(((inherited && prev ? get(prev, i) : 4096) * get(last.values, 12 + i)) / 4096);
   }
 
-  #billboard(r: ModelRecord, kind: number, refresh: boolean) {
+  #billboard(r: ModelRecord, kind: number, refresh: boolean, offset: number) {
     const { position: m, normal } = this.matrices.current;
     const free = kind === 7,
       axis = this.#axis;
@@ -158,6 +165,10 @@ export class ModelPlayer {
     m[8] = a;
     if (r.hook === kind) {
       if (free) {
+        if (offset && m[11]) {
+          const slope = Math.round((get(m, 9) * 4096) / m[11]);
+          m[9] = get(m, 9) + Math.round((slope * offset * z) / (4096 * 4096));
+        }
         m[0] = x;
         m[4] = y;
         m[8] = z;
@@ -256,7 +267,7 @@ export class ModelPlayer {
             const base = source.joints[cmd.index] ?? get(data.joints, cmd.index);
             this.#joint(base, cmd.index, cmd.parent, data.rule, layers);
           } else {
-            this.#billboard(r, cmd.kind, refresh || r.hook !== cmd.kind);
+            this.#billboard(r, cmd.kind, refresh || r.hook !== cmd.kind, data.billboardOffset);
             if (cmd.kind === 8) refresh = false;
           }
           if (cmd.store >= 0) {
