@@ -910,7 +910,6 @@ void Object3D::LoadType0AnimationFromFile(int slot, const char* filename, SafeAl
             void* allocation = alloc->Allocate(lengthAgain);
             if (allocation != NULL)
             {
-                host_copy(g_fileScratchSpace, allocation, lengthAgain);
                 memcpy(allocation, g_fileScratchSpace, lengthAgain);
                 LoadType0AnimationFromPersistentMemory(slot, alloc, allocation, lengthAgain);
             }
@@ -924,7 +923,6 @@ void Object3D::LoadType0AnimationFromFileInMemory(int slot, SafeAllocator* alloc
     void* copy = alloc->Allocate(len);
     if (copy != NULL)
     {
-        host_copy(data, copy, len);
         memcpy(copy, data, len);
         LoadType0AnimationFromPersistentMemory(slot, alloc, copy, len);
     }
@@ -1307,7 +1305,6 @@ bool Object3D::LoadFromCCHROrCMOTArchive(ObjectArchiveLoadInfo *loadInfo, int (*
                     rawAnimFilePointers[numTypesFound] = allocation;
                     if (allocation == NULL)
                         return false;
-                    host_copy(fileBytes2, allocation, fileLength2);
                     memcpy(allocation, fileBytes2, fileLength2);
                 }
                 else
