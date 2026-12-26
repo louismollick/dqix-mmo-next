@@ -143,12 +143,12 @@ test("save, reconnect and recover an open menu after a server crash", async () =
 });
 
 function gameSockets(player: Player) {
-  const modes: (string | null)[] = [];
+  const connections: string[] = [];
   player.page.on("websocket", (socket) => {
     const url = new URL(socket.url());
-    if (url.pathname === "/game") modes.push(url.searchParams.get("poses"));
+    if (url.pathname === "/game") connections.push(socket.url());
   });
-  return modes;
+  return connections;
 }
 
 for (const [label, journey] of [
@@ -161,21 +161,21 @@ for (const [label, journey] of [
     // Chromium reports sockets opened inside the dedicated game worker.
     const sockets = journey === chat && E2E_BROWSER === "chromium" ? [a, b].map(gameSockets) : [];
     await journey(server, a, b);
-    for (const modes of sockets) expect(modes).toEqual(["1"]);
+    for (const connections of sockets) expect(connections).toHaveLength(1);
     expect([...a.errors, ...b.errors]).toEqual([]);
   });
 
 test.skipIf(E2E_BROWSER !== "chromium")(
-  "an unreadable compact frame reconnects once in plain mode",
+  "a broken display packet reconnects only the affected player with a full picture",
   async () => {
-    const p = await Player.open(browser, "fallback");
-    const other = await Player.open(browser, "fallback-peer", {
+    const p = await Player.open(browser, "reconnect");
+    const other = await Player.open(browser, "reconnect-peer", {
       hasTouch: true,
       isMobile: true,
       viewport: { width: 844, height: 390 },
     });
-    const modes = gameSockets(p);
-    const peerModes = gameSockets(other);
+    const connections = gameSockets(p);
+    const peerConnections = gameSockets(other);
     const { guestCard, hostCard } = await meet(server, p, other);
     const together = async () => (await guestCard.isVisible()) && (await hostCard.isVisible());
     await Promise.all(
@@ -191,25 +191,27 @@ test.skipIf(E2E_BROWSER !== "chromium")(
     const worker = p.page.workers().find((w) => w.url().includes("/assets/worker-"));
     if (!worker) throw new Error("Missing game worker");
     await worker.evaluate(() => {
+      const original = WebSocket.prototype.send;
       WebSocket.prototype.send = function () {
+        WebSocket.prototype.send = original;
         this.dispatchEvent(new MessageEvent("message", { data: new ArrayBuffer(0) }));
       };
     });
     await p.until(
-      "plain reconnect",
-      async () => modes.length > 1 && (await p.inField()) && (await together()),
+      "fresh picture",
+      async () => connections.length > 1 && (await p.inField()) && (await together()),
       20,
     );
     await p.until(
-      "menu after fallback",
+      "menu after reconnect",
       async () => (await p.layout()) === "menu",
       10,
       () => p.press("x"),
     );
     await p.press("b");
     await p.until("both nameplates after return", together, 15);
-    expect(modes).toEqual(["1", null]);
-    expect(peerModes).toEqual(["1"]);
+    expect(connections).toHaveLength(2);
+    expect(peerConnections).toHaveLength(1);
     expect([...p.errors, ...other.errors]).toEqual([]);
   },
 );

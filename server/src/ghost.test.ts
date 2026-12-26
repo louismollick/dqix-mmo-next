@@ -5,6 +5,7 @@ import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
 import { MODEL } from "@dqix/wire/model";
 import { type Drawing, ModelResources } from "@dqix/wire/model/drawing";
+import { REGIONS } from "@dqix/wire/picture";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
@@ -213,18 +214,17 @@ withSaves("field Heroes use the same commands across movement, camera turns, men
     { hero: "regular", console: open() },
     { hero: "changed", console: open(true) },
   ] as const;
-  const connection = (compact: boolean | "local" = false) => ({
-    encoder: new Encoder(program.art, undefined, compact),
+  const connection = () => ({
+    encoder: new Encoder(program.art),
     decoder: new Decoder(new ArtReader(program.rom)),
   });
-  let compact = connection("local"),
-    plain = connection();
+  const memory = REGIONS.map(([, size]) => new Uint8Array(size));
+  let live = connection();
   let previous: Uint32Array | undefined;
   let received = 0;
   for (let i = 0; i < 145; i++) {
     if (i === 51) {
-      compact = connection("local");
-      plain = connection();
+      live = connection();
     }
     for (const peer of peers)
       peer.console.frame({ buttons: i < 35 ? BUTTONS.left : i < 72 ? BUTTONS.right : 0 });
@@ -239,9 +239,28 @@ withSaves("field Heroes use the same commands across movement, camera turns, men
       expect(restored.drawing).toEqual(shown.drawing);
       expect(restored.scene.hero).toBeDefined();
     }
-    const expected = plain.decoder.decode(plain.encoder.encode(shown, [], 0, models));
-    const actual = compact.decoder.decode(compact.encoder.encode(shown, [], 0, models));
-    expect(Bun.deepEquals(actual, expected), `tick ${i}`).toBe(true);
+    const actual = live.decoder.decode(live.encoder.encode(shown, [], 0, models));
+    // Send just the 3D commands and actors to a fresh decoder, independent
+    // of both the live delta history and the current menu's video uploads.
+    const fresh = connection();
+    const entire = fresh.encoder.encode(
+      {
+        frame: 0,
+        drawingNumber: -2,
+        memory,
+        drawing: shown.drawing,
+        lists: new Map(),
+        scene: shown.scene,
+        movie: null,
+      },
+      [],
+      0,
+      models,
+    );
+    const expected = fresh.decoder.decode(entire);
+    expect(Bun.deepEquals(actual.ghosts, expected.ghosts), `tick ${i}`).toBe(true);
+    expect(actual.drawing).toEqual(expected.drawing);
+    expect(actual.models).toEqual(expected.models);
     expect(actual.ghosts).toHaveLength(models.length);
     received += actual.ghosts.length;
     const [regular, changed] = actual.ghosts;

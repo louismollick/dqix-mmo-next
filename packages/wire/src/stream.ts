@@ -6,7 +6,7 @@
  *
  *   message: number of the frame, number of the last input the game has seen
  *            [region + 1][word][words][art or register/sprite data], then 0
- *            3D format, changed meshes, drawing changes
+ *            drawing change count + 1 (zero retains the last picture), changed meshes, signed changes
  *            Ghost count, then each Hero’s drawing changes, meshes and textures
  *            the Extras that changed, as JSON; or nothing
  */
@@ -17,8 +17,6 @@ import {
   COMMANDS,
   type Command,
   configArgs,
-  DRAW_MESSAGE,
-  DRAW_WINDOW,
   expandCommands,
   expandedScene,
   MODEL_CONFIG,
@@ -46,11 +44,6 @@ const PIECE = 8;
 /** 3D command lists that weren't drawn for this many pictures are forgotten, on both sides. */
 const KEPT = 600;
 const MAX_GHOSTS = 99;
-
-// Zero keeps the current picture.
-const PLANES = 1,
-  SIGNED = 2,
-  SPARSE = 4;
 
 type Extras = {
   // Guests enter one at a time. Null retains a model at the same slot.
@@ -146,7 +139,6 @@ export function writeModel(
   art: ArtIndex,
   { drawing, lists, textures, source }: ProjectedGhost,
   old?: Ghost,
-  compact = false,
 ) {
   for (const [id, size] of drawn(drawing)) {
     if (!size || lists.get(id)?.length !== size) throw new Error("Invalid Ghost mesh");
@@ -156,7 +148,8 @@ export function writeModel(
     out.number(0);
   else {
     const changes = compare(previous ?? new Uint32Array(), drawing);
-    writeChanges(out, changes, compact);
+    out.number(changes.length + 1);
+    writeChanges(out, changes);
   }
   assets(out, art, lists, old?.lists, true);
   assets(out, art, textures, old?.textures, false, source);
@@ -194,8 +187,7 @@ function assets(
 
 // Discard after the tick. Two viewers may have different baselines after
 // joining, changing visibility, swapping slots or missing a picture.
-type Encodings = { plain?: Uint8Array; compact?: Uint8Array };
-export type ModelDeltas = Map<Ghost, Map<Ghost | undefined, Encodings>>;
+export type ModelDeltas = Map<Ghost, Map<Ghost | undefined, Uint8Array>>;
 
 /** The server's side: one for each client. */
 export class Encoder {
@@ -204,9 +196,6 @@ export class Encoder {
   readonly #sent = REGIONS.map(([, size]) => new Uint32Array(size / 4));
   readonly #lists = new Lists();
   readonly #active = new Map<number, number>();
-  readonly #sparse?: Sparse;
-  readonly compact: boolean;
-  readonly local: boolean;
   #drawing: Uint32Array = new Uint32Array(0);
   #drawingNumber = -1;
   #ghosts: readonly Ghost[] = [];
@@ -221,12 +210,8 @@ export class Encoder {
   constructor(
     art: ArtIndex,
     private readonly onMissingArt?: () => void,
-    mode: boolean | "local" = false,
   ) {
     this.#art = art;
-    this.compact = !!mode;
-    this.local = mode === "local";
-    if (this.local) this.#sparse = new Sparse();
   }
 
   /** A guest returned to an earlier drawing counter. Keep the client's delta history. */
@@ -315,19 +300,15 @@ export class Encoder {
     if (drawingNumber === this.#drawingNumber) out.number(0);
     else {
       this.#drawingNumber = drawingNumber;
-      const patch = this.#sparse?.encode(this.#drawing, drawing);
-      const format = patch ? SPARSE : this.compact ? SIGNED : PLANES;
-      out.number(format);
-      this.#encodeLists("lists" in shown ? shown.lists : shown.memory, drawing, !!patch);
-      if (patch) out.data(patch);
-      else writeChanges(out, compare(this.#drawing, drawing), this.compact);
+      const changes = compare(this.#drawing, drawing);
+      out.number(changes.length + 1);
+      this.#encodeLists("lists" in shown ? shown.lists : shown.memory, drawing);
+      writeChanges(out, changes);
       this.#drawing = drawing.slice();
     }
 
     if (ghosts.length > MAX_GHOSTS) throw new Error("Too many field actors");
-    const mode = this.compact ? "compact" : "plain";
-    // Keep the mode in the low bit so a larger crowd can use a second byte.
-    out.number(ghosts.length * 2 + Number(this.compact));
+    out.number(ghosts.length);
     ghosts.forEach((ghost, i) => {
       const previous = this.#ghosts[i];
       if (ghost === previous) {
@@ -338,20 +319,19 @@ export class Encoder {
         return;
       }
       let models = deltas?.get(ghost);
-      const encodings = models?.get(previous);
-      const delta = encodings?.[mode];
+      const delta = models?.get(previous);
       if (delta) {
         out.data(delta);
         return;
       }
       const offset = out.length;
-      writeModel(out, this.#art, ghost, previous, this.compact);
+      writeModel(out, this.#art, ghost, previous);
       if (deltas) {
         if (!models) {
           models = new Map();
           deltas.set(ghost, models);
         }
-        models.set(previous, { ...encodings, [mode]: out.bytes.slice(offset) });
+        models.set(previous, out.bytes.slice(offset));
       }
     });
     this.#ghosts = ghosts;
@@ -375,23 +355,12 @@ export class Encoder {
   }
 
   /** The lists that are new or not what they were: [address][words][art], then 0. */
-  #encodeLists(memory: Uint8Array | Picture["lists"], drawing: Uint32Array, sparse: boolean) {
-    // Sparse changes preserve every command header and mesh reference.
-    // The bytes behind each address can still change.
-    // Opacity and border visibility can increase the expanded size without
-    // changing headers. Windows (576/23) and messages (64/3) can exceed fades (54/4).
-    if (
-      !sparse ||
-      drawing.length * 54 > MAX_DRAWING * 4 ||
-      (drawing.length * 576 > MAX_DRAWING * 23 &&
-        (drawing.includes(DRAW_WINDOW) || drawing.includes(DRAW_MESSAGE)))
-    ) {
-      this.#active.clear();
-      for (const [address, length] of drawn(drawing)) {
-        if (address < 0x02000000 || !length || length % 4 || address + length > 0x02400000)
-          throw new Error("Invalid drawing address");
-        if (!this.#active.has(address)) this.#active.set(address, length);
-      }
+  #encodeLists(memory: Uint8Array | Picture["lists"], drawing: Uint32Array) {
+    this.#active.clear();
+    for (const [address, length] of drawn(drawing)) {
+      if (address < 0x02000000 || !length || length % 4 || address + length > 0x02400000)
+        throw new Error("Invalid drawing address");
+      if (!this.#active.has(address)) this.#active.set(address, length);
     }
     for (const [address, length] of this.#active) {
       // Some lists don't start at a word.
@@ -451,7 +420,7 @@ function inCamera(raw: Uint32Array, camera: Uint32Array) {
 export class Decoder {
   readonly #art: ArtReader;
   readonly #lists = new Lists();
-  // Keep the compact baseline separate from the exact drawing used by
+  // Keep the delta baseline separate from the exact drawing used by
   // rendering, portraits and Ghost projection.
   #raw = new Uint32Array(0);
   #commands: Command[] = [];
@@ -492,15 +461,11 @@ export class Decoder {
         data: isArt(start) ? this.#art.read(from, bytes, address) : Uint8Array.from(from.data(bytes)),
       });
     }
-    const kind = from.number();
-    if (kind) {
-      if (kind !== PLANES && kind !== SIGNED && kind !== SPARSE) throw Error("Unknown drawing format");
+    const size = from.number();
+    if (size) {
       for (let address = from.number(); address; address = from.number())
         this.#lists.set(address, this.#art.mesh(from, from.number() * 4));
-      const raw =
-        kind === SPARSE
-          ? patch(this.#raw, from)
-          : apply(this.#raw, readChanges(from, from.number(), kind === SIGNED));
+      const raw = apply(this.#raw, readChanges(from, size - 1));
       this.#raw = raw;
       const decoded = decodeDrawing(raw);
       this.#models = this.#resources.resolve(decoded.drawing);
@@ -509,11 +474,9 @@ export class Decoder {
       this.#lists.use(decoded.lists);
     }
     const previous = this.#ghosts;
-    const header = from.number();
-    const compact = !!(header & 1);
-    const count = header >>> 1;
+    const count = from.number();
     if (count > MAX_GHOSTS) throw Error("Too many field actors");
-    this.#ghosts = Array.from({ length: count }, (_, i) => this.#model(from, previous[i], compact));
+    this.#ghosts = Array.from({ length: count }, (_, i) => this.#model(from, previous[i]));
     const extras: Extras = from.isDone ? {} : JSON.parse(from.text());
     if (extras.guestModels) this.#guests = this.readGuests(extras.guestModels, this.#guests);
     if (extras.scene) this.#scene = extras.scene;
@@ -557,10 +520,10 @@ export class Decoder {
     });
   }
 
-  #model(from: Reader, old?: Ghost, compact = false): Ghost {
+  #model(from: Reader, old?: Ghost): Ghost {
     const size = from.number();
     const previous = old?.drawing ?? new Uint32Array();
-    const drawing = size ? apply(previous, readChanges(from, size, compact)) : previous;
+    const drawing = size ? apply(previous, readChanges(from, size - 1)) : previous;
     const lists = this.#assets(from, old?.lists, true);
     const textures = this.#assets(from, old?.textures, false);
     if (old && !size && lists === old.lists && textures === old.textures) return old;
@@ -601,97 +564,6 @@ function asWords(bytes: Uint8Array) {
   return bytes.byteOffset % 4
     ? new Uint32Array(bytes.slice().buffer)
     : new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
-}
-
-// When headers and mesh references stay in place, send just the arguments
-// that changed. Each record is a positive gap in words from the last header
-// (initially -1), a bit per argument, then signed deltas. A zero gap ends it.
-// A zero mask copies an earlier changed matrix at the given distance.
-class Sparse {
-  readonly #out = new Writer();
-  readonly #matrices = new Int32Array(512);
-
-  encode(old: Uint32Array, now: Uint32Array) {
-    if (!old.length || old.length !== now.length) return;
-    const out = this.#out;
-    out.clear();
-    this.#matrices.fill(-1);
-    let last = -1;
-    for (let at = 0; at < now.length; ) {
-      const head = now[at] ?? 0;
-      if (head !== old[at] || (head & 255) === MODEL) return;
-      const count = head >>> 8;
-      let mask = 0;
-      for (let j = 0; j < count; j++) if (now[at + 1 + j] !== old[at + 1 + j]) mask |= 1 << j;
-      if (mask) {
-        if ((head & 255) === DRAW_FROM_MEMORY) return;
-        out.number(at - last);
-        last = at;
-        const ref = this.#matrix(now, at, count);
-        if (ref >= 0) {
-          out.number(0);
-          out.number(at - ref);
-        } else {
-          out.number(mask);
-          while (mask) {
-            const i = at + 32 - Math.clz32(mask & -mask);
-            const delta = (now[i] ?? 0) - (old[i] ?? 0);
-            out.number((delta << 1) ^ (delta >> 31));
-            mask &= mask - 1;
-          }
-        }
-      }
-      at += count + 1;
-    }
-    out.number(0);
-    return out.bytes;
-  }
-
-  // Cameras and joints repeat across models. A collision only loses a
-  // compression opportunity. Always compare the entire candidate.
-  #matrix(words: Uint32Array, at: number, count: number) {
-    if (count !== 9 && count !== 12 && count !== 16) return -1;
-    const key = ((words[at + 1] ?? 0) + 7 * (words[at + 3] ?? 0) + 19 * (words[at + 6] ?? 0)) & 511;
-    const ref = this.#matrices[key] ?? -1;
-    this.#matrices[key] = at;
-    if (ref < 0) return -1;
-    for (let i = 0; i <= count; i++) if (words[ref + i] !== words[at + i]) return -1;
-    return ref;
-  }
-}
-
-function patch(previous: Uint32Array, from: Reader) {
-  if (!previous.length) throw Error("Missing sparse baseline");
-  const words = previous.slice();
-  const changed = new Set<number>();
-  let at = -1,
-    cursor = 0;
-  for (let gap = from.number(); gap; gap = from.number()) {
-    at += gap;
-    if (at >= words.length) throw Error("Invalid sparse offset");
-    while (cursor < at) cursor += lengthAt(words, cursor);
-    const head = words[at] ?? 0;
-    const count = head >>> 8;
-    if (cursor !== at || !count || count > 32 || (head & 255) === DRAW_FROM_MEMORY)
-      throw Error("Invalid sparse command");
-    let mask = from.number();
-    if (!mask) {
-      const ref = at - from.number();
-      if (!changed.has(ref) || words[ref] !== head || (count !== 9 && count !== 12 && count !== 16))
-        throw Error("Invalid sparse matrix");
-      words.copyWithin(at + 1, ref + 1, ref + count + 1);
-    } else {
-      if (mask >= 2 ** count) throw Error("Invalid sparse mask");
-      while (mask) {
-        const i = at + 32 - Math.clz32(mask & -mask);
-        const n = from.number();
-        words[i] = (words[i] ?? 0) + ((n >>> 1) ^ -(n & 1));
-        mask &= mask - 1;
-      }
-    }
-    changed.add(at);
-  }
-  return words;
 }
 
 /** The first piece from `at` on that is different, or the end. */
@@ -807,40 +679,18 @@ function fit(list: Uint32Array<ArrayBuffer>, length: number, more: number): Uint
   return bigger;
 }
 
-// Most differences between successive transforms are small signed values.
-// Zigzag encodes these in one or two bytes. Stored inn guests and connections
-// without the opt-in still use the original four byte planes.
-function writeChanges(out: Writer, changes: Uint32Array, compact: boolean) {
-  out.number(changes.length);
-  if (!compact) return out.data(inPlanes(changes));
+// Zigzag keeps small signed deltas to one or two bytes.
+function writeChanges(out: Writer, changes: Uint32Array) {
   for (const word of changes) out.number((word << 1) ^ (word >> 31));
 }
 
-function readChanges(from: Reader, count: number, compact: boolean) {
+function readChanges(from: Reader, count: number) {
   // compare() reserves at most twice the maximum drawing plus two markers.
   if (count > 0x40002) throw Error("Oversized drawing changes");
-  if (!compact) return fromPlanes(from.data(count * 4));
   const result = new Uint32Array(count);
   for (let i = 0; i < count; i++) {
     const n = from.number();
     result[i] = (n >>> 1) ^ -(n & 1);
   }
   return result;
-}
-
-function inPlanes(words: Uint32Array): Uint8Array {
-  const out = new Uint8Array(words.length * 4);
-  for (let i = 0; i < words.length; i++) {
-    const word = words[i] ?? 0;
-    for (let plane = 0; plane < 4; plane++) out[plane * words.length + i] = word >>> (plane * 8);
-  }
-  return out;
-}
-
-function fromPlanes(bytes: Uint8Array): Uint32Array {
-  const out = new Uint32Array(bytes.length / 4);
-  for (let i = 0; i < out.length; i++)
-    for (let plane = 0; plane < 4; plane++)
-      out[i] = ((out[i] ?? 0) | ((bytes[plane * out.length + i] ?? 0) << (plane * 8))) >>> 0;
-  return out;
 }

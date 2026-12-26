@@ -55,8 +55,8 @@ export function comparePictures(program: Program) {
   const missing = () => {
     misses++;
   };
-  const plain = new Encoder(program.art, missing),
-    compact = new Encoder(program.art, missing, "local");
+  const complete = new Encoder(program.art, missing),
+    tracked = new Encoder(program.art, missing);
   const reference = new ModelDrawing();
   const normal = new Decoder(new ArtReader(program.rom)),
     browser = new Decoder(new ArtReader(program.rom));
@@ -65,16 +65,16 @@ export function comparePictures(program: Program) {
       return misses;
     },
     restore() {
-      plain.invalidateDrawing();
-      compact.invalidateDrawing();
+      complete.invalidateDrawing();
+      tracked.invalidateDrawing();
     },
     check(c: Console, frame: number) {
       try {
         const shown = shownBy(c, frame);
         // Keep the comparison independent of dirty-page tracking.
         const { video, ...full } = shown;
-        const raw = plain.encode(full, c.sound.messages, frame);
-        const packet = compact.encode(shown, c.sound.messages, frame);
+        const raw = complete.encode(full, c.sound.messages, frame);
+        const packet = tracked.encode(shown, c.sound.messages, frame);
         const legacy = normal.decode(raw);
         const current = browser.decode(packet);
         if (!Bun.deepEquals(legacy, current)) throw Error(`Decoded pictures differ at tick ${frame}`);
