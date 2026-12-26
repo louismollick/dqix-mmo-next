@@ -33,12 +33,7 @@ if (!existsSync(join(LLVM, "wasm-ld")))
  * DQIX_BUILD=game/build/checked.
  */
 const CHECKED = process.argv.includes("--checked");
-/** Compare MODEL against original words, or test game state without drawing. */
-const MODEL_FLAGS = process.argv.includes("--dual")
-  ? ["-DDUAL"]
-  : process.argv.includes("--models")
-    ? ["-DMODEL_ONLY"]
-    : [];
+const MODEL_FLAGS = process.argv.includes("--dual") ? ["-DDUAL"] : ["-DMODEL_ONLY"];
 /** Debug: readable stacks, and every function exported. */
 const DEBUG = process.argv.includes("--debug");
 const OUT = join(GAME, CHECKED ? "build/checked" : "build");
