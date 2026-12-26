@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Console, loadProgram, type Program } from "../src/console.ts";
 import { readDump } from "./harvest.ts";
@@ -29,7 +29,8 @@ function replay(program: Program, name: string) {
   const word = (at: number) => c.view.getUint32(at, true);
   // Keep pointers the game has already changed. Only rebind original
   // function references from the overlays live at this call.
-  for (const id of ["main", "ov000", "ov017", routine === "turn" ? "ov024" : "ov023"]) {
+  const overlays = routine === "save" ? ["ov002"] : ["ov000", routine === "turn" ? "ov024" : "ov023"];
+  for (const id of ["main", "ov017", ...overlays]) {
     const module = program.modules.find((m) => m.name === id);
     if (!module) throw Error(id);
     const rom = new DataView(module.bytes.buffer, module.bytes.byteOffset, module.bytes.byteLength);
@@ -48,6 +49,7 @@ function replay(program: Program, name: string) {
       );
   }
   const game = c.game as typeof c.game & {
+    WriteSaveData_020a9eb8(progress: number, scratch: number, options: number, quick: number): number;
     ProcessCombatTurn(battle: number, allocator: number): void;
     UpdateBattleEndRewardsPhase_ov023_021edf54(scene: number): number;
     ReadLevelEntries_02082490(...args: number[]): number;
@@ -55,6 +57,15 @@ function replay(program: Program, name: string) {
   const [at, allocator] = values;
   if (!at) throw Error(name);
   switch (routine) {
+    case "save": {
+      const [, scratch, options, quick, ticks] = values;
+      if (!scratch || options === undefined || !quick || !ticks) throw Error(name);
+      c.view.setBigUint64(c.game.gHost.value, (BigInt(ticks) - 1n) << 6n, true);
+      const buffer = word(at + 4);
+      expect(game.WriteSaveData_020a9eb8(at, scratch, options, quick)).toBe(1);
+      compare("Quick Save", buffer, 0x7000);
+      break;
+    }
     case "turn":
       if (!allocator) throw Error(name);
       game.ProcessCombatTurn(at, allocator);
@@ -89,15 +100,100 @@ function replay(program: Program, name: string) {
 }
 
 test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
-  "cartridge battle turns, rewards and levels",
+  "cartridge battle turns, rewards, levels and Quick Save",
   () => {
     const program = loadProgram(DQIX_ROM, "");
     const names = readdirSync(DQIX_CARTRIDGE)
       .filter((n) => n.endsWith(".before.gz"))
       .sort();
-    for (const routine of ["turn", "reward", "level"])
+    for (const routine of ["turn", "reward", "level", "save"])
       expect(names.some((n) => n.includes(`-${routine}-`))).toBe(true);
     for (const name of names) replay(program, name.slice(0, -10));
+  },
+  120000,
+);
+
+// Both cold boots stop on field control. The emulator can interrupt a move
+// between displacement and collision resolution. Sample its settled updates,
+// then compare changes only, including the final position after loading.
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
+  "cartridge field routes",
+  () => {
+    const program = loadProgram(DQIX_ROM, "");
+    for (const route of ["menu", "chest", "stairs", "shop", "inn", "command"]) {
+      const dir = join(DQIX_CARTRIDGE, "field", route);
+      const lines = (file: string) => readFileSync(join(dir, file), "utf8").trim().split("\n");
+      const controls = lines("controls");
+      const rows = lines("field.tsv");
+      expect(rows.length).toBe(controls.length);
+      const c = new Console(program, { bootTime, save: readFileSync(join(dir, "input.sav")) });
+      for (let i = 0; i < 2400 && !c.game.party_ready(0); i++) c.frame({ buttons: i % 24 < 4 ? 1 : 0 });
+      expect(c.game.party_ready(0)).toBe(1);
+      c.view.setBigUint64(0x02108ddc, 2n, true);
+      const word = (at: number) => c.view.getUint32(at, true);
+      const xyz = (at: number) => [word(at + 68) | 0, word(at + 72) | 0, word(at + 76) | 0];
+      const actual: string[] = [],
+        expected: string[] = [];
+      function append(track: string[], row: number[]) {
+        const entry = row.join(" ");
+        if (track.at(-1) !== entry) track.push(entry);
+      }
+      const triggers: string[] = [],
+        referenceTriggers: string[] = [];
+      // On the chest route DeSmuME interrupts the collision step on even VBlanks.
+      const settled = route === "chest" ? 1 : 0;
+      let loading = false;
+      const first = c.view.getUint16(0x020fb3f0, true);
+      for (const [i, input] of controls.entries()) {
+        c.frame({ buttons: Number.parseInt(input, 10) });
+        const map = c.view.getUint16(0x020fb3f0, true);
+        const row = rows[i]?.split("\t");
+        if (!row?.[2]) throw Error(route);
+        const [, place, , fighting, , , , progress, x, y, z, , , gold] = row;
+        const resources = word(state);
+        const task = word(resources + 0x3734);
+        const manager = word(resources + 0x3718);
+        const event = task && c.memory[task + 3] ? c.view.getUint16(task + 8, true) : 0;
+        const battle = Number(!!(manager && word(manager + 0x6ac)));
+        append(triggers, [event, battle]);
+        append(referenceTriggers, [Number.parseInt(row[2], 16), Number(fighting)]);
+        // During a warp the old actor continues sliding after the map ID
+        // changes. Compare the destination and the landing once it settles.
+        const end = i === controls.length - 1;
+        loading ||= map !== first;
+        if (!loading || end)
+          append(actual, [map, ...xyz(word(state + 8)), word(state + 0x5cbc), word(state + 0x3970)]);
+        if ((i % 2 === settled && Number(place) === first) || end)
+          append(expected, [place, x, y, z, progress, gold].map(Number));
+      }
+      // A script can hand off to battle within one tick, or leave one idle VBlank.
+      const started = (events: string[]) => events.filter((entry) => entry !== "0 0");
+      expect(started(triggers), route).toEqual(started(referenceTriggers));
+      expect(actual, route).toEqual(expected);
+      const dump = readDump(join(dir, `${controls.length - 1}.bin.gz`));
+      for (const [at, size] of [
+        [0x02108844, 0x333],
+        [state + 0x5cb0, 16],
+        [state + 0x5cd0, 12],
+        [state + 0x2a10, 0xf60],
+        [state + 0x474 + 0x454, 0x112],
+      ] as const) {
+        expect(
+          Buffer.compare(c.memory.subarray(at, at + size), dump.subarray(at - ram, at - ram + size)),
+          route,
+        ).toBe(0);
+      }
+      if (route === "shop" || route === "stairs") {
+        for (let i = 4; i < 0xe9; i++) {
+          const ptr = state + 8 + i * 4;
+          const ref = dump.readUInt32LE(ptr - ram);
+          if (ref)
+            expect(xyz(word(ptr)), `${route} actor ${i}`).toEqual(
+              [68, 72, 76].map((off) => dump.readInt32LE(ref - ram + off)),
+            );
+        }
+      }
+    }
   },
   120000,
 );
