@@ -248,7 +248,6 @@ withSaves("field Heroes use the same commands across movement, camera turns, men
         drawingNumber: -2,
         memory,
         drawing: shown.drawing,
-        lists: new Map(),
         scene: shown.scene,
         movie: null,
       },

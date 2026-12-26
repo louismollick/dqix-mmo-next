@@ -15,7 +15,6 @@ test.skipIf(!DQIX_ROM)("an unknown palette is omitted, retried and never sent as
   const picture: Picture = {
     memory,
     drawing: new Uint32Array(0),
-    lists: new Map(),
     scene: { place: 0, map: "", overlays: [] },
     movie: null,
   };

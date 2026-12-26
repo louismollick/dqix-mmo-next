@@ -32,7 +32,6 @@ function field(facing = identity): Update {
     input: 0,
     drawing: Uint32Array.of(17, ...body, 21),
     models: new Map(),
-    lists: new Map(),
     scene: { place: 1, map: "", overlays: [], hero: [1, 1 + body.length] },
     ghosts: [],
     guests: [],

@@ -14,7 +14,6 @@ test("Ghost deltas keep queued frames intact as Heroes move, swap slots and leav
     drawingNumber: -2,
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     drawing: new Uint32Array(),
-    lists: new Map<number, Uint8Array>(),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
   };
@@ -51,7 +50,6 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
     drawingNumber: -2,
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     drawing: new Uint32Array(),
-    lists: new Map<number, Uint8Array>(),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
   };

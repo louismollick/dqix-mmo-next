@@ -17,7 +17,6 @@ test("drawing deltas keep signed limits, repeated commands and fresh backgrounds
   const art = new ArtIndex(rom);
   const view: Picture = {
     drawing: new Uint32Array(),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
@@ -34,9 +33,9 @@ test("drawing deltas keep signed limits, repeated commands and fresh backgrounds
 
 test("reject oversized, truncated and invalid drawing changes", () => {
   expect(() => decode(0, 0xffffffff, 0)).toThrow("Oversized drawing changes");
-  expect(() => decode(0, 3, 0, 1)).toThrow("ends too early");
-  expect(() => decode(0, 2, 0, 1)).toThrow("drawing run");
-  expect(() => decode(0, 2, 0, 0x220)).toThrow("Truncated drawing command");
+  expect(() => decode(0, 3, 1)).toThrow("ends too early");
+  expect(() => decode(0, 2, 1)).toThrow("drawing run");
+  expect(() => decode(0, 2, 0x220)).toThrow("Truncated drawing command");
 });
 
 test("validate region spans before expanding a fill", () => {
@@ -83,7 +82,6 @@ test("deltas preserve repeated matrices, bit 31 and earlier pictures", () => {
   const art = new ArtIndex(rom);
   const view: Picture = {
     drawing: new Uint32Array(),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
@@ -119,7 +117,6 @@ test("message letters scroll without shifting portraits or corrupting later draw
   const hero = [0x110, 2, 0x15];
   const view: Picture = {
     drawing: new Uint32Array(),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [], hero: [9, 12] },
     movie: null,
@@ -177,7 +174,6 @@ test("window borders resize across updates without moving the following portrait
   const raw = Uint32Array.of(0x16f9, -4096, 0, 252 << 12, 72 * 3166, 0x1234, 0, ...new Uint32Array(16), 0x15);
   const view: Picture = {
     drawing: raw,
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [], hero: [23, 24] },
     movie: null,
@@ -212,7 +208,6 @@ test("only opaque scene fades repeat the quad, even across an opacity change", (
   const decoder = new Decoder(new ArtReader(rom));
   const view: Picture = {
     drawing: Uint32Array.of(0x3f6, 0, 0x3210, 30, 0x15),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [], hero: [4, 5] },
     movie: null,
@@ -241,7 +236,6 @@ test("reject oversized browser drawings before sending, including fade and borde
   const rom = new Rom(() => new Uint8Array(512));
   const view: Picture = {
     drawing: new Uint32Array(2049 * 9),
-    lists: new Map(),
     memory: REGIONS.map(([, size]) => new Uint8Array(size)),
     scene: { place: 1, map: "", overlays: [] },
     movie: null,
@@ -275,8 +269,8 @@ test("reject oversized browser drawings before sending, including fade and borde
   expect(() => encoder.background(view)).toThrow("Oversized drawing");
 });
 
-test("obsolete billboard and texture commands cannot enter the drawing", () => {
-  for (const header of [0x7fa, 0x9f8]) {
+test("obsolete address, billboard and texture commands cannot enter the drawing", () => {
+  for (const header of [0x2f0, 0x7fa, 0x9f8]) {
     const raw = new Uint32Array((header >>> 8) + 1);
     raw[0] = header;
     expect(() => decodeDrawing(raw)).toThrow("Invalid drawing command");

@@ -1,9 +1,11 @@
 /** Only the story and model tests compare against a command stream. */
 import { MODEL, type ModelRecord } from "../model.ts";
-import { COMMAND_WORDS, DRAW_FROM_MEMORY, MAX_DRAWING, type Scene } from "../picture.ts";
+import { COMMAND_WORDS, MAX_DRAWING, type Scene } from "../picture.ts";
 import type { Drawing, ModelDraw } from "./drawing.ts";
 import { get } from "./joints.ts";
 import { ModelPlayer } from "./player.ts";
+
+export const DRAW_FROM_MEMORY = 0xf0;
 
 class Words {
   readonly data = new Uint32Array(MAX_DRAWING);

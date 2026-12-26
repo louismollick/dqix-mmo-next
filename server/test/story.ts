@@ -5,14 +5,14 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
 import { ModelDrawing } from "@dqix/wire/model/reference";
-import { Decoder, Encoder, type Update } from "@dqix/wire/stream";
+import { Decoder, Encoder } from "@dqix/wire/stream";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";
 import { hasQuickSave, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
 import { newDirectory } from "./library.ts";
 import { bootTime, referenceMovie } from "./replay.ts";
-import { inlineScenery, normalizeSetup } from "./scenery.ts";
+import { inlineScenery, normalizeSetup, type ReferencePicture } from "./scenery.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const windowSize = 360;
@@ -20,7 +20,7 @@ const windowSize = 360;
 // Reading the current bone temporarily replaces the projection with identity
 // and restores it without drawing. Match only whole commands at a boundary.
 const trackingRead = [0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2];
-export function withoutTrackingReads(picture: Update): Update {
+export function withoutTrackingReads(picture: ReferencePicture): ReferencePicture {
   const { drawing, scene } = picture;
   let out: Uint32Array | undefined;
   let to = 0,

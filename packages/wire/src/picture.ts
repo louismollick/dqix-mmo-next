@@ -38,9 +38,6 @@ export const COMMAND_WORDS: Record<number, number> = {
   [MODEL_BOUNDS]: 0,
 }; // biome-ignore format: a table
 
-/** Our own 3D command: draw the list of commands at an address, of so many bytes. */
-export const DRAW_FROM_MEMORY = 0xf0;
-
 /** What the game is doing, for the client to lay its two screens out on one. */
 export type Scene = {
   /** Restored games keep their boot language even when the preference changes. */
@@ -77,8 +74,6 @@ export type Picture = {
   memory: Uint8Array[];
   /** The 3D chip's commands: each a word (its number, from bit 8 how many words follow), then those. */
   drawing: Uint32Array;
-  /** The command lists that DRAW_FROM_MEMORY names, by address. */
-  lists: Map<number, Uint8Array>;
   scene: Scene;
   movie: Movie | null;
   origins?: Origin[];
@@ -88,7 +83,6 @@ export type Picture = {
 /** What comes before the bytes in a packed picture: all but the memory, whose sizes are known. */
 type Contents = {
   drawing: number;
-  lists: [address: number, length: number][];
   scene: Scene;
   movie: Movie | null;
   origins?: Origin[];
@@ -97,19 +91,10 @@ type Contents = {
 
 const padded = (length: number) => (length + 3) & ~3;
 
-/** A picture as bytes: [length of the JSON][JSON][memory][drawing][lists], each a multiple of 4 long. */
-export function packPicture({
-  memory,
-  drawing,
-  lists,
-  scene,
-  movie,
-  origins,
-  guestModels,
-}: Picture): Uint8Array {
+/** A picture as bytes: [length of the JSON][JSON][memory][drawing], each a multiple of 4 long. */
+export function packPicture({ memory, drawing, scene, movie, origins, guestModels }: Picture): Uint8Array {
   const contents: Contents = {
     drawing: drawing.length,
-    lists: [...lists].map(([address, list]) => [address, list.length]),
     scene,
     movie,
     ...(origins && { origins }),
@@ -117,7 +102,7 @@ export function packPicture({
   };
   const json = new TextEncoder().encode(JSON.stringify(contents));
   const drawn = new Uint8Array(drawing.buffer, drawing.byteOffset, drawing.byteLength);
-  const parts = [json, ...memory, drawn, ...lists.values()];
+  const parts = [json, ...memory, drawn];
   const out = new Uint8Array(parts.reduce((sum, part) => sum + padded(part.length), 4));
   new DataView(out.buffer).setUint32(0, json.length, true);
   let at = 4;
@@ -143,7 +128,6 @@ export function unpackPicture(bytes: Uint8Array): Picture {
   return {
     memory,
     drawing: new Uint32Array(drawn.buffer, drawn.byteOffset, contents.drawing),
-    lists: new Map(contents.lists.map(([address, size]) => [address, next(size)])),
     scene: contents.scene,
     movie: contents.movie,
     ...(contents.origins && { origins: contents.origins }),
