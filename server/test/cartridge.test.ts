@@ -113,6 +113,25 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
   120000,
 );
 
+// ARM9 QueueSoundCommand captures use archive/file/offset, independent of
+// which free player each driver picked. A prepare alone makes no sound.
+function starts() {
+  const prepared = new Map<number, string>();
+  const cues: string[] = [];
+  return {
+    cues,
+    queue(op: number, player: number, id: string) {
+      if (op === 2) prepared.set(player, id);
+      if (op === 0) cues.push(id);
+      if (op === 3) {
+        const cue = prepared.get(player);
+        if (!cue) throw Error("Missing prepared sequence");
+        cues.push(cue);
+      }
+    },
+  };
+}
+
 // Both cold boots stop on field control. The emulator can interrupt a move
 // between displacement and collision resolution. Sample its settled updates,
 // then compare changes only, including the final position after loading.
@@ -120,9 +139,19 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
   "cartridge field routes",
   () => {
     const program = loadProgram(DQIX_ROM, "");
+    const bleeps = readFileSync(join(DQIX_CARTRIDGE, "field", "bleeps"), "utf8")
+      .trim()
+      .split("\n");
     for (const route of ["menu", "chest", "stairs", "shop", "inn", "command"]) {
       const dir = join(DQIX_CARTRIDGE, "field", route);
       const lines = (file: string) => readFileSync(join(dir, file), "utf8").trim().split("\n");
+      const original = starts(),
+        server = starts();
+      for (const line of lines("cues")) {
+        const [, op, player, archive, file, offset] = line.split(" ").map(Number);
+        if (op === undefined || player === undefined) throw Error(route);
+        original.queue(op, player, `${["bgm", "se_btl", "se_norm"][archive ?? -1]} ${file} ${offset}`);
+      }
       const controls = lines("controls");
       const rows = lines("field.tsv");
       expect(rows.length).toBe(controls.length);
@@ -146,6 +175,11 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
       const first = c.view.getUint16(0x020fb3f0, true);
       for (const [i, input] of controls.entries()) {
         c.frame({ buttons: Number.parseInt(input, 10) });
+        for (const m of c.sound.messages) {
+          if (m.type === "startPrepared") server.queue(3, m.player, "");
+          if (m.type === "prepare" || m.type === "start")
+            server.queue(m.type === "prepare" ? 2 : 0, m.player, `${m.archive} ${m.sequence} ${m.offset}`);
+        }
         const map = c.view.getUint16(0x020fb3f0, true);
         const row = rows[i]?.split("\t");
         if (!row?.[2]) throw Error(route);
@@ -170,6 +204,11 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
       const started = (events: string[]) => events.filter((entry) => entry !== "0 0");
       expect(started(triggers), route).toEqual(started(referenceTriggers));
       expect(actual, route).toEqual(expected);
+      // The text bleeps repeat as letters appear. Loading delays change
+      // how many play before the next button dismisses a dialogue page.
+      const ordered = (cues: string[]) =>
+        cues.filter((cue, i) => cue !== cues[i - 1] || !bleeps.includes(cue));
+      expect(ordered(server.cues), route).toEqual(ordered(original.cues));
       const dump = readDump(join(dir, `${controls.length - 1}.bin.gz`));
       for (const [at, size] of [
         [0x02108844, 0x333],
