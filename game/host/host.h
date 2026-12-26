@@ -46,6 +46,7 @@ void OverlayLoaded(int overlayId);
 struct DrawList { unsigned int length, words[0x20000]; };
 #define DRAW_FROM_MEMORY 0xf0 // our own command: a list at an address, of so many bytes
 void DrawFromMemory(const void* list, unsigned int length);
+void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top);
 /** A write to one of the 3D chip's ports. */
 extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned int offset);
 

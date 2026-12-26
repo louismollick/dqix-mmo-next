@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { ArtReader } from "@dqix/wire/art";
 import { REGIONS } from "@dqix/wire/picture";
-import { Decoder, Encoder } from "@dqix/wire/stream";
+import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { BUTTONS, loadProgram } from "../src/console.ts";
 import { Game } from "../src/game.ts";
@@ -59,12 +59,9 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       const menu = decoder.decode(live.encode(shown, [], 0));
       expect(menu.scene.overlays[0]).toBe(5);
       expect(menu.frame).toBe(1101);
-      expect(
-        Buffer.compare(
-          new Uint8Array(menu.drawing.buffer),
-          new Uint8Array(shown.drawing.buffer, shown.drawing.byteOffset, shown.drawing.byteLength),
-        ),
-      ).toBe(0);
+      const { drawing, letters } = decodeDrawing(shown.drawing);
+      expect(letters.length).toBeGreaterThan(0);
+      expect(menu.drawing).toEqual(drawing);
       for (const [start, size] of REGIONS) {
         const region = new Uint8Array(size);
         for (const picture of [field, menu])

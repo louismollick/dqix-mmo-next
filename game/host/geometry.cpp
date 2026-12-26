@@ -295,6 +295,35 @@ void DrawFromMemory(const void* list, unsigned int length)
     write(length);
 }
 
+// Leave the three saved slots exactly as a glyph draw would. A later
+// matrix restore can still read them after the matching pops. The identity
+// scale and the final scale inside the last push affect no saved matrix.
+void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top)
+{
+    const int origin[] = { x << 12, y << 12, (z + 1024) << 12 };
+    const int offset[] = { 0, 16 << 12, 0 };
+    const int flip[] = { 4096, -4096, 4096 };
+    const int one = 1;
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x1c, origin);
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x1c, offset);
+    runMatrixCommand(0x1b, flip);
+    runMatrixCommand(0x11, nullptr);
+    for (int i = 0; i < 3; i++) runMatrixCommand(0x12, &one);
+
+    // In display order, using only the already visible letter's parameters.
+    write(0xf3 | 8 << 8);
+    write(x);
+    write(y);
+    write(z);
+    write(texture);
+    write(palette);
+    write(colour);
+    write(alpha);
+    write(top);
+}
+
 // Commands execute synchronously. The game only waits for their results
 // on hardware. One remaining caller mixes the flag bits into the RNG.
 extern "C" unsigned int GeometrySeedBits()

@@ -147,3 +147,44 @@ test("reject malformed sparse offsets, masks, references, runs and local pose sp
   expect(() => decode(0, 10, 0xffffffff, 2, 0, 0)).toThrow("local pose span");
   expect(() => decode(0, 10, 0, 2, 0, 2, 0x220, 0)).toThrow("pose header");
 });
+
+test("message letters scroll without shifting portraits or corrupting later drawing deltas", () => {
+  const rom = new Rom(() => new Uint8Array(512));
+  const art = new ArtIndex(rom);
+  const hero = [0x110, 2, 0x15];
+  const view: Picture = {
+    drawing: new Uint32Array(),
+    lists: new Map(),
+    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
+    scene: { place: 1, map: "", overlays: [], hero: [9, 12] },
+    movie: null,
+  };
+  for (const mode of [false, true, "local"] as const) {
+    const encoder = new Encoder(art, undefined, mode);
+    const decoder = new Decoder(new ArtReader(rom));
+    for (const top of [-8, 1, 10, 23, -5]) {
+      const glyph = [0x8f3, -3, -5, -12, 0x10000, 0x120, 0x3333, 18, top];
+      view.drawing = Uint32Array.of(...glyph, ...hero, ...glyph, 0x150, 0);
+      encoder.invalidateDrawing();
+      const { drawing, scene } = decoder.decode(encoder.background(view));
+      expect(scene.hero).toEqual([64, 67]);
+      expect(drawing.slice(...(scene.hero ?? []))).toEqual(Uint32Array.from(hero));
+      expect(drawing.slice(0, 64)).toEqual(drawing.slice(67, 131));
+      expect(drawing.slice(131)).toEqual(Uint32Array.of(0x150, 0));
+      expect(drawing.slice(2, 5)).toEqual(Uint32Array.of(-3 << 12, -5 << 12, 1012 << 12));
+      const rows = Math.max(0, Math.min(16, 5 + top));
+      expect(drawing[38]).toBe(rows << 20);
+      expect(drawing[40]).toBe((16 - rows) << 24);
+      const repeated = decoder.decode(encoder.background(view));
+      expect(repeated.scene.hero).toEqual(scene.hero);
+      expect(repeated.drawing).toBe(drawing);
+    }
+    view.drawing = Uint32Array.from(hero);
+    view.scene.hero = [0, 3];
+    encoder.invalidateDrawing();
+    const previous = decoder.decode(encoder.background(view));
+    expect(previous.drawing).toEqual(view.drawing);
+    expect(previous.scene.hero).toEqual([0, 3]);
+    view.scene.hero = [9, 12];
+  }
+});

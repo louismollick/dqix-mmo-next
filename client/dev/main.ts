@@ -1,5 +1,6 @@
 import { Rom } from "@dqix/rom/rom";
 import { unpackPicture } from "@dqix/wire/picture";
+import { decodeDrawing } from "@dqix/wire/stream";
 import { Renderer } from "../src/render/renderer.ts";
 import { loadFonts } from "../src/render/typefaces.ts";
 import { drawScreens } from "./screens.ts";
@@ -34,8 +35,11 @@ const fitCanvas = () => {
 fitCanvas();
 addEventListener("resize", fitCanvas);
 
-const load = async (file: string) =>
-  unpackPicture(new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer()));
+const load = async (file: string) => {
+  const picture = unpackPicture(new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer()));
+  picture.drawing = decodeDrawing(picture.drawing).drawing;
+  return picture;
+};
 
 const toBase64 = (bytes: Uint8Array) => {
   let text = "";

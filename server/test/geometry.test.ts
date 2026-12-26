@@ -11,6 +11,7 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   if (!program) throw Error("Missing debug program");
   const c = new Console(program, { bootTime });
   const chip = c.game as typeof c.game & {
+    DrawGlyphQuad_020417b0(slot: number, colour: number, bounds: number, alpha: number): void;
     StartGeometry(): void;
     GeometrySeedBits(): number;
     func_020c56b0(out: number): number;
@@ -40,6 +41,27 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   send(0x15);
   send(0x10, 2);
   send(0x15);
+  // A message must leave both the live matrix and the three addressable
+  // stack entries intact, even when the next command explicitly restores one.
+  const slot = out + 128;
+  c.view.setInt32(slot + 12, 14, true);
+  c.view.setInt32(slot + 16, -3, true);
+  c.view.setInt16(slot + 20, -9, true);
+  chip.DrawGlyphQuad_020417b0(slot, 0x7fff, 0, 31);
+  expect(chip.GeometrySeedBits() >>> 0).toBe(0x86008000);
+  read();
+  expect([...clip.slice(12)]).toEqual([0, 0, 0, one]);
+  send(0x14, 2);
+  read();
+  expect([...clip.slice(12)]).toEqual([14 * one, 13 * one, 1015 * one, one]);
+  expect(clip[5]).toBe(-one);
+  expect(direction[4]).toBe(one);
+  send(0x14, 1);
+  read();
+  expect([...clip.slice(12)]).toEqual([14 * one, -3 * one, 1015 * one, one]);
+  send(0x14, 0);
+  read();
+  expect([...clip.slice(12)]).toEqual([0, 0, 0, one]);
   function visible(x: number) {
     send(0x70, x & 0xffff, one << 16, one | (one << 16));
     expect(chip.func_020c56b0(out)).toBe(0);

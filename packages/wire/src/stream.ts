@@ -14,6 +14,7 @@ import type { SoundMessage } from "@dqix/sound/messages";
 import { type ArtIndex, type ArtReader, UnclassifiedArt } from "./art.ts";
 import { Reader, Writer } from "./bytes.ts";
 import { type Ghost, PALETTES, type ProjectedGhost, reproject } from "./ghost.ts";
+import { DRAW_GLYPH, expandGlyphs, GLYPH_WORDS, glyphScene } from "./glyph.ts";
 import type { MovieCue } from "./movies.ts";
 import { COMMAND_WORDS, DRAW_FROM_MEMORY, type Movie, type Picture, REGIONS, type Scene } from "./picture.ts";
 import { expand, posed } from "./pose.ts";
@@ -93,19 +94,34 @@ class Lists {
 }
 
 /** The lists that commands draw: [address, length]. */
-function* drawn(drawing: Uint32Array, begin = 0, end = 0): Generator<[number, number]> {
+function* drawn(
+  drawing: Uint32Array,
+  begin = 0,
+  end = 0,
+  letters?: number[] | true,
+): Generator<[number, number]> {
   if (drawing.length > MAX_DRAWING) throw new Error("Oversized drawing");
   for (let i = 0; i < drawing.length; ) {
     const header = drawing[i++] ?? 0;
     const op = header & 255;
     const count = header >>> 8;
-    if (count !== (op === DRAW_FROM_MEMORY ? 2 : COMMAND_WORDS[op]) || i + count > drawing.length)
-      throw new Error("Invalid drawing command");
+    const expected =
+      op === DRAW_FROM_MEMORY ? 2 : op === DRAW_GLYPH && letters ? GLYPH_WORDS : COMMAND_WORDS[op];
+    if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
     if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
       throw Error("Local pose splits a command");
+    if (op === DRAW_GLYPH && Array.isArray(letters)) letters.push(i - 1);
     if (op === DRAW_FROM_MEMORY) yield [drawing[i] ?? 0, drawing[i + 1] ?? 0];
     i += count;
   }
+}
+
+/** Live updates and offline pictures share the same command expansion. */
+export function decodeDrawing(raw: Uint32Array, begin = 0, end = 0) {
+  const letters: number[] = [];
+  const lists = new Set<number>();
+  for (const [address] of drawn(raw, begin, end, letters)) lists.add(address);
+  return { drawing: expandGlyphs(raw, letters), lists, letters };
 }
 
 /** A field Ghost is a delta. An inn guest uses the same model format, captured
@@ -350,7 +366,7 @@ export class Encoder {
     // The bytes behind each address can still change.
     if (!sparse) {
       this.#active.clear();
-      for (const [address, length] of drawn(drawing)) {
+      for (const [address, length] of drawn(drawing, 0, 0, true)) {
         if (address < 0x02000000 || !length || length % 4 || address + length > 0x02400000)
           throw new Error("Invalid drawing address");
         if (!this.#active.has(address)) this.#active.set(address, length);
@@ -399,7 +415,8 @@ export class Decoder {
   // Keep the compact baseline separate from the exact drawing used by
   // rendering, portraits and Ghost projection.
   #raw = new Uint32Array(0);
-  #drawing = new Uint32Array(0);
+  #letters: number[] = [];
+  #drawing: Uint32Array = new Uint32Array(0);
   #ghosts: Ghost[] = [];
   #projected: Ghost[] = [];
   #camera?: Uint32Array;
@@ -454,7 +471,10 @@ export class Decoder {
         end = begin + full.length;
         this.#drawing = replace(raw, begin, begin + size, full);
       } else this.#drawing = raw;
-      this.#lists.use(new Set([...drawn(this.#drawing, begin, end)].map(([address]) => address)));
+      const decoded = decodeDrawing(this.#drawing, begin, end);
+      this.#drawing = decoded.drawing;
+      this.#letters = decoded.letters;
+      this.#lists.use(decoded.lists);
     }
     const previous = this.#ghosts;
     const header = from.number();
@@ -472,8 +492,10 @@ export class Decoder {
     if (extras.movie !== undefined) this.#movie = extras.movie && this.#art.movies.resolve(extras.movie);
     // Keep source poses for the next delta. Only the displayed copy uses
     // this viewer's camera, which can move even while a Ghost stands still.
-    const hero = this.#scene.hero;
-    if (local && (hero?.[0] !== begin || hero[1] !== end)) throw Error("Local pose outside Hero");
+    if (local && (this.#scene.hero?.[0] !== begin || this.#scene.hero[1] !== end))
+      throw Error("Local pose outside Hero");
+    const scene = glyphScene(this.#scene, this.#letters);
+    const hero = scene.hero;
     if (hero && this.#ghosts.length) {
       const camera = this.#drawing.subarray(...hero);
       this.#projected = this.#ghosts.map((model, i) => {
@@ -491,7 +513,7 @@ export class Decoder {
       lists: this.#lists.all(),
       ghosts: this.#projected,
       guests: this.#guests,
-      scene: this.#scene,
+      scene,
       movie: this.#movie,
       sound: extras.sound ?? [],
     };
