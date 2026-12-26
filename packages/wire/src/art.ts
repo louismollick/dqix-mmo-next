@@ -136,7 +136,6 @@ export class ArtIndex {
     number,
     { file: number; member: number; part: number; start: number; data: Uint8Array }[]
   >();
-  readonly members = new Map<number, string>();
   constructor(readonly rom: Rom) {
     this.movies = new Movies(rom);
     this.#tiles = new Tiles(rom);
@@ -159,11 +158,6 @@ export class ArtIndex {
           return { file, member, part, data };
         });
         for (const location of locations) {
-          if (
-            location.archive &&
-            (path === "data/pack_lv5/chara_pc.gp2" || path === "data/pack_lv5/chara_mp.gp2")
-          )
-            this.members.set(location.archive, `${file}.${member}`);
           const data = dataParts[location.part];
           if (data && data[0] === 66) {
             const models = this.models.get(location.archive) ?? [];
@@ -390,22 +384,19 @@ export class ArtIndex {
 export class ArtReader {
   readonly movies: Movies;
   readonly #tiles: Tiles;
-  get rom() {
-    return this.#rom;
-  }
   readonly #rom: Rom;
   readonly #artFiles = new Set<number>();
   /** Files taken apart, and their unfolded members by "file/member". */
   readonly #files = new Kept<number, ReturnType<typeof unfold>>(8);
-  readonly #members: Kept<string, Uint8Array[]>;
+  readonly #members = new Kept<string, Uint8Array[]>(12 << 20, (parts) =>
+    parts.reduce((sum, part) => sum + part.length, 0),
+  );
 
-  /** `most` is how many bytes of unfolded art to keep for the next time. */
-  constructor(rom: Rom, most = 12 << 20) {
+  constructor(rom: Rom) {
     this.movies = new Movies(rom);
     this.#tiles = new Tiles(rom);
     this.#rom = rom;
     for (const [path, id] of rom.paths) if (!NOT_ART.test(path)) this.#artFiles.add(id);
-    this.#members = new Kept(most, (parts) => parts.reduce((sum, part) => sum + part.length, 0));
   }
 
   /** Resolve a newly bound MODEL handle. A private copy keeps patches local
