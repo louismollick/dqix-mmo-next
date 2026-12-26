@@ -49,6 +49,7 @@ function replay(program: Program, name: string) {
       );
   }
   const game = c.game as typeof c.game & {
+    IsConditionMet_0205faf4(flags: number, condition: number, extra: number): number;
     WriteSaveData_020a9eb8(progress: number, scratch: number, options: number, quick: number): number;
     ProcessCombatTurn(battle: number, allocator: number): void;
     CollectObjectIndicesBySelector_ov000_021820bc(
@@ -84,6 +85,19 @@ function replay(program: Program, name: string) {
       compare("actions", at + 0x821c, 0xb40);
       compare("defeats and outcome", at + 0x8d5c, 0x158);
       if (frame === "0010285") {
+        // The captured Hero's style scores tie for first at indices 0 and 2.
+        // Style 5 exceeds charm by 28 - 9.
+        const condition = 0x027e2000;
+        function check(...fields: number[]) {
+          new Uint16Array(c.memory.buffer, condition, fields.length).set(fields);
+          return game.IsConditionMet_0205faf4(0, condition, 0);
+        }
+        expect(check(45, 0)).toBe(1);
+        expect(check(45, 2)).toBe(1);
+        expect(check(45, 5)).toBe(0);
+        expect(check(46, 5, 18, 1)).toBe(0);
+        expect(check(46, 5, 19, 1)).toBe(1);
+
         // The first actor is an enemy targeting the party. The battle script
         // uses the returned count to visit the objects written by each selector.
         const out = 0x027e2000;
