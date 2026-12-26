@@ -11,100 +11,102 @@ export function externalDatabase(db: Database) {
   return !!db.query("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='external_login'").get();
 }
 
-export function openDatabase(
-  path: string,
-  mode: "live" | "external" | "prepare-copy" | "upgrade-copy" = "live",
-) {
-  const db = new Database(path, { create: true, strict: true });
-  const legacy = db.query("SELECT 1 FROM pragma_table_info('games') WHERE name='state'").get();
-  // Dropping the old column in place would break rollback even if the new
-  // server then refused to resume a checkpoint from the previous build.
-  if (legacy && mode !== "upgrade-copy") {
-    db.close();
-    throw new Error("Old checkpoint layout. Run upgrade prepare on the previous build first.");
-  }
-  if (mode !== "upgrade-copy" && db.query("SELECT 1 FROM sqlite_schema WHERE name='transfer'").get()) {
-    db.close();
-    throw new Error("Unfinished upgrade. Never serve a staging database.");
-  }
-  if (mode === "external" || mode === "live") {
-    try {
-      // Unmarked existing databases belong to the local preview. Only a
-      // new, empty database may be initialized for an external provider.
-      db.transaction(() => {
-        if (mode === "external" && !db.query("SELECT 1 FROM sqlite_schema").get())
-          db.exec("CREATE TABLE external_login (enabled INTEGER PRIMARY KEY)");
-        if (externalDatabase(db) !== (mode === "external"))
-          throw new Error("Wrong sign-in mode for database");
-      }).immediate();
-    } catch (error) {
-      db.close();
-      throw error;
-    }
-  }
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = FULL;
-    PRAGMA foreign_keys = ON;
-    CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY, code TEXT UNIQUE NOT NULL);
-    CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, account TEXT REFERENCES accounts, expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS heroes (
+const schema = `
+    PRAGMA user_version = 1;
+    CREATE TABLE accounts (id TEXT PRIMARY KEY, code TEXT UNIQUE NOT NULL);
+    CREATE TABLE sessions (token TEXT PRIMARY KEY, account TEXT REFERENCES accounts, expires INTEGER NOT NULL);
+    CREATE TABLE heroes (
       id TEXT PRIMARY KEY, account TEXT REFERENCES accounts, updated INTEGER NOT NULL,
       save BLOB, backup BLOB, deleted INTEGER
     );
-    CREATE TABLE IF NOT EXISTS maps (
+    CREATE TABLE maps (
       key TEXT PRIMARY KEY, entry TEXT NOT NULL, seen INTEGER NOT NULL, found TEXT,
       discoverer TEXT, owner TEXT REFERENCES heroes, discovered INTEGER
     );
-    CREATE TABLE IF NOT EXISTS fresh (
+    CREATE TABLE fresh (
       key TEXT REFERENCES maps, hero TEXT REFERENCES heroes, PRIMARY KEY(key,hero)
     );
-    CREATE TABLE IF NOT EXISTS clears (
+    CREATE TABLE clears (
       key TEXT REFERENCES maps, hero TEXT REFERENCES heroes, name TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(key,hero)
     );
-    CREATE TABLE IF NOT EXISTS games (
+    CREATE TABLE games (
       hero TEXT PRIMARY KEY REFERENCES heroes, version TEXT NOT NULL, frame INTEGER NOT NULL,
       checkpoint INTEGER NOT NULL, held TEXT NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS snapshots (
+    CREATE TABLE snapshots (
       hero TEXT PRIMARY KEY REFERENCES games ON DELETE CASCADE, state BLOB NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS snapshot_parts (
+    CREATE TABLE snapshot_parts (
       hero TEXT NOT NULL REFERENCES games ON DELETE CASCADE, part INTEGER NOT NULL, data BLOB NOT NULL,
       PRIMARY KEY(hero,part)
     );
-    CREATE TABLE IF NOT EXISTS canvassed (
+    CREATE TABLE canvassed (
       hero TEXT REFERENCES heroes, player BLOB NOT NULL, PRIMARY KEY(hero,player)
     );
-    CREATE TABLE IF NOT EXISTS portable (
+    CREATE TABLE portable (
       hero TEXT PRIMARY KEY REFERENCES games ON DELETE CASCADE, frame INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS visits (
+    CREATE TABLE visits (
       host TEXT PRIMARY KEY REFERENCES games, records BLOB NOT NULL, departing INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS seats (
+    CREATE TABLE seats (
       hero TEXT PRIMARY KEY REFERENCES games, host TEXT NOT NULL REFERENCES visits ON DELETE CASCADE,
       slot INTEGER NOT NULL CHECK (slot BETWEEN 0 AND 3), home BLOB, UNIQUE(host,slot)
     );
-    CREATE TABLE IF NOT EXISTS profiles (
-      hero TEXT PRIMARY KEY REFERENCES games, name TEXT NOT NULL, level INTEGER NOT NULL,
+    CREATE TABLE profiles (
+      hero TEXT PRIMARY KEY REFERENCES games ON DELETE CASCADE, name TEXT NOT NULL, level INTEGER NOT NULL,
       vocation INTEGER NOT NULL, updated INTEGER NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS backgrounds (
-      hero TEXT PRIMARY KEY REFERENCES games, picture BLOB NOT NULL
+    CREATE TABLE backgrounds (
+      hero TEXT PRIMARY KEY REFERENCES games ON DELETE CASCADE, picture BLOB NOT NULL
     );
-    CREATE TABLE IF NOT EXISTS inputs (
-      hero TEXT REFERENCES games, frame INTEGER, pressed TEXT NOT NULL, PRIMARY KEY(hero, frame)
+    CREATE TABLE inputs (
+      hero TEXT REFERENCES games ON DELETE CASCADE, frame INTEGER, pressed TEXT NOT NULL, PRIMARY KEY(hero, frame)
     );
-  `);
-  // Updating the frame counter in a row containing a full snapshot made
-  // SQLite process megabytes per player per tick, even on an idle field.
-  if (legacy) {
+    CREATE TABLE social_cards (
+      hero TEXT PRIMARY KEY REFERENCES heroes, name TEXT NOT NULL, code TEXT UNIQUE NOT NULL
+    );
+    CREATE TABLE privacy (
+      account TEXT PRIMARY KEY REFERENCES accounts, audience TEXT NOT NULL
+    );
+    CREATE TABLE reports (
+      reporter TEXT REFERENCES accounts, target TEXT REFERENCES accounts, reason TEXT NOT NULL, created INTEGER NOT NULL
+    );
+    CREATE TABLE friends (
+      sender TEXT REFERENCES accounts, recipient TEXT REFERENCES accounts,
+      src TEXT REFERENCES social_cards, dst TEXT REFERENCES social_cards,
+      accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(src,dst)
+    );
+    CREATE INDEX incoming ON friends(dst);
+    CREATE TRIGGER retire_friends AFTER UPDATE OF deleted ON heroes
+      WHEN NEW.deleted IS NOT NULL BEGIN
+        DELETE FROM friends WHERE src=NEW.id OR dst=NEW.id;
+      END;
+    CREATE TABLE protections (
+      owner TEXT REFERENCES accounts, target TEXT REFERENCES accounts,
+      handle TEXT NOT NULL, mode TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(owner,target)
+    );
+`;
+
+export function openDatabase(path: string, mode: "live" | "external" = "live") {
+  const db = new Database(path, { create: true, strict: true });
+  try {
     db.transaction(() => {
-      db.exec("INSERT INTO snapshots SELECT hero,state FROM games; ALTER TABLE games DROP COLUMN state");
-    })();
+      const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version;
+      if (version === 0 && !db.query("SELECT 1 FROM sqlite_schema").get()) {
+        if (mode === "external") db.exec("CREATE TABLE external_login (enabled INTEGER PRIMARY KEY)");
+        db.exec(schema);
+      } else if (version !== 1) {
+        throw new Error("Unsupported database schema. Set DQIX_DB to a fresh database.");
+      }
+      if (externalDatabase(db) !== (mode === "external")) throw new Error("Wrong sign-in mode for database");
+    }).immediate();
+    db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON");
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
   }
-  return db;
 }
 
 export class Accounts {

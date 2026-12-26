@@ -6,7 +6,7 @@ import { ArtReader } from "@dqix/wire/art";
 import { Decoder, Encoder } from "@dqix/wire/stream";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { BUTTONS, type Console, loadProgram } from "../src/console.ts";
-import { Game } from "../src/game.ts";
+import { Game, resetIncompatibleGames } from "../src/game.ts";
 import { Controls, parseMessage } from "../src/input.ts";
 import { shownBy } from "../src/picture.ts";
 import { crc32, hasQuickSave, SLOT, savedMap, storable } from "../src/save.ts";
@@ -139,7 +139,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       }
       expect(Buffer.compare(resumed.console.state(), first.console.state())).toBe(0);
       await expect(Game.open(db, { ...p, version: "other" }, id, save)).rejects.toThrow(
-        "previous game build",
+        "Incompatible game checkpoint",
       );
       db.query("DELETE FROM snapshots WHERE hero=?").run(id);
       await expect(Game.open(db, p, id, save)).rejects.toThrow("Missing game snapshot");
@@ -210,6 +210,10 @@ test.skipIf(!DQIX_ROM)(
       expect(accounts.hero(id, slot.id)?.save).toBeNull();
       const reopened = await Game.open(db, program, slot.id, null);
       expect(Buffer.compare(game.console.state(), reopened.console.state())).toBe(0);
+      resetIncompatibleGames(db, "next");
+      expect(accounts.list(id)[0]?.summary).toBeNull();
+      const fresh = await Game.open(db, { ...program, version: "next" }, slot.id, null);
+      expect(fresh.console.memory[0x01ffd366]).toBe(21);
     } finally {
       db.close();
     }
@@ -669,4 +673,43 @@ test.skipIf(!DQIX_ROM)(
     }
   },
   30000,
+);
+
+test("storage uses WAL NORMAL and refuses unversioned or different schemas", () => {
+  const root = mkdtempSync(join(tmpdir(), "schema-"));
+  try {
+    for (const version of [0, 2]) {
+      const file = join(root, String(version));
+      const db = openDatabase(file);
+      expect(db.query("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+      expect(db.query("PRAGMA synchronous").get()).toEqual({ synchronous: 1 });
+      db.exec(`PRAGMA user_version=${version}`);
+      db.close();
+      expect(() => openDatabase(file)).toThrow("fresh database");
+    }
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
+test.skipIf(!DQIX_BASE_SAVE)(
+  "a build change falls back to a valid backup and leaves matching games alone",
+  () => {
+    const db = openDatabase(":memory:");
+    try {
+      const accounts = new Accounts(db);
+      const save = readFileSync(DQIX_BASE_SAVE);
+      const { id } = accounts.provision(save);
+      const hero = accounts.list(id)[0]?.id;
+      const other = accounts.create(id)?.id;
+      if (!hero || !other) throw Error("Missing Heroes");
+      db.query("UPDATE heroes SET backup=save,save=X'00' WHERE id=?").run(hero);
+      db.query("INSERT INTO games VALUES (?,'old',2,0,''),(?,'next',4,0,'')").run(hero, other);
+      resetIncompatibleGames(db, "next");
+      expect(accounts.hero(id, hero)?.save).toEqual(new Uint8Array(save));
+      expect(db.query("SELECT hero,frame FROM games").all()).toEqual([{ hero: other, frame: 4 }]);
+    } finally {
+      db.close();
+    }
+  },
 );

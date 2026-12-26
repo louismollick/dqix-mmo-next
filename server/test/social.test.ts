@@ -389,7 +389,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
 );
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
-  "a failed shared commit publishes no frames and both players recover from disk",
+  "a failed commit stops only its owner and publishes no uncommitted frame",
   async () => {
     const site = mkdtempSync(join(tmpdir(), "commit-"));
     mkdirSync(join(site, "assets"));
@@ -404,36 +404,23 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       const a = connect(first),
         b = connect(second);
       await Promise.all([a.expectGhosts(1), b.expectGhosts(1)]);
-      const frames = () => db.query<{ frame: number }, []>("SELECT frame FROM games ORDER BY hero").all();
-      const last = frames();
-      // Both individual writes succeed. Only the outer COMMIT checks the constraint.
       db.exec(`CREATE TEMP TABLE parents(id INTEGER PRIMARY KEY);
         CREATE TEMP TABLE deferred(id INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED);
         CREATE TEMP TRIGGER fail_commit AFTER UPDATE OF frame ON games WHEN NEW.hero='${second.hero}'
         BEGIN INSERT INTO deferred VALUES(1); END;`);
       await b.closed;
-      expect(frames()).toEqual(last);
-      await a.closed;
       expect(db.inTransaction).toBe(false);
-      for (const [socket, owner] of [
-        [a, first],
-        [b, second],
-      ] as const) {
-        const row = db
-          .query<{ frame: number }, [string]>("SELECT frame FROM games WHERE hero=?")
-          .get(owner.hero);
-        expect(row?.frame).toBe(socket.frame);
-      }
+      expect(db.query("SELECT frame FROM games WHERE hero=?").get(second.hero)).toEqual({ frame: b.frame });
+      const last = a.frame;
+      await a.expectGhosts(0);
+      expect(a.frame).toBeGreaterThan(last);
       db.exec("DROP TRIGGER fail_commit");
-      const c = connect(first),
-        d = connect(second);
-      await Promise.all([c.expectGhosts(1), d.expectGhosts(1)]);
-      expect(c.views[0]?.frame).toBe(a.frame + 1);
+      const d = connect(second);
+      await Promise.all([a.expectGhosts(1), d.expectGhosts(1)]);
       expect(d.views[0]?.frame).toBe(b.frame + 1);
-      // A failure confined to one savepoint must not disconnect the other player.
       db.exec(`CREATE TEMP TRIGGER fail_one BEFORE UPDATE OF frame ON games WHEN NEW.hero='${first.hero}'
         BEGIN SELECT RAISE(ABORT,'one game failed'); END;`);
-      await c.closed;
+      await a.closed;
       const before = d.frame;
       await d.expectGhosts(0);
       expect(d.frame).toBeGreaterThan(before);
