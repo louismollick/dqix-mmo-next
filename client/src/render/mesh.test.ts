@@ -103,6 +103,7 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
   const words = new Uint32Array(bytes.buffer);
   words.set([bytes.length, 72, 80, 144]);
   words.set([4096, 4096], 7);
+  bytes[22] = 3; // the only texture transform in the game
   bytes[72] = 1;
   function item(at: number, offset: number) {
     words.set([256, 8 << 16, 4, offset], at / 4);
