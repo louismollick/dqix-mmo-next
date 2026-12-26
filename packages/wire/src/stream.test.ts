@@ -316,22 +316,23 @@ test("reject oversized browser drawings before sending, including sparse fade an
   expect(() => encoder.background(view)).toThrow("Oversized drawing");
 });
 
-test("material pivots and matrix formats survive sparse changes inside a Hero and a Ghost", () => {
+test("a lower-left texture transform survives inside a Hero and a Ghost", () => {
   const rom = new Rom(() => new Uint8Array(512));
   const art = new ArtIndex(rom);
-  // A 4x2 texture shifted a quarter across and an eighth down. A quarter
-  // turn reverses direction between the centre and lower-left conventions.
-  // biome-ignore format: header, material size, scale, rotation and offset
+  // A 4x2 texture shifted a quarter across and an eighth down.
   const transform = (type: number, load: number) => [
-    0x9f8, (type << 4) | load, 0x20004, 4096, 4096, 4096, 4096, type === 1 ? 4096 << 16 : 4096, 1024, 512,
+    0x9f8,
+    (type << 4) | load,
+    0x20004,
+    4096,
+    4096,
+    4096,
+    4096,
+    4096,
+    1024,
+    512,
   ];
-  // biome-ignore format: one matrix per row
-  const matrices = [
-    [0, -2048, 0, 0, 8192, 0, 0, 0, 0, 0, 0, 0, -65536, 147456, 0, 4096],
-    [4096, 0, 0, 0, 4096, 0, 0, 0, 0, -65536, -16384, 0],
-    [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 180224, -131072, 0, 4096],
-    [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 229376, 98304, 0, 4096],
-  ];
+  const matrix = [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 229376, 98304, 0, 4096];
   const camera = [
     MODEL_CONFIG,
     ...new Uint32Array(16),
@@ -353,44 +354,44 @@ test("material pivots and matrix formats survive sparse changes inside a Hero an
   for (const mode of [false, true, "local"] as const) {
     const encoder = new Encoder(art, undefined, mode);
     const decoder = new Decoder(new ArtReader(rom));
-    for (const [type, matrix] of matrices.entries()) {
-      const drawing = Uint32Array.of(...camera, ...transform(type, 8), ...transform(type, 0));
-      const scene: Picture["scene"] = { map: "", place: 1, overlays: [], hero: [0, drawing.length] };
-      const model = {
-        drawing,
-        lists: new Map<number, Uint8Array>(),
-        textures: new Map<number, Uint8Array>(),
-      };
-      encoder.invalidateDrawing();
-      const packet = encoder.encode(
-        { ...model, scene, movie: null, memory, frame: 0, drawingNumber: -2 },
-        [],
-        0,
-        [model],
-      );
-      if (mode === "local" && type) expect(packet[3]).toBe(4);
-      const frame = decoder.decode(packet);
-      const op = type === 1 ? 0xc17 : 0x1016;
-      // biome-ignore format: load, then multiply
-      const expected = Uint32Array.of(...setup,
+
+    const drawing = Uint32Array.of(...camera, ...transform(3, 8), ...transform(3, 0));
+    const scene: Picture["scene"] = { map: "", place: 1, overlays: [], hero: [0, drawing.length] };
+    const model = {
+      drawing,
+      lists: new Map<number, Uint8Array>(),
+      textures: new Map<number, Uint8Array>(),
+    };
+    encoder.invalidateDrawing();
+    const packet = encoder.encode(
+      { ...model, scene, movie: null, memory, frame: 0, drawingNumber: -2 },
+      [],
+      0,
+      [model],
+    );
+
+    const frame = decoder.decode(packet);
+    const op = 0x1016;
+    // biome-ignore format: load, then multiply
+    const expected = Uint32Array.of(...setup,
         0x110, 3, op, ...matrix, 0x110, 2,
         0x110, 3, op + 2, ...matrix, 0x110, 2,
       );
-      expect(frame.scene.hero).toEqual([0, expected.length]);
-      expect(frame.drawing).toEqual(expected);
-      expect(frame.ghosts[0]?.drawing).toEqual(expected);
-      expect(decodeDrawing(expected).drawing).toBe(expected);
-    }
+    expect(frame.scene.hero).toEqual([0, expected.length]);
+    expect(frame.drawing).toEqual(expected);
+    expect(frame.ghosts[0]?.drawing).toEqual(expected);
+    expect(decodeDrawing(expected).drawing).toBe(expected);
   }
-  expect(() => decodeDrawing(Uint32Array.from(transform(4, 8)))).toThrow("Invalid texture transform");
-  expect(() => decodeDrawing(Uint32Array.from(transform(0, 8).slice(0, -1)))).toThrow(
+  for (const type of [0, 1, 2, 4])
+    expect(() => decodeDrawing(Uint32Array.from(transform(type, 8)))).toThrow("Invalid texture transform");
+  expect(() => decodeDrawing(Uint32Array.from(transform(3, 8).slice(0, -1)))).toThrow(
     "Invalid drawing command",
   );
 });
 
 test("texture scale rounds down before wrapping even beyond double precision", () => {
   const max = 0x7fffffff;
-  const raw = Uint32Array.of(0x9f8, 0x1e, 0x20004, max, 4096, -max, 4096, 4096 << 16, 0, 0);
+  const raw = Uint32Array.of(0x9f8, 0x3e, 0x20004, max, 4096, -max, 4096, 4096 << 16, 0, 0);
   // -(2^31 - 1)^2 is one below a multiple of 4096.
   expect(decodeDrawing(raw).drawing[3]).toBe(0xfffff);
 });

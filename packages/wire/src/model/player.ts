@@ -12,7 +12,7 @@ import {
   SCALE,
   TRANSLATION,
 } from "./joints.ts";
-import { Material, materialClip, textureSet, visibilityClip } from "./materials.ts";
+import { Material, materialClip, textureSet } from "./materials.ts";
 import { Matrices } from "./matrices.ts";
 import { model } from "./model.ts";
 
@@ -39,8 +39,7 @@ function cache<T>(parse: (data: Uint8Array) => T) {
 const read = cache(model),
   joints = cache(jointClip),
   materials = cache(materialClip),
-  textures = cache(textureSet),
-  visibility = cache(visibilityClip);
+  textures = cache(textureSet);
 
 function length(m: Int32Array, i: number) {
   const x = get(m, i),
@@ -199,9 +198,10 @@ export class ModelPlayer {
     m[8] = a;
     if (r.hook === kind) {
       if (free) {
-        if (offset && m[11]) {
-          const slope = Math.round((get(m, 9) * 4096) / m[11]);
-          m[9] = get(m, 9) + Math.round((slope * offset * z) / (4096 * 4096));
+        if (offset && Math.abs(get(m, 11)) >= 4) {
+          const slope = Math.round((get(m, 9) * 4096) / get(m, 11));
+          const depth = Math.round((offset * z) / 4096);
+          m[9] = get(m, 9) + Math.round((slope * depth) / 4096);
         }
         m[0] = x;
         m[4] = y;
@@ -270,16 +270,14 @@ export class ModelPlayer {
       visible = true,
       opaque = true,
       refresh = r.refresh;
+    // A tracked camera still evaluates joints and their stored matrices.
+    const draw = !(r.flags & 4);
     for (const cmd of data.commands) {
+      if (!draw && cmd.kind !== 6 && cmd.kind !== 9) continue;
       switch (cmd.kind) {
-        case 2: {
+        case 2:
           visible = cmd.visible;
-          for (const c of r.visibility) {
-            const entry = c.tracks[cmd.index] ?? 0;
-            if ((entry & 0x300) === 0x100) visible = visibility(this.resolve, c.handle)(entry & 255, c.time);
-          }
           break;
-        }
         case 3:
           if (visible) {
             this.#writer?.emit(0x114, cmd.index);

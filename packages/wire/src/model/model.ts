@@ -22,7 +22,7 @@ function commands(d: DataView, start: number, end: number, envelopes: number) {
     const index = byte();
     switch (kind) {
       case 2:
-        result.push({ kind, index, visible: !!byte() } as const);
+        result.push({ kind, visible: !!byte() } as const);
         break;
       case 3:
       case 4:
@@ -65,7 +65,9 @@ export function model(data: Uint8Array) {
     w = (p: number) => d.getUint32(p, true);
   const materials = w(8),
     shapes = w(12),
-    type = d.getUint8(22);
+    rule = d.getUint8(21);
+  if (rule !== 0 && rule !== 2) throw Error("Invalid scaling rule");
+  if (d.getUint8(22) !== 3) throw Error("Invalid texture transform");
   const joints = dictionary(d, 64, (p) => bindJoint(d, 64 + w(p)));
   const table = 64 + d.getUint16(70, true);
   const names = table + d.getUint16(table + 2, true);
@@ -75,9 +77,9 @@ export function model(data: Uint8Array) {
     billboardOffset: offset?.values[11] ?? 0,
     scale: d.getInt32(28, true),
     inverse: d.getInt32(32, true),
-    rule: d.getUint8(21),
+    rule,
     joints,
-    materials: dictionary(d, materials + 4, (p) => material(d, materials + w(p), type)),
+    materials: dictionary(d, materials + 4, (p) => material(d, materials + w(p))),
     meshes: dictionary(d, shapes, (p) => {
       const at = shapes + w(p),
         offset = at + w(at + 8),

@@ -19,6 +19,7 @@ function shape() {
   w(4, 84);
   w(8, 100);
   w(12, 164);
+  data[22] = 3;
   w(28, 4096);
   w(32, 4096);
   offset(64, 16);
@@ -42,7 +43,7 @@ function command(tracks = Uint16Array.of(256)) {
   const packed = new Uint32Array(Math.ceil(tracks.length / 2));
   new Uint16Array(packed.buffer).set(tracks);
   const layers = [2, 4096, 1024, 0, tracks.length, ...packed, 3, 4096, 3072, 0, 1, 256];
-  const fields = [1, 0, 8, 0, ...defaults, -1, 0, 0, 0, 4096, 0, 0, 0, 1, 2, ...layers, 1, ...defaults, 0, 0];
+  const fields = [1, 0, 0, ...defaults, -1, 0, 0, 0, 4096, 0, 0, 0, 1, 2, ...layers, 1, ...defaults, 0];
   return readModel(Uint32Array.of(MODEL | (fields.length << 8), ...fields));
 }
 
@@ -101,19 +102,12 @@ test("compressed keys and both layer weights affect the exact draw and the store
   expect(player.words(r)[1]).toBe(1);
 });
 
-test("visibility bits span frames without padding and hide the mesh after binding the material", () => {
-  const data = new Uint8Array(16);
-  data.set([86, 0, 65, 86, 2, 0, 5, 0, 16, 0, 0, 0, 1, 2]);
-  const resources = [undefined, shape(), clip(0, 0), clip(0, 0), data];
-  const player = new ModelPlayer((h) => resources[h]),
-    r = command();
-  const layer = { handle: 4, time: 0, weight: 4096, texture: 0, tracks: Uint16Array.of(256) };
-  r.visibility.push(layer);
-  const visible = player.words(r).slice();
-  layer.time = 4096;
-  expect(player.words(r)).toEqual(visible.slice(0, -3));
-  layer.tracks[0] = 260;
-  expect(player.words(r)).toEqual(visible);
+test("a camera target stores its joint but emits neither materials nor meshes", () => {
+  const resources = [undefined, shape(), clip(12, 20), clip(-8, 12)];
+  const player = new ModelPlayer((h) => resources[h]);
+  const r = command();
+  r.flags = 4;
+  expect(player.words(r)).toEqual(Uint32Array.of(0x31c, 5, 0, 0, 0x113, 3));
 });
 
 test("an intervening bounds test preserves stack depth and overwrites the next slot", () => {
@@ -126,4 +120,29 @@ test("an intervening bounds test preserves stack depth and overwrites the next s
   expect(player.matrices.current.position[9]).toBe(0);
   player.command(Uint32Array.of(0x114, 1), 0);
   expect(player.matrices.current.position[9]).toBe(4096);
+});
+
+test("a free billboard rounds depth first and skips near-zero camera Z", () => {
+  const data = new Uint8Array(240);
+  data.set(shape());
+  data.set([7, 0, 1], 84);
+  const d = new DataView(data.buffer);
+  d.setUint16(74, 136, true);
+  d.setUint32(76, 160, true);
+  data.set(new TextEncoder().encode("zure"), 208);
+  data[224] = 6;
+  d.setInt32(236, 108544, true);
+  const player = new ModelPlayer(() => data);
+  const r = command();
+  r.joints.clips = [];
+  r.hook = 7;
+  for (const [z, x] of [
+    [-122880, 4593],
+    [-3, 39406],
+    [3, 39406],
+  ] as const) {
+    player.matrices.current.position.set([4096, 0, 0, 0, 4096, 0, 0, 0, 4095, 39406, 0, z]);
+    player.draw(r);
+    expect(player.matrices.current.position[9]).toBe(x);
+  }
 });

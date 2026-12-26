@@ -58,6 +58,7 @@ export class Models {
     const word = (p: number) => view.getUint32(p, true);
     const field = (off: number) => (context ? word(context + off) : 0);
     if (field(0x28) || field(0x30)) throw Error("Custom model program");
+    if (field(24)) throw Error("Unsupported visibility animation");
     const flags = field(0);
     const defaults = [word(config + 0x94), word(config + 0x98), word(config + 0x9c)];
     const joints = field(0x34),
@@ -67,7 +68,6 @@ export class Models {
       0,
       model,
       flags,
-      word(config + 0xfc),
       +(dma === -1),
       ...defaults,
       part,
@@ -107,7 +107,7 @@ export class Models {
       if (key) this.sources.set(key, { context, field: offset, words: result });
       return result;
     };
-    record.push(...source(0x34, field(16), []), ...source(0x38, field(8), defaults), ...clips(field(24)));
+    record.push(...source(0x34, field(16), []), ...source(0x38, field(8), defaults));
     record[0] = MODEL | ((record.length - 1) << 8);
     if (record.length > left) throw Error("Full drawing");
     const out = new Uint32Array(this.c.memory.buffer, at, left);
@@ -158,7 +158,7 @@ export class Models {
     };
     for (const handle of [r.model, r.joints.model, r.materials.model])
       add(handle, view.getUint32(handle, true));
-    for (const clip of [...r.joints.clips, ...r.materials.clips, ...r.visibility]) {
+    for (const clip of [...r.joints.clips, ...r.materials.clips]) {
       add(clip.handle);
       if (clip.texture) add(clip.texture, view.getUint32(clip.texture + 20, true));
     }

@@ -26,8 +26,8 @@ const texture: Kind = {
   args: 9,
   size: (raw, at) => {
     const type = (raw[at + 1] ?? 0) >>> 4;
-    if (type > 3) throw Error("Invalid texture transform");
-    return type === 1 ? 17 : 21;
+    if (type !== 3) throw Error("Invalid texture transform");
+    return 21;
   },
   draw: textureMatrix,
 };
@@ -133,37 +133,23 @@ function model(raw: Uint32Array, i: number, out: Uint32Array, to: number) {
 
 // Fixed-point products round down before wrapping to a signed register.
 // Large scale factors can exceed the exact integer range of a JS number.
-function product(a: number, b: number, bits = 12, c = 0, d = 0) {
-  const x = a * b,
-    y = c * d;
-  if (Math.abs(x) + Math.abs(y) <= Number.MAX_SAFE_INTEGER) return Math.floor((x + y) / (1 << bits)) | 0;
-  const sum = BigInt(a) * BigInt(b) + BigInt(c) * BigInt(d);
-  return Number(BigInt.asIntN(32, sum >> BigInt(bits)));
+function product(a: number, b: number) {
+  const x = a * b;
+  if (Math.abs(x) <= Number.MAX_SAFE_INTEGER) return Math.floor(x / 4096) | 0;
+  return Number(BigInt.asIntN(32, (BigInt(a) * BigInt(b)) >> 12n));
 }
 
 function textureMatrix(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
-  const flags = raw[at + 1] ?? 0,
-    load = flags & 8;
-  const stride = flags >>> 4 === 1 ? 3 : 4;
   out[to] = 0x110;
   out[to + 1] = 3;
-  out[to + 2] = stride === 3 ? (load ? 0xc17 : 0xc19) : load ? 0x1016 : 0x1018;
-  writeTextureMatrix(raw, at + 1, out, to + 3, stride);
-  out[to + 3 + 4 * stride] = 0x110;
-  out[to + 4 + 4 * stride] = 2;
+  out[to + 2] = (raw[at + 1] ?? 0) & 8 ? 0x1016 : 0x1018;
+  writeTextureMatrix(raw, at + 1, out, to + 3);
+  out[to + 19] = 0x110;
+  out[to + 20] = 2;
 }
 
-/** A material maps texture coordinates by a 2D affine transform. The
- * convention selects the pivot, rotation direction and offset units. */
-export function writeTextureMatrix(
-  raw: Uint32Array,
-  at: number,
-  out: Uint32Array | Int32Array,
-  to: number,
-  stride: 3 | 4,
-) {
+export function writeTextureMatrix(raw: Uint32Array, at: number, out: Uint32Array | Int32Array, to: number) {
   const flags = raw[at] ?? 0;
-  const type = flags >>> 4;
   const size = raw[at + 1] ?? 0;
   const w = size & 65535,
     h = size >>> 16;
@@ -177,44 +163,21 @@ export function writeTextureMatrix(
   const x = (raw[at + 7] ?? 0) | 0,
     y = (raw[at + 8] ?? 0) | 0;
 
-  if (stride === 4) out[to + 15] = 4096;
-  if (type === 1) {
-    // Origin-relative, with both offsets negated.
-    out[to] = product(sx, u);
-    out[to + stride + 1] = product(sy, v);
-    out[to + stride * 3] = product(Math.imul(-w, product(sx, x, 8)), u);
-    out[to + stride * 3 + 1] = product(Math.imul(-h, product(sy, y, 8)), v);
-    return;
-  }
-
+  out[to + 15] = 4096;
   const a = product(sx, cos),
     b = product(sy, sin);
   const c = product(sx, sin),
     d = product(sy, cos);
-  let tx: number, ty: number;
-  if (type === 0) {
-    // Rotate around the centre, scale from the lower left.
-    tx = Math.imul(w, 8 * (sx - c - a) - product(sx, x, 8));
-    ty = Math.imul(h, 8 * (8192 + b - d - sy) + product(sy, y, 8));
-  } else if (type === 2) {
-    // Translate relative to the centre before rotating and scaling.
-    const dx = Math.imul(w, -2048 - x),
-      dy = Math.imul(h, y - 2048);
-    tx = (product(a, dx, 8, -c, dy) + w * 32768) | 0;
-    ty = (product(b, dx, 8, d, dy) + h * 32768) | 0;
-  } else {
-    // Lower-left pivot. Round the rotated offset before applying scale.
-    const dx = Math.floor((x * cos + y * sin) / 4096);
-    const dy = flags & 2 ? -y | 0 : Math.floor((x * sin - y * cos) / 4096);
-    tx = Math.imul(w * 16, c - product(sx, dx));
-    ty = Math.imul(h * 16, 4096 - d - product(sy, dy));
-  }
+  // Lower-left pivot. Round the rotated offset before applying scale.
+  const dx = Math.floor((x * cos + y * sin) / 4096);
+  const dy = flags & 2 ? -y | 0 : Math.floor((x * sin - y * cos) / 4096);
+  const tx = Math.imul(w * 16, c - product(sx, dx));
+  const ty = Math.imul(h * 16, 4096 - d - product(sy, dy));
 
   // Aspect correction uses a rounded ratio and a 32-bit product.
-  const sign = type === 0 ? -1 : 1;
   out[to] = product(a, u);
-  out[to + 1] = product(Math.imul(sign * b, Math.round((h * 4096) / w)) >> 12, u);
-  out[to + 4] = product(Math.imul(-sign * c, Math.round((w * 4096) / h)) >> 12, v);
+  out[to + 1] = product(Math.imul(b, Math.round((h * 4096) / w)) >> 12, u);
+  out[to + 4] = product(Math.imul(-c, Math.round((w * 4096) / h)) >> 12, v);
   out[to + 5] = product(d, v);
   out[to + 12] = product(tx, u);
   out[to + 13] = product(ty, v);
