@@ -59,31 +59,6 @@
 // S = ( s_x  0  ) with translation (0, 16h(1 - s_y))
 //     (  0  s_y )
 
-void Nitro3Di_BoneMatrixDataSubmissionProcType0(BoneMatrixRenderData* renderData)
-{
-    if (!(renderData->flags & 4))
-    {
-        if (!(renderData->flags & 2))
-        {
-            // Combine rotation matrix with translation part
-            Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)renderData->rotationMatrix.entries, 12);
-        }
-        else
-        {
-            Nitro3Di_SendFifoCommand(GXFifoCommand_TranslateMatrix, (uint32_t*)&renderData->translate, 3);
-        }
-    }
-    else if (!(renderData->flags & 2))
-    {
-        Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)renderData->rotationMatrix.entries, 9);
-    }
-
-    if (!(renderData->flags & 1))
-    {
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, (uint32_t*)&renderData->scale_v0, 3);
-    }
-}
-
 void Nitro3Di_BoneMatrixScaleCalculationProcType0(BoneMatrixRenderData* renderData, Nitro3DBoneMatrix::Scaling* scaling, uint8_t* ip, int boneMatrixFlags)
 {
     if (boneMatrixFlags & 4) // bone matrix has no scaling data
@@ -96,46 +71,6 @@ void Nitro3Di_BoneMatrixScaleCalculationProcType0(BoneMatrixRenderData* renderDa
     }
 
     renderData->flags |= 0x18;
-}
-
-void Nitro3Di_BoneMatrixDataSubmissionProcType1(BoneMatrixRenderData* renderData)
-{
-    bool needSubmitTranslateCommand = false;
-    if (!(renderData->flags & 4))
-        needSubmitTranslateCommand = true;
-
-    if ((renderData->flags & 0x20) && !(renderData->flags & 0x08))
-    {
-        if (needSubmitTranslateCommand)
-        {
-            Nitro3Di_SendFifoCommand(GXFifoCommand_TranslateMatrix, (uint32_t*)&renderData->translate, 3);
-            needSubmitTranslateCommand = false;
-        }
-        // secondary scaling should happen before translation but after everything else
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, (uint32_t*)&renderData->scale_v1, 3);
-    }
-
-    if (!(renderData->flags & 2)) // has rotation
-    {
-        if (needSubmitTranslateCommand)
-        {
-            // this 4x3 matrix represents rotating first, then translating
-            Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)renderData->rotationMatrix.entries, 12);
-            needSubmitTranslateCommand = false; // unused
-        }
-        else
-            Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)renderData->rotationMatrix.entries, 9);
-    }
-    else if (needSubmitTranslateCommand)
-    {
-        Nitro3Di_SendFifoCommand(GXFifoCommand_TranslateMatrix, (uint32_t*)&renderData->translate, 3);
-        needSubmitTranslateCommand = false; // unused
-    }
-
-    if (!(renderData->flags & 1)) // has scale
-    {
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, (uint32_t*)&renderData->scale_v0, 3);
-    }
 }
 
 void Nitro3Di_BoneMatrixScaleCalculationProcType1(BoneMatrixRenderData* renderData, Nitro3DBoneMatrix::Scaling* scaling, uint8_t* ip, int boneMatrixFlags)
@@ -393,47 +328,6 @@ void Nitro3Di_MaterialTextureMatrixLoadProcType0(MaterialRenderData* renderData)
     }
 
     Nitro3Di_SendFifoCommand(fifoData.commands, (uint32_t*)&fifoData + 1, 18);
-}
-
-void Nitro3Di_BoneMatrixDataSubmissionProcType2(BoneMatrixRenderData* renderData)
-{
-    bool bVar2 = false;
-    int flag10orflag8 = renderData->flags & 0x18;
-    if (!flag10orflag8)
-    {
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, (uint32_t*)&renderData->scale_v2, 3);
-    }
-    if (!(renderData->flags & 4)) // has translation
-    {
-        if (flag10orflag8)
-            bVar2 = true;
-        else
-        {
-            uint32_t scaledTranslation[3];
-            scaledTranslation[0] = ((int64_t)renderData->translate.x * renderData->scale_v1.x) >> 12;
-            scaledTranslation[1] = ((int64_t)renderData->translate.y * renderData->scale_v1.y) >> 12;
-            scaledTranslation[2] = ((int64_t)renderData->translate.z * renderData->scale_v1.z) >> 12;
-            Nitro3Di_SendFifoCommand(GXFifoCommand_TranslateMatrix, scaledTranslation, 3);
-        }
-    }
-
-    if (!(renderData->flags & 2)) // has rotation
-    {
-        if (bVar2) // do rotation then translation
-            Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)renderData->rotationMatrix.entries, 12);
-        else
-            Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat3x3, (uint32_t*)renderData->rotationMatrix.entries, 9);
-    }
-    else if (bVar2)
-    {
-        Nitro3Di_SendFifoCommand(GXFifoCommand_TranslateMatrix, (uint32_t*)&renderData->translate, 3);
-    }
-
-    if (!flag10orflag8)
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, (uint32_t*)&renderData->scale_v1, 3);
-
-    if (!(renderData->flags & 1)) // has scale
-        Nitro3Di_SendFifoCommand(GXFifoCommand_ScaleMatrix, (uint32_t*)&renderData->scale_v0, 3);
 }
 
 void Nitro3Di_BoneMatrixScaleCalculationProcType2(BoneMatrixRenderData* renderData, Nitro3DBoneMatrix::Scaling* scaling, uint8_t* ip, int boneMatrixFlags)

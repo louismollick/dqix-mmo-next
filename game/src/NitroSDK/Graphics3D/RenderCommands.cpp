@@ -144,7 +144,7 @@ static void SetUpRenderCommandHandler(Nitro3DRenderCommandHandler* handler, Nitr
     handler->modelMaterials = modelData->model->GetMaterialData();
     handler->meshList = modelData->model->GetMeshList();
     handler->pfnBoneMatrixRenderDataScalePopulate = g_nitro3DPopulateBoneMatrixScalingProcs[modelData->model->boneScalingMode];
-    handler->pfnBoneMatrixRenderDataSubmit = g_nitro3DSubmitBoneMatrixProcs[modelData->model->boneScalingMode];
+    handler->boneScalingMode = modelData->model->boneScalingMode;
     handler->pfnTextureMatrixCreate = g_nitro3DLoadMaterialTextureMatrixProcs[modelData->model->materialCallbackType];
 
     handler->upScale = modelData->model->upScale;
@@ -483,7 +483,7 @@ static void RenderCommand_5(Nitro3DRenderCommandHandler* handler, int)
         Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
 }
 
-extern "C" bool SubmitHeroJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint);
+extern "C" void SubmitJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint, unsigned mode);
 
 // multiply current matrix by bone matrix (on the left)
 // parameters: 
@@ -666,10 +666,7 @@ static void RenderCommand_6(Nitro3DRenderCommandHandler* handler, int modifier)
         flagbit6 = 0;
     
     if (flagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
-    {
-        if (!SubmitHeroJoint(handler->context->model, handler->pBoneMatrixRenderData))
-            handler->pfnBoneMatrixRenderDataSubmit(handler->pBoneMatrixRenderData);
-    }
+        SubmitJoint(handler->context->model, handler->pBoneMatrixRenderData, handler->boneScalingMode);
 
     handler->pBoneMatrixRenderData = NULL;
     if (callbackStage == 3)
@@ -978,7 +975,7 @@ static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier)
     handler->instructionPointer += numBytesConsumed;
 }
 
-extern "C" bool SubmitHeroSkin(const Nitro3DModel* model, const int* normal, const int* position);
+extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position);
 
 static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int modifier)
 {
@@ -1068,12 +1065,7 @@ static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int modifier)
     // Zero it explicitly so neither the display nor a Ghost reads past the matrix.
     Matrix4x3 direction = {};
     __builtin_memcpy(direction.entries, localCopy.mat3x3.entries, sizeof(localCopy.mat3x3.entries));
-    if (!SubmitHeroSkin(model, direction.entries, localCopy.mat4x3.entries))
-    {
-        func_020c5188(direction.entries);
-        GXFIFO_MATRIX_MODE = 1;
-        func_020c5188(localCopy.mat4x3.entries);
-    }
+    SubmitSkin(model, direction.entries, localCopy.mat4x3.entries);
     GXFIFO_MATRIX_MODE = 0;
     GXFIFO_MATRIX_GET = 1;
     GXFIFO_MATRIX_MODE = 2;

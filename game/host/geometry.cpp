@@ -266,14 +266,17 @@ static void copyWords(const void* src, unsigned int count)
     gDrawing->length += count;
 }
 
-// Two skeletons with up to 12 joints and four skin matrices each. An
-// unfamiliar layout still draws, but the encoder won't offer a ROM pose.
-static void transform(unsigned int op, const int* data)
+// Keep the field Hero's joint offsets for matching against the local ROM.
+// All models update the same live matrices, whether or not a pose is captured.
+static void transform(unsigned int op, const int* data, bool capture = false)
 {
     const int count = wordsOf(op);
     write(op | count << 8);
-    if (hero->transformCount < 32) hero->transforms[hero->transformCount] = gDrawing->length - hero->begin;
-    hero->transformCount++;
+    if (capture)
+    {
+        if (hero->transformCount < 32) hero->transforms[hero->transformCount] = gDrawing->length - hero->begin;
+        hero->transformCount++;
+    }
     copyWords(data, count);
     runMatrixCommand(op, data);
 }
@@ -283,29 +286,47 @@ static bool heroModel(const Nitro3DModel* model)
     return hero && geometry.mode == 2 && (model == hero->body || model == hero->cloth);
 }
 
-extern "C" bool SubmitHeroSkin(const Nitro3DModel* model, const int* normal, const int* position)
+extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position)
 {
-    if (!heroModel(model)) return false;
-    transform(0x17, normal);
+    const bool capture = heroModel(model);
+    transform(0x17, normal, capture);
     write(0x110);
     write(1);
     geometry.mode = 1;
-    transform(0x17, position);
-    return true;
+    transform(0x17, position, capture);
 }
 
-// For unscaled field joints the three submission procs agree. Apply the
-// transform once for readbacks and keep its location for pose verification.
-// The plain stream still needs the actual values.
-extern "C" bool SubmitHeroJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint)
+// Child bones can compensate for the parent's scale. The model format
+// specifies whether to scale the translation or submit it independently.
+extern "C" void SubmitJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint, unsigned mode)
 {
-    if (!heroModel(model) || (joint->flags & 0x19) != 0x19) return false;
-    bool rotate = !(joint->flags & 2), translate = !(joint->flags & 4);
-    if (!rotate && !translate) return true;
-    unsigned int op = !rotate ? 0x1c : translate ? 0x19 : 0x1a;
-    const int* data = rotate ? (const int*)&joint->rotationMatrix : (const int*)&joint->translate;
-    transform(op, data);
-    return true;
+    const unsigned flags = joint->flags;
+    const bool rotate = !(flags & 2);
+    bool translate = !(flags & 4);
+    const bool compensate = mode == 2 && !(flags & 0x18);
+    if (compensate)
+    {
+        transform(0x1b, joint->scale_v2.array);
+        if (translate)
+        {
+            int offset[3];
+            const int* xyz = (const int*)&joint->translate;
+            for (int i = 0; i < 3; i++) offset[i] = ((long long)xyz[i] * joint->scale_v1.array[i]) >> 12;
+            transform(0x1c, offset);
+            translate = false;
+        }
+    }
+    else if (mode == 1 && (flags & 0x28) == 0x20)
+    {
+        if (translate) transform(0x1c, (const int*)&joint->translate);
+        transform(0x1b, joint->scale_v1.array);
+        translate = false;
+    }
+    const bool capture = (flags & 0x19) == 0x19 && heroModel(model);
+    if (rotate) transform(translate ? 0x19 : 0x1a, joint->rotationMatrix.entries, capture);
+    else if (translate) transform(0x1c, (const int*)&joint->translate, capture);
+    if (compensate) transform(0x1b, joint->scale_v1.array);
+    if (!(flags & 1)) transform(0x1b, joint->scale_v0.array);
 }
 
 // Keep the game-visible matrix state, including direction before scale.

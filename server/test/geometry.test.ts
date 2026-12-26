@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { Console, loadProgram } from "../src/console.ts";
 import { bootTime } from "./replay.ts";
 
@@ -136,8 +137,8 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
     BeginHero(body: number, cloth: number): void;
     EndHero(drawn: number): void;
     SubmitModelConfig(config: number): void;
-    SubmitHeroJoint(model: number, joint: number): number;
-    SubmitHeroSkin(model: number, normal: number, position: number): number;
+    SubmitJoint(model: number, joint: number, mode: number): void;
+    SubmitSkin(model: number, normal: number, position: number): void;
     WriteGeometry(port: number, value: number, offset: number): void;
     func_020c54fc(out: number): number;
     func_020c552c(out: number): number;
@@ -169,13 +170,11 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   expect([...read().slice(12)]).toEqual([7, 9, 11, one, ...identity]);
   chip.BeginHero(body, 0);
   chip.SubmitModelConfig(at);
-  expect(chip.SubmitHeroJoint(model + 1, joint)).toBe(0);
-  expect(chip.SubmitHeroJoint(model, joint)).toBe(1);
+  chip.SubmitJoint(model, joint, 0);
   expect([...read().slice(12)]).toEqual([25, 19, 22, one, ...identity]);
-  expect(chip.SubmitHeroSkin(model, at + 19 * 4, at + 47 * 4)).toBe(1);
+  chip.SubmitSkin(model, at + 19 * 4, at + 47 * 4);
   expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
   chip.EndHero(1);
-  expect(chip.SubmitHeroJoint(model, joint)).toBe(0);
   chip.BeginHero(body, 0);
   chip.SubmitModelConfig(at);
   chip.EndHero(1);
@@ -184,4 +183,42 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([165, 227]);
   swap();
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
+});
+
+test.skipIf(!debug)("joint scale modes preserve submitted words and live clip and direction matrices", () => {
+  if (!program) throw Error("Missing debug program");
+  const c = new Console(program, { bootTime });
+  const chip = c.game as typeof c.game & {
+    gDrawing: WebAssembly.Global;
+    StartGeometry(): void;
+    SubmitJoint(model: number, joint: number, mode: number): void;
+    WriteGeometry(port: number, value: number, offset: number): void;
+    func_020c54fc(out: number): number;
+    func_020c552c(out: number): number;
+  };
+  chip.StartGeometry();
+  const joint = 0x02300000;
+  const data = new Int32Array(c.memory.buffer, joint, 22);
+  // Synthetic joint, including negative scale and non-integral translations.
+  data.set([
+    0, 4711, 3096, -4096, 2367, 8193, -4095, 4741, 1361, 2550, 3000, 1096, 12, 4096, 700, 17, 99, -4, 4096,
+    -10004, 22005, 7161,
+  ]);
+  const addr = c.view.getUint32(chip.gDrawing.value, true);
+  const end = () => addr + 4 + 4 * c.view.getUint32(addr, true);
+  const hash = createHash("sha256");
+  for (let mode = 0; mode < 3; mode++)
+    for (let flags = 0; flags < 64; flags++) {
+      chip.WriteGeometry(0x04000440, 2, 0);
+      chip.WriteGeometry(0x04000454, 0, 0);
+      data[0] = flags;
+      const before = end();
+      chip.SubmitJoint(joint + 256, joint, mode);
+      chip.func_020c54fc(joint + 128);
+      chip.func_020c552c(joint + 192);
+      hash.update(c.memory.subarray(before, end()));
+      hash.update(c.memory.subarray(joint + 128, joint + 228));
+    }
+  // Recorded using the three separate FIFO routines before retiring their dispatch table.
+  expect(hash.digest("hex")).toBe("e1812b1c8c24ed14f665cac88f92c5439e6ffe06efc86e84ef7730ac4bf4f033");
 });

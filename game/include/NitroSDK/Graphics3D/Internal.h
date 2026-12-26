@@ -42,7 +42,6 @@ bool Nitro3Di_DefaultProcessVisibilityAnimations(int* output, Nitro3DAnimation* 
 
 
 
-extern void (*g_nitro3DSubmitBoneMatrixProcs[])(BoneMatrixRenderData*);
 extern void (*g_nitro3DPopulateBoneMatrixScalingProcs[])(BoneMatrixRenderData*, Nitro3DBoneMatrix::Scaling* boneMatrixScaleData, uint8_t* ip, int boneMatrixFlags);
 extern void (*g_nitro3DLoadMaterialTextureMatrixProcs[])(MaterialRenderData*);
 

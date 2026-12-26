@@ -123,7 +123,7 @@ struct Nitro3DRenderCommandHandler
     fix32_t downScale;
     // specifically seems to populate the scaling part
     void (*pfnBoneMatrixRenderDataScalePopulate)(BoneMatrixRenderData*, Nitro3DBoneMatrix::Scaling* boneMatrixScaleData, uint8_t* ip, int boneMatrixFlags);
-    void (*pfnBoneMatrixRenderDataSubmit)(BoneMatrixRenderData*);
+    unsigned boneScalingMode;
     void (*pfnTextureMatrixCreate)(MaterialRenderData*);
     MaterialRenderData scratchMaterialRenderData;
     BoneMatrixRenderData scratchBoneMatrixRenderData;

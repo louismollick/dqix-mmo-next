@@ -16,6 +16,12 @@ const localTables: [string, string, number, number, number][] = [
   ["NitroSDK/Graphics3D/RenderCommandProcs", "matrixCompositionProcs$1261", 8, 0, 4],
 ];
 
+const direct: [string, number, number[]][] = [
+  ["s_materialBindProcs", 0x020f1d18, [0x020b45e0]],
+  ["s_meshDrawProcs", 0x020f1d28, [0x020b4b18]],
+  ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce0, [0x020b99b0, 0x020b9a6c, 0x020ba264]],
+];
+
 /** Why a particular original slot may be cleared. An unrecognized slot or target is a build error. */
 export function clearedPointer(
   module: string,
@@ -29,21 +35,17 @@ export function clearedPointer(
 ): string | undefined {
   if (module !== p.module) return;
   if (module === "main") {
-    // These two single-entry tables were replaced by direct calls.
-    if (
-      p.from === 0x020f1d18 &&
-      p.to === 0x020b45e0 &&
-      !usedData.has("s_materialBindProcs") &&
-      !usedData.has("data_020f1d18")
-    )
-      return "direct material binding";
-    if (
-      p.from === 0x020f1d28 &&
-      p.to === 0x020b4b18 &&
-      !usedData.has("s_meshDrawProcs") &&
-      !usedData.has("data_020f1d28")
-    )
-      return "direct mesh submission";
+    // Retired dispatch tables. An alias for any original slot keeps the entire table live.
+    for (const [table, start, targets] of direct) {
+      const index = (p.from - start) / 4;
+      if (targets[index] !== p.to) continue;
+      if (
+        usedData.has(table) ||
+        targets.some((_, i) => usedData.has(`data_${(start + i * 4).toString(16).padStart(8, "0")}`))
+      )
+        return;
+      return `direct submission: ${table}`;
+    }
     for (const [file, table, count, offset, stride] of localTables) {
       const start = symbols.get(table);
       if (start === undefined) continue;

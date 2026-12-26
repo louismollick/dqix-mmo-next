@@ -39,10 +39,13 @@ test("clearing a private table requires the Clang table and callback and no impo
   expect(check()).toBeUndefined();
 });
 
-test("the two direct drawing calls retire only their unused dispatch slots", () => {
+test("direct drawing calls retire only their unused dispatch slots", () => {
   for (const [table, from, to] of [
     ["s_materialBindProcs", 0x020f1d18, 0x020b45e0],
     ["s_meshDrawProcs", 0x020f1d28, 0x020b4b18],
+    ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce0, 0x020b99b0],
+    ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce4, 0x020b9a6c],
+    ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce8, 0x020ba264],
   ] as const) {
     const build = { compiled: new Map(), symbols: new Map(), usedData: new Set<string>() };
     const slot = { module: "main", from, to, isCall: false };
