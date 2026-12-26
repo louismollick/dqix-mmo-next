@@ -300,8 +300,7 @@ export class Encoder {
       this.#drawing = raw === drawing ? drawing.slice() : raw;
     }
 
-    // Compact clients project source models. Legacy clients receive each
-    // drawing in their own camera, so their deltas are never shared.
+    // Plain and compact deltas have different encodings.
     if (ghosts.length > MAX_GHOSTS) throw new Error("Too many field actors");
     if (!this.compact) deltas = undefined;
     // Keep the mode in the low bit so a larger crowd can use a second byte.
@@ -475,7 +474,7 @@ export class Decoder {
     // this viewer's camera, which can move even while a Ghost stands still.
     const hero = this.#scene.hero;
     if (local && (hero?.[0] !== begin || hero[1] !== end)) throw Error("Local pose outside Hero");
-    if (compact && hero && this.#ghosts.length) {
+    if (hero && this.#ghosts.length) {
       const camera = this.#drawing.subarray(...hero);
       this.#projected = this.#ghosts.map((model, i) => {
         const cached = this.#projected[i];

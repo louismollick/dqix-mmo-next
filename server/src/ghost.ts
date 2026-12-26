@@ -7,7 +7,6 @@ import {
   heightOf,
   PALETTES,
   type ProjectedGhost,
-  reproject,
   texturePaletteSlots,
   textureSlots,
   widthOf,
@@ -124,8 +123,7 @@ export class FieldModels {
         this.models.set(other, source && model && { ...model, hero, place: source.place });
       }
       const model = this.models.get(other);
-      if (model?.place === target.place)
-        ghosts.push(this.art ? model : { ...model, drawing: reproject(target.words, model.drawing) });
+      if (model?.place === target.place) ghosts.push(model);
     }
     return ghosts;
   }

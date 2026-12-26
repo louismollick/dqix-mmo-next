@@ -129,7 +129,7 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
   const peers = [
     { hero: "regular", console: open() },
     { hero: "changed", console: open(true) },
-  ];
+  ] as const;
   const connection = (compact = false) => ({
     encoder: new Encoder(program.art, undefined, compact),
     decoder: new Decoder(new ArtReader(program.rom)),
@@ -154,7 +154,8 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     if (i === 110) expect(shown.scene.overlays).toContain(2);
     if (i === 140) expect(shown.scene.overlays).not.toContain(2);
     const models = new FieldModels(program.art).visible(viewer, active);
-    const vanilla = new FieldModels().visible(viewer, active);
+    const basic = new FieldModels();
+    const vanilla = basic.visible(viewer, active);
     // Force a conventional model between two successful poses.
     if (i === 28 && models[0]) delete models[0].pose;
     const count = i >= 93 && i < 133 ? 0 : active.length;
@@ -178,7 +179,9 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     const [regular, changed] = actual.ghosts;
     if (i === 0) expect(regular?.lists).not.toEqual(changed?.lists);
     if (i === 20) {
-      // The viewer turned, the source camera did not.
+      // Two viewers with different cameras share the very same source model.
+      expect(vanilla[0]).toBe(basic.visible(peers[1].console, active)[0]);
+      expect(vanilla[0]?.drawing[22]).toBe(models[0]?.drawing[22]);
       expect(regular?.drawing[22]).not.toBe(models[0]?.drawing[22]);
       expect(regular?.drawing[22]).toBe(shown.drawing[(shown.scene.hero?.[0] ?? 0) + 22]);
     }
@@ -234,7 +237,7 @@ withSaves(
       }
       const shown = shownBy(viewer, i + 1, program.art);
       const others = [{ console: peer, hero: "other" }];
-      const projected = new FieldModels().visible(viewer, others);
+      const sources = new FieldModels().visible(viewer, others);
       const models = new FieldModels(program.art).visible(viewer, others);
       const sample = shown.pose;
       shown.pose = () => {
@@ -242,7 +245,7 @@ withSaves(
         return i >= 44 && i < 50 ? undefined : sample?.();
       };
       const before = samples;
-      const expected = plain.decoder.decode(plain.encoder.encode(shown, [], 0, projected));
+      const expected = plain.decoder.decode(plain.encoder.encode(shown, [], 0, sources));
       const previous = compact.encoder.encode(shown, [], 0, models);
       const old = compact.decoder.decode(previous);
       expect(samples).toBe(before);
