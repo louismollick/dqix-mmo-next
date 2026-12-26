@@ -170,7 +170,7 @@ function skeleton(data: Uint8Array) {
     "model",
   );
   const parents: number[] = [];
-  const blends: { bone: number; weight: number; position: number[]; normal: number[] }[][] = [];
+  const blends: { bone: number; position: number[]; normal: number[] | undefined }[][] = [];
   for (let i = start; i < end; ) {
     const cmd = d.getUint8(i++),
       kind = cmd & 31;
@@ -191,7 +191,13 @@ function skeleton(data: Uint8Array) {
             weight = d.getUint8(i + 4 + 3 * j);
           check([2, 10, 12].includes(bone) && weight === 128, "weights");
           const src = Array.from({ length: 21 }, (_, k) => d.getInt32(env + 84 * bone + k * 4, true));
-          return { bone, weight, position: src.slice(0, 12), normal: [...src.slice(12), 0, 0, 0] };
+          // These envelopes usually only translate the joint origin.
+          const translationOnly = identity.every((v, k) => src[k] === v && src[k + 12] === v);
+          return {
+            bone,
+            position: src.slice(0, 12),
+            normal: translationOnly ? undefined : [...src.slice(12), 0, 0, 0],
+          };
         }),
       );
       i += 8;
@@ -202,13 +208,18 @@ function skeleton(data: Uint8Array) {
   throw new Error("Unterminated field skeleton");
 }
 
-function multiply(a: ArrayLike<number>, b: ArrayLike<number>) {
-  const out: number[] = [];
-  for (let i = 0; i < 12; i += 3)
+// A translation-only envelope leaves the first three rows intact. Pass those
+// rows in out to compute just the remaining translation with the same rounding.
+function multiply(a: ArrayLike<number>, b: ArrayLike<number>, out: number[] = []) {
+  for (let i = out.length; i < 12; i += 3) {
+    const x = get(a, i),
+      y = get(a, i + 1),
+      z = get(a, i + 2);
     for (let k = 0; k < 3; k++) {
-      const dot = get(a, i) * get(b, k) + get(a, i + 1) * get(b, k + 3) + get(a, i + 2) * get(b, k + 6);
+      const dot = x * get(b, k) + y * get(b, k + 3) + z * get(b, k + 6);
       out.push(Math.floor(dot / 4096) + (i === 9 ? get(b, 9 + k) : 0));
     }
+  }
   return out;
 }
 
@@ -260,13 +271,17 @@ export class PlayerModel {
     return this.#read(id, clipArchive, clip, this.#clips);
   }
 
-  pose([id, clipId, t, second, u, weight]: PoseState, cloth: string) {
+  checkGarment(id: string, cloth: string) {
     const body = this.#model(id),
       gear = this.#model(cloth);
     check(
       body.parents.every((p, i) => p === gear.parents[i]),
       "garment",
     );
+  }
+
+  pose([id, clipId, t, second, u, weight]: PoseState, cloth: string) {
+    this.checkGarment(id, cloth);
     check(Number.isInteger(weight) && weight >= 0 && weight < 4096 && (second || (!weight && !u)), "weight");
     const first = this.#clip(clipId)(t),
       other = second ? this.#clip(second)(u) : undefined;
@@ -302,10 +317,10 @@ export class PlayerModel {
       orientation,
     );
     type MatrixPair = { normal: number[]; position: number[] };
-    const layers = new Map<number, MatrixPair>();
+    const layers: MatrixPair[] = [];
     const node = (i: number): MatrixPair => {
       if (i < 2) return { normal: orientation, position: root };
-      const known = layers.get(i);
+      const known = layers[i];
       if (known) return known;
       const parent = node(get(body.parents, i));
       // Identity transforms disappear from the command list. Only node 3
@@ -316,7 +331,7 @@ export class PlayerModel {
         normal: multiply(transform, parent.normal),
         position: multiply(transform, parent.position),
       };
-      layers.set(i, result);
+      layers[i] = result;
       return result;
     };
     const matrices: number[][] = [];
@@ -325,11 +340,11 @@ export class PlayerModel {
         position = Array<number>(12).fill(0);
       for (const p of weights) {
         const bone = node(p.bone);
-        const n = multiply(p.normal, bone.normal),
-          m = multiply(p.position, bone.position);
+        const n = p.normal ? multiply(p.normal, bone.normal) : bone.normal,
+          m = multiply(p.position, bone.position, p.normal ? [] : bone.position.slice(0, 9));
         for (let k = 0; k < 12; k++) {
-          if (k < 9) normal[k] = get(normal, k) + Math.floor((get(n, k) * p.weight) / 256);
-          position[k] = get(position, k) + Math.floor((get(m, k) * p.weight) / 256);
+          if (k < 9) normal[k] = get(normal, k) + Math.floor(get(n, k) / 2);
+          position[k] = get(position, k) + Math.floor(get(m, k) / 2);
         }
       }
       matrices.push(normal, position);

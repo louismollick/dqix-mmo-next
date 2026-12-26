@@ -7,6 +7,7 @@ import { expand, pack } from "@dqix/wire/pose";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
 import { FieldModels, fieldHero, modelOf } from "./ghost.ts";
 import { motion } from "./motion.ts";
+import { crc32, SLOT } from "./save.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
 
@@ -149,3 +150,55 @@ test.skipIf(!DQIX_ROM)("exact pivot keys normalize only their third axis", () =>
   expect(normalized).not.toEqual([0, -b, a]);
   expect(matrix.slice(6, 9)).toEqual(normalized);
 });
+
+test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
+  "opposite runs share joints but verify each outfit and skin",
+  () => {
+    const program = loadProgram(DQIX_ROM);
+    function run(buttons: number, changeGear: boolean) {
+      const save = readFileSync(join(DQIX_PARTY_SAVES, "t0.sav"));
+      if (changeGear) {
+        for (const at of [0, SLOT]) {
+          save.writeUInt16LE(16256, at + 490);
+          save.writeUInt32LE(crc32(save.subarray(at + 136, at + 28644)), at + 132);
+        }
+      }
+      const c = new Console(program, { save, bootTime: 1760000000 });
+      for (let i = 0; i < 2000 && !c.game.party_ready(0); i++)
+        c.frame({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
+      for (let i = 0; i < 160; i++) c.frame({ buttons: i < 120 ? 0 : buttons });
+      const hero = fieldHero(c);
+      if (!hero) throw Error("Missing field Hero");
+      return { c, words: hero.words };
+    }
+    const left = run(BUTTONS.left, false);
+    const right = run(BUTTONS.right, true);
+    const first = motion(left.c, program.art, left.words);
+    const state = right.c.game.DrawnHeroState?.();
+    if (!first || !state) throw Error("Missing running pose");
+    expect(left.words.slice(44, 56)).not.toEqual(right.words.slice(44, 56));
+
+    const sample = spyOn(PlayerModel.prototype, "pose");
+    try {
+      // Only the other outfit is cached. A single wrong joint or skin word must force fallback.
+      const offsets = new Uint32Array(
+        right.c.memory.buffer,
+        state + 40,
+        right.c.view.getUint32(state + 36, true),
+      );
+      for (const at of offsets) {
+        const bad = right.words.slice();
+        bad[at] = (bad[at] ?? 0) ^ 1;
+        expect(motion(right.c, program.art, bad)).toBeUndefined();
+      }
+      const second = motion(right.c, program.art, right.words);
+      if (!second) throw Error("Missing second pose");
+      expect(sample).not.toHaveBeenCalled();
+      expect(second.slice(5, 9)).not.toEqual(first.slice(5, 9));
+      expect(second.slice(9, 20)).toEqual(first.slice(9, 20));
+      expect(expand(program.rom, second)).toEqual(right.words.slice());
+    } finally {
+      sample.mockRestore();
+    }
+  },
+);

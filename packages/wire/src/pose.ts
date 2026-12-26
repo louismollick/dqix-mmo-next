@@ -17,14 +17,15 @@ export type Motion = {
   u: number;
   weight: number;
 };
-const readers = new WeakMap<Rom, PlayerModel>();
+type Sample = Motion & { parts: number[][]; full: Uint32Array; pose: Uint32Array; offsets: Uint32Array };
+const readers = new WeakMap<Rom, { actor: PlayerModel; recent: Sample[] }>();
 function reader(rom: Rom) {
-  let actor = readers.get(rom);
-  if (!actor) {
-    actor = new PlayerModel(rom);
-    readers.set(rom, actor);
+  let entry = readers.get(rom);
+  if (!entry) {
+    entry = { actor: new PlayerModel(rom), recent: [] };
+    readers.set(rom, entry);
   }
-  return actor;
+  return entry;
 }
 
 function joint(index: number, count: number) {
@@ -39,11 +40,6 @@ function asset(id: string) {
   return id ? id.split(".").map(Number) : [0, 0, 0, 0];
 }
 
-// The projection is explicit and has no effect on skinning. Reuse an
-// already verified pose only for the same joint locations and model words.
-type Sample = Motion & { parts: number[][]; full: Uint32Array; pose: Uint32Array; offsets: Uint32Array };
-const samples = new WeakMap<Rom, Sample[]>();
-
 function matches(a: Uint32Array, b: Uint32Array, from = 0) {
   if (a.length !== b.length) return false;
   for (let i = from; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -55,18 +51,19 @@ export function pack(
   full: Uint32Array,
   { body, cloth, clip, second, t, u, weight, transforms }: Motion & { transforms: Uint32Array },
 ) {
-  const actor = reader(rom);
-  const recent = samples.get(rom) ?? [];
-  const known = recent.find(
-    (s) =>
-      s.t === t &&
-      s.u === u &&
-      s.weight === weight &&
-      s.clip === clip &&
-      s.second === second &&
-      s.body === body &&
-      s.cloth === cloth,
-  );
+  const { actor, recent } = reader(rom);
+  // Joint samples depend only on the clips and clocks. Reusing an entire
+  // drawing also requires the same models, offsets and submitted matrices.
+  let parts: number[][] | undefined;
+  let known: Sample | undefined;
+  for (const s of recent) {
+    if (s.t !== t || s.u !== u || s.weight !== weight || s.clip !== clip || s.second !== second) continue;
+    parts = s.parts;
+    if (s.body === body && s.cloth === cloth) {
+      known = s;
+      break;
+    }
+  }
   // The first command is the camera projection. Copy its 16 arguments
   // verbatim after the pose header. View and model transforms must match.
   if (
@@ -79,7 +76,8 @@ export function pack(
     pose.set(full.subarray(1, 17), 21);
     return pose;
   }
-  const parts = known?.parts ?? actor.pose([body, clip, t, second || 0, u, weight], cloth);
+  if (!parts) parts = actor.pose([body, clip, t, second || 0, u, weight], cloth);
+  else if (!known) actor.checkGarment(body, cloth);
   const skin = actor.skin(full, parts, body, cloth);
   if (transforms.length !== 2 * parts.length + skin.length) throw Error("Unexpected transform count");
   const result = new Uint32Array(20 + full.length);
@@ -111,7 +109,6 @@ export function pack(
   const pose = result.subarray(0, n);
   // Keep private copies, bounded to about 256 KiB of command words per ROM.
   if (!known && full.length <= 2048 && (transforms[0] ?? 0) >= 62) {
-    if (!recent.length) samples.set(rom, recent);
     if (recent.length === 16) recent.shift();
     recent.push({
       body,
@@ -135,7 +132,7 @@ export function expand(rom: Rom, words: Uint32Array) {
   const name = (at: number) => words.subarray(at, at + 4).join(".");
   const body = name(1),
     cloth = name(5);
-  const actor = reader(rom);
+  const { actor } = reader(rom);
   const parts = actor.pose(
     [body, name(9), words[17] ?? 0, words[13] ? name(13) : 0, words[18] ?? 0, words[19] ?? 0],
     cloth,

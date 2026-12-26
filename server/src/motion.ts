@@ -1,4 +1,4 @@
-import type { ArtIndex } from "@dqix/wire/art";
+import { type ArtIndex, firstEndingAfter } from "@dqix/wire/art";
 import { pack } from "@dqix/wire/pose";
 import type { Console } from "./console.ts";
 
@@ -19,11 +19,13 @@ function sample(c: Console, art: ArtIndex, full: Uint32Array) {
     return c.view.getUint32(p, true);
   };
   const ref = (p: number, n: number) => {
-    for (const o of c.origins.overlapping(p, p + n)) {
-      const key = art.members.get(o.archive);
-      if (key && o.start <= p && o.end >= p + n) return `${key}.${o.offset + p - o.start}.${n}`;
-    }
-    throw Error("Missing asset");
+    // Origins do not overlap. Only the span containing the first byte can cover the asset.
+    const { ranges } = c.origins;
+    const o = ranges[firstEndingAfter(ranges, p)];
+    if (!o || n <= 0 || o.start > p || o.end < p + n) throw Error("Missing asset");
+    const key = art.members.get(o.archive);
+    if (!key) throw Error("Missing asset");
+    return `${key}.${o.offset + p - o.start}.${n}`;
   };
   // Older runtimes have only the range. Send their full drawing instead
   // of guessing which of the live animation clocks produced that buffer.
