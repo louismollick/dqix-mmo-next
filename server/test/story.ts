@@ -57,8 +57,7 @@ export function comparePictures(program: Program) {
   const complete = new Encoder(program.art, missing),
     tracked = new Encoder(program.art, missing);
   const reference = new ModelDrawing();
-  const normal = new Decoder(new ArtReader(program.rom)),
-    browser = new Decoder(new ArtReader(program.rom));
+  const browser = new Decoder(new ArtReader(program.rom));
   return {
     get misses() {
       return misses;
@@ -74,10 +73,9 @@ export function comparePictures(program: Program) {
         const { video, ...full } = shown;
         const raw = complete.encode(full, c.sound.messages, frame);
         const packet = tracked.encode(shown, c.sound.messages, frame);
-        const legacy = normal.decode(raw);
+        if (!Bun.deepEquals(raw, packet)) throw Error(`Encoded pictures differ at tick ${frame}`);
         const current = browser.decode(packet);
-        if (!Bun.deepEquals(legacy, current)) throw Error(`Decoded pictures differ at tick ${frame}`);
-        return { ...legacy, ...reference.expand(legacy), models: new Map() };
+        return { ...current, ...reference.expand(current), models: new Map() };
       } catch (error) {
         throw new Error(`Picture at server tick ${frame}`, { cause: error });
       }
@@ -111,8 +109,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
     const legacy = withoutTrackingReads(normalizeSetup(inlineScenery(viewers.check(c, frame), kept)));
     const state = 0x020f33d8;
     const player = c.view.getUint32(state + 8, true);
-    // The decoders can share a bug. Also compare what they produced with
-    // the previous release, independent of how the stream was compressed.
+    // Compare decoded content with the frozen build independently of packet encoding.
     const hash = createHash("sha256")
       .update(JSON.stringify([legacy.scene, legacy.movie, legacy.sound]))
       .update(legacy.drawing);
@@ -131,8 +128,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
     for (const input of inputs) tick(input);
     const portable = c.portable(save);
     match(portable ? digest(portable) : "busy");
-    // Fresh decoders are not needed. Keep both viewers through the restore
-    // and invalidate their drawing counters, just as on a session change.
+    // Keep the connection through a restore. Both encoders must resend the drawing.
     c.restore(start);
     viewers.restore();
     // Field control returns before the game accepts the first menu key.
