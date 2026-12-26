@@ -310,13 +310,14 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       expect(saved.get(host.hero)?.frame).toBe(hostTick);
       expect(saved.get(guest.hero)?.frame).toBe(guestTick);
       db.exec("DROP TRIGGER fail_visit");
-      const before = b.frame;
       b = connect(guest);
       a = connect(host);
-      await b.wait(together);
-      expect(b.frame).toBeGreaterThan(before);
-      expect(b.views[0]?.frame).toBe(guestTick + 1);
-      expect(a.views[0]?.frame).toBe(hostTick + 1);
+      await Promise.all([a.wait(together), b.wait(together)]);
+      // Either socket can wake the Visit while the other is still connecting.
+      expect(Math.min((a.views[0]?.frame ?? 0) - hostTick, (b.views[0]?.frame ?? 0) - guestTick)).toBe(1);
+      const advanced = (saved.get(host.hero)?.frame ?? 0) - hostTick;
+      expect(advanced).toBeGreaterThan(0);
+      expect(saved.get(guest.hero)?.frame).toBe(guestTick + advanced);
       await Promise.all([a.close(), b.close()]);
       await server.stop();
       db.close();
