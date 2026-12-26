@@ -16,18 +16,18 @@ function commands(d: DataView, start: number, end: number, envelopes: number) {
     if (kind === 1) return result;
     if (!kind) continue;
     if (kind === 11) {
-      result.push({ kind, scale: d.getInt32(op & 32 ? 32 : 28, true) });
+      result.push({ kind, scale: d.getInt32(op & 32 ? 32 : 28, true) } as const);
       continue;
     }
     const index = byte();
     switch (kind) {
       case 2:
-        result.push({ kind, index, visible: !!byte() });
+        result.push({ kind, index, visible: !!byte() } as const);
         break;
       case 3:
       case 4:
       case 5:
-        result.push({ kind, index });
+        result.push({ kind, index } as const);
         break;
       case 6:
       case 7:
@@ -36,7 +36,7 @@ function commands(d: DataView, start: number, end: number, envelopes: number) {
           flags = kind === 6 ? byte() : 0;
         const store = op & 32 ? byte() : -1,
           restore = op & 64 ? byte() : -1;
-        result.push({ kind, index, parent, flags, store, restore });
+        result.push({ kind, index, parent, flags, store, restore } as const);
         break;
       }
       case 9: {
@@ -48,7 +48,7 @@ function commands(d: DataView, start: number, end: number, envelopes: number) {
             weight = byte();
           terms.push({ slot, weight, position: matrix(at, 12), normal: matrix(at + 48, 9) });
         }
-        result.push({ kind, index, terms });
+        result.push({ kind, index, terms } as const);
         break;
       }
       default:

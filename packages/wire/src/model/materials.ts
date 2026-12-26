@@ -84,8 +84,8 @@ export function material(d: DataView, at: number, type: number) {
     mask: w(16),
     texture: w(20),
     palette: h(28),
-    diffuseMask: (flags & 64 ? 65535 : 0) | (flags & 128 ? 0xffff0000 : 0),
-    specularMask: (flags & 256 ? 65535 : 0) | (flags & 512 ? 0xffff0000 : 0),
+    diffuseMask: (flags & 64 ? 65535 : 32768) | (flags & 128 ? 0xffff0000 : 0),
+    specularMask: (flags & 256 ? 65535 : 32768) | (flags & 512 ? 0xffff0000 : 0),
     transform,
     uv,
   };

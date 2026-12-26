@@ -155,7 +155,7 @@ export function jointClip(data: Uint8Array) {
           rotation(b, other);
           for (let k = 0; k < 9; k++) {
             const v = get(out, k);
-            out[k] = v + Math.floor(((get(other, k) - v) * fraction) / 4096);
+            out[k] = v * step + Math.floor(((get(other, k) - v) * fraction * step) / 4096);
           }
           normalize(out, 0);
           normalize(out, 3);
@@ -165,9 +165,12 @@ export function jointClip(data: Uint8Array) {
           const stride = scale ? 2 : 1;
           for (let k = 0; k < stride; k++) {
             const v = value(j * stride + k);
-            out[offset + k * 3] = fraction
-              ? v + Math.floor(((value(next * stride + k) - v) * fraction) / 4096)
-              : v;
+            const dest = offset + k * 3;
+            out[dest] = v;
+            if (!fraction) continue;
+            const right = value(next * stride + k);
+            if (!narrow && fraction === 2048 && !(time & 4095)) out[dest] = (v >> 1) + (right >> 1);
+            else out[dest] = v + Math.floor((Math.imul(right - v, fraction * step) >> 12) / step);
           }
         }
       });
@@ -208,32 +211,52 @@ export function jointClip(data: Uint8Array) {
   };
 }
 
-export type JointLayer = { clip: ReturnType<typeof jointClip>; time: number; weight: number };
+export type JointLayer = {
+  tracks?: Uint16Array;
+  clip: ReturnType<typeof jointClip>;
+  time: number;
+  weight: number;
+};
+function mapped(layer: JointLayer, i: number) {
+  const id = layer.tracks?.[i] ?? 256 + i;
+  return (id & 0x300) === 0x100 ? layer.clip.tracks[id & 255] : undefined;
+}
 export class Pose {
+  readonly #parent = new Int32Array(6);
+  last = joint();
+  inherited: Int32Array | undefined;
   readonly #sample = joint();
   readonly #mixed = joint();
-  evaluate(i: number, base: Joint, layers: readonly JointLayer[]) {
+  evaluate(i: number, base: Joint, layers: readonly JointLayer[], parent?: Int32Array) {
+    this.inherited = parent;
+    this.last = base;
     if (!layers.length) return base;
     if (layers.length === 1) {
       const layer = get(layers, 0),
-        track = layer.clip.tracks[i];
+        track = mapped(layer, i);
       if (!track || !layer.weight) return base;
       track(this.#sample, layer.clip.time(layer.time), base);
+      this.last = this.#sample;
       return this.#sample;
     }
     let sum = 0;
-    for (const l of layers) if (l.clip.tracks[i]) sum += l.weight;
+    for (const l of layers) if (mapped(l, i)) sum += l.weight;
     if (!sum) return base;
     const out = this.#mixed,
       m = out.values;
     out.channels = 0;
     m.fill(0);
+    if (parent) this.inherited = this.#parent.fill(0);
     for (const l of layers) {
-      const track = l.clip.tracks[i];
+      const track = mapped(l, i);
       if (!track || !l.weight) continue;
       track(this.#sample, l.clip.time(l.time), base);
+      this.last = this.#sample;
       out.channels |= this.#sample.channels;
       const weight = Math.floor((l.weight * 4096) / sum);
+      if (parent)
+        for (let k = 0; k < 6; k++)
+          this.#parent[k] = get(this.#parent, k) + Math.floor((get(parent, k) * weight) / 4096);
       for (let k = 0; k < 18; k++)
         m[k] = get(m, k) + Math.floor((get(this.#sample.values, k) * weight) / 4096);
     }
