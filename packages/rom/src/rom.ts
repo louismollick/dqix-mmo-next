@@ -5,9 +5,9 @@
  */
 
 /** Returns `length` bytes of the ROM from `offset`. */
-export type ReadRom = (offset: number, length: number) => Uint8Array;
+type ReadRom = (offset: number, length: number) => Uint8Array;
 
-export type RomFile = { id: number; start: number; end: number };
+type RomFile = { id: number; start: number; end: number };
 
 export class Rom {
   readonly read: ReadRom;

@@ -195,7 +195,7 @@ function quickSaveWriter(code: WebAssembly.Module) {
     const writer = spare ?? create();
     spare = undefined; // Never reuse a trapped instance.
     const memory = new Uint8Array(writer.memory.buffer);
-    // Reset all writable state used by write_portable, including the DMA
+    // Reset all writable state used by write_portable, including the
     // registers and the stack. The chip and heap are both inside GAME_RAM.
     memory.fill(0, 0, writer.__stack_pointer.value);
     memory.fill(0, ...REGISTERS);
@@ -212,7 +212,7 @@ function quickSaveWriter(code: WebAssembly.Module) {
 type Next = "frame" | { slot: number; isNew: boolean };
 
 /** The game stopped itself: one of its own checks failed, or it asked for a restart. */
-export class Halted extends Error {
+class Halted extends Error {
   readonly reason: number;
   constructor(reason: number) {
     super(`the game halted (${reason})`);
