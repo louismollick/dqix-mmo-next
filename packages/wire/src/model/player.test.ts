@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { MODEL, readModel } from "../model.ts";
 import { MODEL_BOUNDS } from "../picture.ts";
 import { ModelPlayer } from "./player.ts";
+import { ReferencePlayer } from "./reference.ts";
 
 // A single translated joint, one material and one mesh. Synthetic offsets
 // leave out the optional dictionary names, which this draw never looks up.
@@ -46,7 +47,7 @@ function command() {
 
 test("compressed keys and both layer weights affect the exact draw and the stored slot", () => {
   const resources = [undefined, shape(), clip(12, 20), clip(-8, 12)];
-  const player = new ModelPlayer((h) => resources[h]);
+  const player = new ReferencePlayer((h) => resources[h]);
   const expected = Uint32Array.of(
     0x31c,
     5,
@@ -96,7 +97,7 @@ test("visibility bits span frames without padding and hide the mesh after bindin
   const data = new Uint8Array(16);
   data.set([86, 0, 65, 86, 2, 0, 5, 0, 16, 0, 0, 0, 1, 2]);
   const resources = [undefined, shape(), clip(0, 0), clip(0, 0), data];
-  const player = new ModelPlayer((h) => resources[h]),
+  const player = new ReferencePlayer((h) => resources[h]),
     r = command();
   const layer = { handle: 4, time: 0, weight: 4096, texture: 0, tracks: Uint16Array.of(256) };
   r.visibility.push(layer);

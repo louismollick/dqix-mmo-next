@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
 import { expandedScene } from "@dqix/wire/commands";
-import { ModelDrawing } from "@dqix/wire/model/drawing";
+import { ModelDrawing } from "@dqix/wire/model/reference";
 import { Decoder, decodeDrawing, Encoder, type Update } from "@dqix/wire/stream";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";

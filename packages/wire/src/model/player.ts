@@ -1,6 +1,6 @@
-import { DRAW_BILLBOARD, MODEL_CONFIG, REUSE_LIGHTING, TEXTURE_TRANSFORM } from "../commands.ts";
+import { DRAW_BILLBOARD } from "../commands.ts";
 import type { ModelRecord } from "../model.ts";
-import { COMMAND_WORDS, DRAW_FROM_MEMORY, MAX_DRAWING, MODEL_BOUNDS } from "../picture.ts";
+import { MODEL_BOUNDS } from "../picture.ts";
 import {
   get,
   type Joint,
@@ -60,21 +60,18 @@ export class ModelPlayer {
   readonly #scales: Int32Array[] = [];
   readonly #translation = new Int32Array(12);
   readonly #axis = new Int32Array(3);
-  readonly #view = new Int32Array(12);
-  #writer: Words | undefined;
-  #buffer?: Words;
+  /** Only the reference player records intermediate commands. */
+  protected trace:
+    | {
+        emit(...args: number[]): void;
+        matrix(header: number, m: Int32Array | Uint32Array, offset?: number): void;
+      }
+    | undefined;
   constructor(private readonly resolve: Resolve) {}
 
   command(words: Uint32Array, at: number) {
     const h = get(words, at);
-    if (h === MODEL_CONFIG || h === REUSE_LIGHTING) {
-      if (h === MODEL_CONFIG) {
-        for (let i = 0; i < 12; i++) this.#view[i] = get(words, at + 18 + i);
-      }
-      this.matrices.mode = 2;
-      this.matrices.current.position.set(this.#view);
-      this.matrices.current.normal.set(this.#view);
-    } else if (h === MODEL_BOUNDS) {
+    if (h === MODEL_BOUNDS) {
       // The bounds test pushes and pops the current position. Its slot
       // remains readable by a later restore, even when the draw was culled.
       this.matrices.store(this.matrices.level & 31);
@@ -87,50 +84,8 @@ export class ModelPlayer {
     else this.matrices.command(words, at);
   }
 
-  /** Reference output for story comparisons. Returned words live until the next call. */
-  words(record: ModelRecord) {
-    this.#buffer ??= new Words();
-    const out = this.#buffer;
-    out.at = 0;
-    this.#writer = out;
-    try {
-      this.draw(
-        record,
-        (mesh) => {
-          if (!(mesh.flags & 8) || (!record.inline && mesh.size >= 256)) {
-            out.emit(0x200 | DRAW_FROM_MEMORY, record.model + mesh.offset, mesh.size);
-            return;
-          }
-          // Short matrix-bearing meshes used packed FIFO commands. The mesh
-          // consumer handles these directly. Only the word stream unpacks them.
-          const words = new Uint32Array(mesh.data.buffer, mesh.data.byteOffset, mesh.size / 4);
-          for (let i = 0; i < words.length; ) {
-            for (let packed = get(words, i++); packed; packed >>>= 8) {
-              const op = packed & 255;
-              if (!op) continue;
-              const n = COMMAND_WORDS[op];
-              if (n === undefined || i + n > words.length) throw Error("Invalid inline mesh");
-              const at = out.at;
-              out.emit(op | (n << 8), ...words.subarray(i, i + n));
-              this.command(out.data, at);
-              i += n;
-            }
-          }
-        },
-        (m) => {
-          out.emit(0x130, m.diffuse, 0x131, m.specular, 0x129, m.polygon, 0x12a, m.texture, 0x12b, m.palette);
-          if (m.transform) out.matrix(0x900 | TEXTURE_TRANSFORM, m.uv);
-        },
-      );
-      if (out.at > MAX_DRAWING) throw Error("Oversized model");
-      return out.data.subarray(0, out.at);
-    } finally {
-      this.#writer = undefined;
-    }
-  }
-
   #scale(x: number, y = x, z = x) {
-    this.#writer?.emit(0x31b, x, y, z);
+    this.trace?.emit(0x31b, x, y, z);
     this.matrices.scale(x, y, z);
   }
   #joint(base: Joint, index: number, parent: number, rule: number, layers: JointLayer[]) {
@@ -160,11 +115,11 @@ export class ModelPlayer {
       r = !!(channels & ROTATION);
     if (inherited && t) {
       for (let i = 0; i < 3; i++) this.#translation[9 + i] = Math.floor((get(m, 9 + i) * get(p, i)) / 4096);
-      this.#writer?.matrix(0x31c, this.#translation, 9);
+      this.trace?.matrix(0x31c, this.#translation, 9);
       this.matrices.multiply(this.#translation, true, false);
-      if (r) this.#writer?.matrix(0x91a, m);
-    } else if (r) this.#writer?.matrix(t ? 0xc19 : 0x91a, m);
-    else if (t) this.#writer?.matrix(0x31c, m, 9);
+      if (r) this.trace?.matrix(0x91a, m);
+    } else if (r) this.trace?.matrix(t ? 0xc19 : 0x91a, m);
+    else if (t) this.trace?.matrix(0x31c, m, 9);
     this.matrices.multiply(m, t && !inherited, r);
     if (inherited) this.#scale(get(p, 0), get(p, 1), get(p, 2));
     if (local) this.#scale(get(m, 12), get(m, 13), get(m, 14));
@@ -207,7 +162,7 @@ export class ModelPlayer {
         m[4] = y;
         m[8] = z;
       }
-      this.#writer?.emit(
+      this.trace?.emit(
         0x700 | DRAW_BILLBOARD,
         +free,
         free ? x : get(axis, 0),
@@ -219,8 +174,8 @@ export class ModelPlayer {
       );
       normal.set(m);
     } else {
-      this.#writer?.emit(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2);
-      this.#writer?.matrix(0xc17, m);
+      this.trace?.emit(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2);
+      this.trace?.matrix(0xc17, m);
       normal.set(m);
       this.#scale(x, y, z);
     }
@@ -282,7 +237,7 @@ export class ModelPlayer {
         }
         case 3:
           if (visible) {
-            this.#writer?.emit(0x114, cmd.index);
+            this.trace?.emit(0x114, cmd.index);
             this.matrices.restore(cmd.index);
           }
           break;
@@ -299,7 +254,7 @@ export class ModelPlayer {
         case 7:
         case 8: {
           if (cmd.restore >= 0) {
-            this.#writer?.emit(0x114, cmd.restore);
+            this.trace?.emit(0x114, cmd.restore);
             this.matrices.restore(cmd.restore);
           }
           if (cmd.kind === 6) {
@@ -310,18 +265,18 @@ export class ModelPlayer {
             if (cmd.kind === 8) refresh = false;
           }
           if (cmd.store >= 0) {
-            this.#writer?.emit(0x113, cmd.store);
+            this.trace?.emit(0x113, cmd.store);
             this.matrices.store(cmd.store);
           }
           break;
         }
         case 9: {
           this.matrices.skin(cmd.terms);
-          this.#writer?.emit(0x110, 0, 0x113, 1, 0x15, 0x110, 2);
-          this.#writer?.matrix(0xc17, this.matrices.current.normal);
-          this.#writer?.emit(0x110, 1);
-          this.#writer?.matrix(0xc17, this.matrices.current.position);
-          this.#writer?.emit(0x110, 0, 0x114, 1, 0x110, 2, 0x113, cmd.index);
+          this.trace?.emit(0x110, 0, 0x113, 1, 0x15, 0x110, 2);
+          this.trace?.matrix(0xc17, this.matrices.current.normal);
+          this.trace?.emit(0x110, 1);
+          this.trace?.matrix(0xc17, this.matrices.current.position);
+          this.trace?.emit(0x110, 0, 0x114, 1, 0x110, 2, 0x113, cmd.index);
           this.matrices.store(cmd.index);
           break;
         }
@@ -330,20 +285,5 @@ export class ModelPlayer {
           break;
       }
     }
-  }
-}
-
-class Words {
-  readonly data = new Uint32Array(MAX_DRAWING);
-  at = 0;
-
-  emit(...args: number[]) {
-    this.data.set(args, this.at);
-    this.at += args.length;
-  }
-
-  matrix(header: number, m: Int32Array | Uint32Array, offset = 0) {
-    this.data[this.at++] = header;
-    for (let i = 0; i < header >>> 8; i++) this.data[this.at++] = get(m, i + offset);
   }
 }
