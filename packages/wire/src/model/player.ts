@@ -258,7 +258,8 @@ export class ModelPlayer {
       tracks: c.tracks,
     }));
     this.#axis.set(r.upright);
-    let visible = true,
+    let bound = -1,
+      visible = true,
       opaque = true,
       refresh = r.refresh;
     for (const cmd of data.commands) {
@@ -278,7 +279,10 @@ export class ModelPlayer {
           }
           break;
         case 4:
-          opaque = this.#bind(r, cmd.index, onBind);
+          if (visible || bound !== cmd.index) {
+            bound = cmd.index;
+            opaque = this.#bind(r, cmd.index, onBind);
+          }
           break;
         case 5:
           if (visible && opaque) visit?.(get(data.meshes, cmd.index), this.matrices, this.material);
