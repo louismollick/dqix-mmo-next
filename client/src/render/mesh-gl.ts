@@ -17,7 +17,6 @@ uniform ivec4 joints[231]; // 33 * (4 clip + 3 direction)
 uniform ivec4 tex[4];
 uniform ivec4 material;
 uniform ivec4 lights[5]; // four directions and half vectors, then four colours
-uniform ivec4 shine[8];
 uniform ivec4 polygon; // attributes, texture mode, textured, wireframe
 uniform vec4 viewport;
 uniform vec3 view; // width, snap to DS pixels, w depth offset
@@ -48,15 +47,12 @@ ivec3 lit(ivec3 normal, int joint) {
     ivec3 terms = (lights[i].xyz * n) >> 9;
     int level = terms.x + terms.y + terms.z;
     int gloss = 0;
-    if (level > 0) {
+    // Bit 15 selects the game's empty shininess table.
+    if (level > 0 && (material.z & 32768) == 0) {
       int mirror = eleven(level + n.z);
       int squared = ((mirror * mirror) >> 10) & 1023;
       gloss = ((squared * lights[i].w) >> 8) - 512;
       gloss = gloss < 0 ? 0 : clamp((gloss << 18) >> 18, 0, 511);
-    }
-    if ((material.z & 32768) != 0) {
-      int packedShine = shine[gloss >> 6][(gloss >> 4) & 3];
-      gloss = ((packedShine >> ((gloss & 12) * 2)) & 255) << 1;
     }
     ivec3 glow = five(lights[4][i]);
     sum += (five(material.x) * glow * eleven(max(level,0))) & 1048575;
@@ -217,7 +213,6 @@ export class MeshBuffers {
     },
   );
   private lights?: Int32Array;
-  private shine?: Int32Array;
   private viewport?: MeshDraw["viewport"];
   constructor(
     private readonly gl: Gl,
@@ -234,10 +229,6 @@ export class MeshBuffers {
     if (this.lights !== draw.lights) {
       this.lights = draw.lights;
       gl.uniform4iv(at("lights"), draw.lights);
-    }
-    if ((draw.material[2] ?? 0) & 0x8000 && this.shine !== draw.shine) {
-      this.shine = draw.shine;
-      gl.uniform4iv(at("shine"), draw.shine);
     }
     if (draw.image >>> 30) gl.uniform4iv(at("tex"), draw.texture);
     gl.uniform4i(at("polygon"), draw.attributes, draw.image >>> 30, +textured, +lines);

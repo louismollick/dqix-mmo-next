@@ -78,7 +78,7 @@ The interpreter formats an empty save chip before movie playback. It retains the
 
 `library.tsv` records each accepted field save or rejection. An emulator checkpoint preserves the entire machine. A Quick Save preserves gameplay progress and reloads the field. The collector uses the game’s isolated save writer, checks the party, position, flags, inventory, clock and other records, then saves again. Only use trusted local captures. The independent check above boots the listed saves in the original emulator and compares gameplay fields against the original RAM. To check every accepted save, replace the frame arguments with `$(awk '$5=="saved"{print $1}' "$DQIX_STORY_SAVES/library.tsv")`.
 
-Record a server baseline before changing the implementation. Keep the fixtures unchanged and check the same baseline on both builds.
+Set `DQIX_PARTY_SAVES` to the multiplayer fixture directory with `1.sav` and `2.sav` for the lounge comparison. Record a server baseline before changing the implementation. Keep the fixtures unchanged and check the same baseline on both builds.
 
 ```sh
 bun server/test/story.ts record "$root/baseline"

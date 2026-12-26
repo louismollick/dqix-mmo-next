@@ -231,11 +231,10 @@ export type MeshDraw = {
   mesh: Mesh;
   matrices: Int32Array;
   texture: Int32Array;
-  /** Diffuse, ambient, specular (bit 15 enables shininess), emission. */
+  /** Diffuse, ambient, specular (bit 15 suppresses gloss), emission. */
   material: Int32Array;
   /** Four (x, y, z, half) vectors, then four RGB555 colours. */
   lights: Int32Array;
-  shine: Int32Array;
   attributes: number;
   image: number;
   palette: number;
