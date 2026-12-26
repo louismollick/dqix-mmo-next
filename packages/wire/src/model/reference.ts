@@ -76,13 +76,12 @@ export class ModelDrawing {
   readonly #out = new Uint32Array(MAX_DRAWING);
   readonly #lists = new Map<number, Uint8Array>();
 
-  expand({ drawing: raw, models, scene, lists }: Drawing & { scene: Scene }) {
+  expand({ drawing: raw, models, scene }: Drawing & { scene: Scene }) {
     const out = this.#out;
     let from = 0,
       to = 0,
       begin = 0,
       end = 0;
-    for (const [id, bytes] of lists) this.#lists.set(id, bytes);
     for (let at = 0; at < raw.length; ) {
       if (at === scene.hero?.[0]) begin = to + at - from;
       if (at === scene.hero?.[1]) end = to + at - from;

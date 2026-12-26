@@ -6,7 +6,7 @@
  *   renderer.load(picture);                        // a whole picture, or only what changed:
  *   renderer.memory.now++;
  *   renderer.memory.write(0x06000800, bytes);
- *   renderer.show({ drawing, lists, models, scene, movie });
+ *   renderer.show({ drawing, models, scene, movie });
  *   renderer.draw();                               // on the canvas, at the size it has now
  *
  * `show` once for each of the game's pictures (60 a second), `draw` after it. What didn't change isn't drawn
@@ -173,7 +173,6 @@ export class Renderer {
   /** The game's next picture, once `memory` is up to date. */
   show({
     drawing,
-    lists,
     models,
     scene,
     movie,
@@ -193,7 +192,7 @@ export class Renderer {
     });
     if (drawing !== this.drawing) {
       this.drawing = drawing;
-      this.geometry.run({ drawing, lists, models });
+      this.geometry.run({ drawing, models });
     }
     const { upper, lower } = this.movies?.show(movie) ?? {};
     const isMainOnTop = this.memory.mainOnTop;

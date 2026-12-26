@@ -88,7 +88,7 @@ describe("3D", () => {
       0x41,
       ...[0x50 | (1 << 8), 0],
     );
-    const polygons = new Geometry().run({ drawing, lists: new Map(), models: new Map() });
+    const polygons = new Geometry().run({ drawing, models: new Map() });
     expect(polygons.count).toBe(1);
     expect([...polygons.positions.subarray(0, 12)]).toEqual([0, 0, 0, ONE, HALF, 0, 0, ONE, 0, HALF, 0, ONE]);
     expect([...polygons.colours.subarray(0, 3)]).toEqual([0, 31, 0]);

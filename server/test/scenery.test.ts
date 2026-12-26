@@ -6,6 +6,7 @@ import { unfold } from "@dqix/rom/unfold";
 import { meshes } from "@dqix/wire/meshes";
 import { DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
 import { Geometry } from "../../client/src/render/geometry.ts";
+import { meshOf } from "../../client/src/render/mesh.ts";
 import { BUTTONS, Console, loadProgram } from "../src/console.ts";
 import { inlineMesh, inlineScenery, normalizeSetup } from "./scenery.ts";
 import { comparePictures, withoutTrackingReads } from "./story.ts";
@@ -20,7 +21,6 @@ test("a model test saves the placement and starts an empty triangle", () => {
   const draw = (...test: number[]) =>
     new Geometry().run({
       drawing: Uint32Array.of(...before, ...test, ...after),
-      lists: new Map(),
       models: new Map(),
     });
   const current = draw(MODEL_BOUNDS);
@@ -82,31 +82,16 @@ test.skipIf(!DQIX_ROM)("unflagged meshes only set vertex attributes and draw pri
   expect(short).toBe(30400);
 });
 
-// Repack the historical inline spans with one opcode per word. Comparing
-// the resulting draw items checks state, vertex data and draw order without
-// depending on the ROM's packing, padding or original addresses.
-function repack(full: Uint32Array, lists: ReadonlyMap<number, Uint8Array>, spans: Map<number, number>) {
-  const packed = new Map(lists);
-  const drawing: number[] = [];
-  for (let i = 0; i < full.length; ) {
-    const length = spans.get(drawing.length);
-    if (!length) {
-      drawing.push(full[i++] ?? 0);
-      continue;
-    }
-    const end = i + length;
-    const words: number[] = [];
-    while (i < end) {
-      const header = full[i++] ?? 0;
-      words.push(header & 255, ...full.subarray(i, i + (header >>> 8)));
-      i += header >>> 8;
-    }
-    const bytes = new Uint8Array(Uint32Array.from(words).buffer);
-    const id = drawing.length + 1;
-    packed.set(id, bytes);
-    drawing.push(0x200 | DRAW_FROM_MEMORY, id, bytes.length);
+// Give each inline command a separate packed word. This preserves the
+// vertices and winding without relying on the original mesh packing.
+function repack(inline: number[]) {
+  const words = Uint32Array.from(inline);
+  for (let i = 0; i < words.length; ) {
+    const header = words[i] ?? 0;
+    words[i] = header & 255;
+    i += 1 + (header >>> 8);
   }
-  return { drawing: Uint32Array.from(drawing), lists: packed };
+  return new Uint8Array(words.buffer);
 }
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
@@ -118,8 +103,6 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     for (let i = 0; i < 2000 && !c.game.party_ready(0); i++) c.frame({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
     for (let i = 0; i < 121; i++) c.frame({ buttons: 0 });
     const viewers = comparePictures(program);
-    const local = new Geometry();
-    const original = new Geometry();
     const digest = (picture: ReturnType<typeof inlineScenery>) =>
       createHash("sha256").update(withoutTrackingReads(picture).drawing).digest("hex");
     const kept = new Map<number, Uint8Array>();
@@ -149,16 +132,13 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       const full = inlineScenery(picture, kept);
       expect(normalizeSetup(full)).toBe(full);
       expect(digest(full)).toBe(expected);
-      const spans = new Map<number, number>();
       for (const at of short) {
         const bytes = lists.get(drawing[at + 1] ?? 0);
         if (!bytes) throw Error("Missing short list");
         const inline: number[] = [];
         inlineMesh(bytes, inline);
-        spans.set(at, inline.length);
+        expect(meshOf(bytes)).toEqual(meshOf(repack(inline)));
       }
-      const reference = repack(full.drawing, full.lists, spans);
-      expect(local.run(picture)).toEqual(original.run({ ...reference, models: new Map() }));
       if (tick !== 0) continue;
       const span = picture.scene.hero;
       const originalSpan = full.scene.hero;

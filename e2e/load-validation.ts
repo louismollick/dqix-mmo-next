@@ -57,7 +57,7 @@ export function localLook({ console: c, frame }: Game, picture = shownBy(c, fram
   const read = (at: number, size: number) => c.memory.subarray(at, at + size);
   const hero = decodeDrawing(drawing.subarray(...scene.hero)).drawing;
   const models = new ModelResources(new ArtReader(c.models.program.rom)).resolve(hero);
-  return appearance({ drawing: hero, models, lists: new Map() }, (key, size) => {
+  return appearance({ drawing: hero, models }, (key, size) => {
     const palette = key >= PALETTES;
     const span = palette ? 0x4000 : 0x20000;
     const offset = palette ? key - PALETTES : key;
