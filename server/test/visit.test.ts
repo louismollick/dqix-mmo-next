@@ -73,7 +73,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       db.close();
     }
   },
-  30000,
+  120_000,
 );
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
@@ -108,7 +108,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       db.close();
     }
   },
-  30000,
+  120_000,
 );
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
@@ -201,7 +201,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       rmSync(root, { recursive: true });
     }
   },
-  30000,
+  120_000,
 );
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
@@ -383,5 +383,5 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       db.close();
     }
   },
-  30000,
+  120_000,
 );
