@@ -339,6 +339,22 @@ function checkActionPlayback(c: Console, dump: Buffer) {
   expect(completed).toBe(durations.length);
 }
 
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("breath resistance has its own five-turn timer", () => {
+  const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
+  const game = c.game as typeof c.game & {
+    ChangeBreathResistanceBuff_02087e6c(stats: number, stages: number): number;
+  };
+  c.memory.fill(0, ram, ram + 0x100);
+  c.memory[ram + 0x74] = 2;
+  c.memory[ram + 0x97] = 3;
+  c.memory[ram + 0x98] = 4;
+  expect(game.ChangeBreathResistanceBuff_02087e6c(ram, 1)).toBe(1);
+  expect(c.view.getUint16(ram + 0x74, true)).toBe(0x0502);
+  expect(c.view.getUint16(ram + 0x97, true)).toBe(3);
+  expect(game.ChangeBreathResistanceBuff_02087e6c(ram, -1)).toBe(0);
+  expect(c.memory[ram + 0x75]).toBe(0);
+});
+
 test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("battle script branches pass the command label", () => {
   const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
   const game = c.game as typeof c.game & {
