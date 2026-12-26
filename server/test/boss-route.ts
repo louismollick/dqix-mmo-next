@@ -253,6 +253,10 @@ export function journey(
   );
 }
 
+// Cover the Gladiator with Whipping Boy, then reuse the menu cursor.
+export const cover = (round: number) =>
+  round === 1 ? [right, a, right, a, down, a] : [right, a, a, down, a];
+
 // Training moved Egg On to the last page and unlocked Double Up.
 // Raise the Gladiator's attack before building tension for Falcon Slash.
 const finish = falconStrike();
