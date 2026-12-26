@@ -54,7 +54,7 @@ E2E_BROWSER=webkit bun run e2e
 
 Each scenario runs a separate loopback server and temporary database. The cases cover creation, solo combat, recovery, chat, a two-player Visit and phone controls. Chromium also checks that a damaged packet reconnects only the affected player. Recovery kills the server with a menu open, then tests the downloaded save in a second account. Set `E2E_SHOTS` to a private directory outside the checkout for local inspection. WebKit and phone-sized windows are useful compatibility checks. Test on hardware before drawing conclusions about phone performance.
 
-The server sends changes to drawing commands, model placements and animation times in one stream, with a full picture on reconnect. The browser reads models and clips from the local ROM, evaluates the joints and materials, and draws cached meshes on the GPU.
+The server sends changes to draws, model placements and animation times in one stream, with a full picture on reconnect. The browser reads models and clips from the local ROM, evaluates the joints and materials, and draws cached meshes on the GPU.
 
 Each solo game or Visit commits before sending pictures or rewards. A failed write stops only that game or group. SQLite uses WAL with `synchronous=NORMAL`. After a process crash the server replays inputs through the last committed frame. A power cut can lose recent commits while leaving the database consistent.
 
@@ -86,7 +86,7 @@ bun server/test/story.ts check "$root/baseline"
 DQIX_BUILD="$PWD/game/build/checked" bun server/test/story.ts check "$root/baseline"
 ```
 
-The comparison plays each MODEL record with the browser’s model player to reconstruct the historical drawing words. It expands short scenery meshes inline and removes the temporary matrix reads used for bone tracking. The remaining words, mesh choices and draw order must match the frozen build.
+The comparison decodes each packet as the browser does and hashes the polygons, meshes, materials, lights and named textures that reach the renderer. They must match the frozen build in content and order.
 
 Each scenario tries up to 360 subsequent movie inputs, restores its starting point and opens and closes the menu. It compares decoded pictures, gameplay state and exports, reporting the original capture and first differing server tick. The server has its own timing. The movie can miss a dialogue prompt there even when the cartridge replay completes. The boss tests use recorded approaches and adapt commands to the actual battle, then verify the database, restart and fresh import. Set `DQIX_STORY_SAVES` only for a complete library. Missing boss fixtures then fail the tests.
 
