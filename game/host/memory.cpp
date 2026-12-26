@@ -5,7 +5,8 @@
 static inline void track(const void* src, void* dst, unsigned int size)
 {
     unsigned int address = (unsigned int)dst;
-    if (size && ((address >= 0x02000000 && address < 0x02400000) ||
+    // Include scratch allocations below main RAM, but never the host stacks.
+    if (size && ((address >= 0x01000000 && address < 0x02400000) ||
                  (address >= 0x05000000 && address < 0x07000000)))
         host_copy(src, dst, size);
 }
@@ -42,6 +43,17 @@ static inline void trackForward(const void* src, void* dst, unsigned int size, u
     unsigned int step = distance >= size ? size : distance % width ? width : distance;
     for (unsigned int i = 0; i < size; i += step)
         track((const char*)src + i, (char*)dst + i, size - i < step ? size - i : step);
+}
+
+// The game's C library copies forwards even when the buffers overlap.
+// Track these here as well as the SDK copies so staging keeps the same source.
+extern "C" void* memcpy(void* dst, const void* src, unsigned int size)
+{
+    trackForward(src, dst, size, 1);
+    const char* from = (const char*)src;
+    char* to = (char*)dst;
+    for (unsigned int i = 0; i < size; i++) to[i] = from[i];
+    return dst;
 }
 
 static inline void copy32(const void* src, void* dst, unsigned int size)

@@ -106,7 +106,6 @@ extern "C" ARM void func_0203fd5c(Struct_0203fd5c_4* arg0, char* arg1, SafeAlloc
             for (; var4 < var7; var4++, var3++) {
                 char* var12 = var3->unknown_c_;
                 var3->unknown_c_ = var2->unknown_10_ + var9;
-                host_copy(var12, var3->unknown_c_, var3->unknown_8_);
                 memcpy(var3->unknown_c_, var12, var3->unknown_8_);
                 var9 += var3->unknown_8_;
             }
@@ -123,7 +122,6 @@ extern "C" ARM void func_0203fd5c(Struct_0203fd5c_4* arg0, char* arg1, SafeAlloc
         arg0->unknown_10_ = (unsigned short*)arg2->Allocate(arg0->unknown_c_ * 2);
         // The next record follows the declared colours, even when the
         // graphics bank has to be rounded up to 16 or 256 entries.
-        host_copy(arg3 + var1, arg0->unknown_10_, var8 * 2);
         memcpy(arg0->unknown_10_, arg3 + var1, var8 * 2);
         if (var8 < arg0->unknown_c_) {
             unsigned int padding = (arg0->unknown_c_ - var8) * 2;

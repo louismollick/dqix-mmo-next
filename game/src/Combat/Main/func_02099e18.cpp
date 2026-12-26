@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "Graphics/Model3D.h"
 #include "Graphics/VRAMStaging.h"
@@ -30,7 +29,6 @@ extern "C" ARM void func_02099e18(Model3D* arg0, int arg1, int arg2, int arg3) {
             for (var6 = 0; var6 < 3; var6++) {
                 auto* dst = var4 + var3.unknown_0_[var6];
                 unsigned int length = var2.unknown_0_[var6];
-                host_copy(var1[var6], dst, length);
                 memcpy(dst, var1[var6], length);
             }
             CleanInvalidateCacheRange((const void*)(var4), var5);

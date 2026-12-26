@@ -1,4 +1,3 @@
-#include "host.h"
 #include "Graphics/Model3D.h"
 #include "NitroSDK/Graphics3D/Graphics3D.h"
 #include "Graphics/Vector.h"
@@ -85,7 +84,6 @@ void Model3D::CopyRawFile(AllocatorUnion* alloc, const void* data, unsigned int 
     }
     else
     {
-        host_copy(data, rawBMD_, length);
         memcpy(rawBMD_, data, length);
         rawBMDFileSize_ = length;
     }
