@@ -1,8 +1,8 @@
 import { COMMAND_WORDS, DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
 import type { Update } from "@dqix/wire/stream";
 
-// Zone meshes can colour and emit vertices. A matrix, visibility test or
-// other command here would require keeping a server-side effect as well.
+// Only vertex attributes and primitives are safe here. A matrix, visibility
+// test or other command would require keeping a server-side effect as well.
 export function inlineMesh(data: Uint8Array, out: number[]) {
   const words = new Uint32Array(data.buffer, data.byteOffset, data.length / 4);
   for (let j = 0; j < words.length; ) {
@@ -12,7 +12,7 @@ export function inlineMesh(data: Uint8Array, out: number[]) {
       if (!op) continue;
       const n = COMMAND_WORDS[op];
       if (n === undefined || j + n > words.length || (op !== 0x40 && op !== 0x41 && (op < 0x20 || op > 0x27)))
-        throw Error("Unexpected scenery command");
+        throw Error("Unexpected mesh command");
       out.push(op | (n << 8));
       for (let k = 0; k < n; k++) out.push(words[j++] ?? 0);
     }
@@ -25,8 +25,10 @@ export function inlineMesh(data: Uint8Array, out: number[]) {
 export function inlineScenery(picture: Update, kept: Update["lists"] = new Map()): Update {
   const { drawing, lists, scene } = picture;
   const out: number[] = [];
-  let hero = scene.hero;
+  let begin = 0,
+    end = 0;
   for (let i = 0; i < drawing.length; ) {
+    if (i === scene.hero?.[0]) begin = out.length;
     const header = drawing[i] ?? 0;
     const next = i + 1 + (header >>> 8);
     if ((header & 255) === DRAW_FROM_MEMORY) {
@@ -35,28 +37,23 @@ export function inlineScenery(picture: Update, kept: Update["lists"] = new Map()
       if (!data?.length || data.length !== drawing[i + 2]) throw Error("Missing drawing list");
       if (data.length < 256) {
         inlineMesh(data, out);
-        if (scene.hero && i < scene.hero[1]) {
-          if (i >= scene.hero[0]) throw Error("Scenery inside Hero");
-          const added = out.length - next;
-          hero = [scene.hero[0] + added, scene.hero[1] + added];
-        }
         i = next;
-        continue;
+      } else {
+        // A map change can reuse a short list's address for a long one.
+        // Recreate first-use order in the old cache. Each story scenario
+        // is shorter than the decoder's 600-picture eviction window.
+        kept.set(address, data);
       }
-      // A map change can reuse a short list's address for a long one.
-      // Recreate first-use order in the old cache. Each story scenario
-      // is shorter than the decoder's 600-picture eviction window.
-      kept.set(address, data);
     }
-    for (let j = i; j < next; j++) out.push(drawing[j] ?? 0);
-    i = next;
+    while (i < next) out.push(drawing[i++] ?? 0);
+    if (i === scene.hero?.[1]) end = out.length;
   }
   for (const [address, data] of lists)
     if (data.length >= 256 && kept.get(address) !== data) throw Error("Unexpected cached list");
   for (const address of kept.keys()) if (!lists.has(address)) throw Error("Lost cached list");
   return {
     ...picture,
-    scene: hero ? { ...scene, hero } : scene,
+    scene: scene.hero ? { ...scene, hero: [begin, end] } : scene,
     drawing: Uint32Array.from(out),
     lists: kept,
   };

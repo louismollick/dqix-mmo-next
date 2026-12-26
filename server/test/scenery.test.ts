@@ -57,21 +57,24 @@ test("the reference drops only overwritten terms of a complete skin blend", () =
   expect(normalize(old).drawing).toHaveLength(old.length);
 });
 
-test.skipIf(!DQIX_ROM)("zone lists never change the server's matrices or visibility", () => {
+test.skipIf(!DQIX_ROM)("unflagged meshes only set vertex attributes and draw primitives", () => {
   const { rom } = loadProgram(DQIX_ROM);
   const out: number[] = [];
-  let checked = 0;
-  for (const [path, file] of rom.paths) {
-    if (!path.startsWith("data/map/") || !path.endsWith(".amdj")) continue;
+  let checked = 0,
+    short = 0;
+  for (const file of rom.paths.values()) {
     for (const member of unfold(rom.file(file)))
       for (const data of member())
-        for (const { start, size } of meshes(data)) {
+        for (const { start, size, flags } of meshes(data)) {
+          if (flags & 8) continue;
           out.length = 0;
           inlineMesh(data.subarray(start, start + size), out);
           checked++;
+          if (size < 256) short++;
         }
   }
-  expect(checked).toBe(36632);
+  expect(checked).toBe(56164);
+  expect(short).toBe(30400);
 });
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
@@ -91,10 +94,10 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     // From 7be468c7 via normalizeSetup, after checking the original
     // hashes. The game must no longer send any intermediate terms.
     for (const [tick, boxes, shortCount, expected] of [
-      [0, 26, 76, "346904fa46ac3a6511c8fb338cb1182fd25dfec7d0e4400f6b311424777dd7c3"],
-      [30, 26, 76, "45ab261b20ac2de7d94d3b3629b3e673d7e8d569a7a8e3d9fd826d7f969ce546"],
-      [72, 26, 79, "9fb01b6a58d4edca0ab1d3424275f4ce8e7c67f873707946ae8b60bc1b1079f5"],
-      [210, 29, 20, "f573fa98db012ecf4692a767710c6982df0cb469c64cf5a1feb0db311f483d5a"],
+      [0, 26, 79, "346904fa46ac3a6511c8fb338cb1182fd25dfec7d0e4400f6b311424777dd7c3"],
+      [30, 26, 79, "45ab261b20ac2de7d94d3b3629b3e673d7e8d569a7a8e3d9fd826d7f969ce546"],
+      [72, 26, 82, "9fb01b6a58d4edca0ab1d3424275f4ce8e7c67f873707946ae8b60bc1b1079f5"],
+      [210, 29, 22, "f573fa98db012ecf4692a767710c6982df0cb469c64cf5a1feb0db311f483d5a"],
     ] as const) {
       while (frame < tick) {
         frame++;
@@ -115,6 +118,11 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       expect(digest(full.drawing)).toBe(expected);
       expect(local.run(drawing, lists)).toEqual(original.run(full.drawing, full.lists));
       if (tick !== 0) continue;
+      const span = picture.scene.hero;
+      const originalSpan = full.scene.hero;
+      if (!span || !originalSpan) throw Error("Missing field Hero");
+      expect(short.filter((i) => i >= span[0] && i < span[1])).toHaveLength(2);
+      expect(originalSpan[1] - originalSpan[0]).toBe(span[1] - span[0] + 100);
       const [at, next] = short;
       if (at === undefined || next === undefined) throw Error("Missing town scenery");
       const reversed = drawing.slice();

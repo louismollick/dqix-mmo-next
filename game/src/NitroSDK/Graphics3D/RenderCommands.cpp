@@ -465,6 +465,17 @@ static void RenderCommand_4(Nitro3DRenderCommandHandler* handler, int modifier)
     handler->instructionPointer += 2;
 }
 
+// Bit 3 marks meshes that restore or scale matrices. Keep their original
+// FIFO path for game-visible effects. All other meshes, including short
+// equipment and shadow lists, can be drawn directly from the viewer's ROM.
+static void DrawMesh(const Nitro3DMesh* mesh)
+{
+    if (mesh->flags & 8)
+        Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+    else
+        DrawFromMemory(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+}
+
 static void RenderCommand_5(Nitro3DRenderCommandHandler* handler, int)
 {
     int meshIdx = handler->instructionPointer[1];
@@ -474,13 +485,7 @@ static void RenderCommand_5(Nitro3DRenderCommandHandler* handler, int)
 
     Nitro3DMesh* mesh = handler->meshList->GetEntryFromu32Offset<Nitro3DMesh>(meshIdx);
     if (mesh->drawMethod != 0) host_halt(6);
-    // Map meshes are immutable after zone lighting. Even the short ones
-    // contain no matrix operations, so the browser can run the entire
-    // list from the ROM at this point in the draw order.
-    if (handler->hooks[8] == func_020e2fc0)
-        DrawFromMemory(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
-    else
-        Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+    DrawMesh(mesh);
 }
 
 extern "C" void SubmitJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint, unsigned mode);
@@ -1361,7 +1366,7 @@ void Nitro3D_RenderMeshWithMaterial(Nitro3DModel* model, unsigned int materialId
         Nitro3DNameList* meshList = model->GetMeshList();
         Nitro3DMesh* mesh = meshList->GetEntryFromu32Offset<Nitro3DMesh>(meshIdx);
 
-        Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+        DrawMesh(mesh);
     }
 
     fix32_t downScale = model->downScale;

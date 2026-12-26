@@ -20,7 +20,7 @@ export function* meshes(data: Uint8Array) {
       const start = header + v.getUint32(header + 8, true);
       const size = v.getUint32(header + 12, true);
       if (start + size > data.length || start % 4 || size % 4) throw new Error("Invalid model bounds");
-      if (size) yield { start, size };
+      if (size) yield { start, size, flags: v.getUint32(header + 4, true) };
     }
   }
 }

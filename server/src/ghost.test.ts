@@ -148,20 +148,25 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
 
   const words = fieldHero(other)?.words;
   if (!words) throw Error("Missing Hero");
-  let mesh = 0;
+  // Every referenced mesh, including short equipment and shadow lists,
+  // must invalidate the capture even when the draw commands are unchanged.
+  let id = 0,
+    short = 0;
   for (let i = 0; i < words.length; i += 1 + ((words[i] ?? 0) >>> 8)) {
-    if (words[i] === (0x200 | DRAW_FROM_MEMORY)) {
-      mesh = words[i + 1] ?? 0;
-      break;
-    }
+    if (words[i] !== (0x200 | DRAW_FROM_MEMORY)) continue;
+    id++;
+    if ((words[i + 2] ?? 0) < 256) short++;
+    const mesh = words[i + 1] ?? 0;
+    const first = other.view.getUint8(mesh);
+    other.view.setUint8(mesh, first ^ 1);
+    const changed = snapshot();
+    other.view.setUint8(mesh, first);
+    expect(changed?.drawing).toEqual(after?.drawing);
+    expect(after?.lists.get(id)?.[0]).toBe(first);
+    expect(changed?.lists.get(id)?.[0]).toBe(first ^ 1);
   }
-  if (!mesh) throw Error("Missing Hero mesh");
-  const first = other.view.getUint8(mesh);
-  other.view.setUint8(mesh, first ^ 1);
-  const changed = snapshot();
-  expect(changed?.drawing).toEqual(after?.drawing);
-  expect(after?.lists.get(1)?.[0]).toBe(first);
-  expect(changed?.lists.get(1)?.[0]).toBe(first ^ 1);
+  expect(short).toBeGreaterThan(0);
+  expect(snapshot()?.lists).toEqual(after?.lists);
   other.memory.fill(0, 0x04000240, 0x04000247);
   expect(snapshot()).toBeUndefined();
 });
