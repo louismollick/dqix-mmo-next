@@ -37,8 +37,11 @@ test.skipIf(!DQIX_ROM)("an unknown palette is omitted, retried and never sent as
   const updated = decoder.decode(encoder.background(picture));
   expect(updated.memory[0]?.data).toEqual(palette);
   palette.set(unknown);
-  for (let i = 0; i < 2; i++) expect(decoder.decode(encoder.background(picture)).memory).toHaveLength(0);
-  expect(() => encoder.background(picture)).toThrow("Unclassified art");
+  for (let i = 0; i < 3; i++) expect(decoder.decode(encoder.background(picture)).memory).toHaveLength(0);
+  expect(misses).toBe(4);
+  palette.fill(23);
+  expect(decoder.decode(encoder.background(picture)).memory[0]?.data).toEqual(palette);
+  expect(misses).toBe(4);
 });
 
 test("admission reserves every offline seat and permits takeovers at the limit", () => {
