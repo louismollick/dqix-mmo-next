@@ -373,5 +373,6 @@ test.skipIf(!debug)(
     c.view.setUint32(ctx + 0x34, 0, true);
     c.models.prune();
     expect(c.models.sources.size).toBe(0);
+    expect(() => c.frame({ buttons: 0 })).toThrow("Missing art");
   },
 );
