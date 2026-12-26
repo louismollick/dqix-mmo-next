@@ -14,11 +14,11 @@ import type { SoundMessage } from "@dqix/sound/messages";
 import { type ArtIndex, type ArtReader, UnclassifiedArt } from "./art.ts";
 import { Reader, Writer } from "./bytes.ts";
 import { type Ghost, PALETTES, type ProjectedGhost, reproject } from "./ghost.ts";
-import { DRAW_GLYPH, expandGlyphs, GLYPH_WORDS, glyphScene } from "./glyph.ts";
 import { expandConfigs, HERO_CONFIG, HERO_LIGHTS } from "./hero.ts";
 import type { MovieCue } from "./movies.ts";
 import { COMMAND_WORDS, DRAW_FROM_MEMORY, type Movie, type Picture, REGIONS, type Scene } from "./picture.ts";
 import { expand, posed } from "./pose.ts";
+import { expandQuads, QUADS, type Quad, quadScene } from "./quads.ts";
 
 // Only the fixed display controls and sprite attributes carry direct words.
 // All palette, tile and texture memory (including Ghosts) needs art references.
@@ -101,27 +101,23 @@ function* drawn(
   drawing: Uint32Array,
   begin = 0,
   end = 0,
-  letters?: number[] | true,
+  quads?: Quad[] | true,
 ): Generator<[number, number]> {
   if (drawing.length > MAX_DRAWING) throw new Error("Oversized drawing");
   for (let i = 0; i < drawing.length; ) {
     const header = drawing[i++] ?? 0;
     const op = header & 255;
     const count = header >>> 8;
-    if (
-      letters === true &&
-      (header === HERO_CONFIG || header === HERO_LIGHTS) &&
-      i + count <= drawing.length
-    ) {
+    if (quads === true && (header === HERO_CONFIG || header === HERO_LIGHTS) && i + count <= drawing.length) {
       i += count;
       continue;
     }
-    const expected =
-      op === DRAW_FROM_MEMORY ? 2 : op === DRAW_GLYPH && letters ? GLYPH_WORDS : COMMAND_WORDS[op];
+    const kind = quads && op > DRAW_FROM_MEMORY ? QUADS[op] : undefined;
+    const expected = op === DRAW_FROM_MEMORY ? 2 : (kind?.args ?? COMMAND_WORDS[op]);
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
     if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
       throw Error("Local pose splits a command");
-    if (op === DRAW_GLYPH && Array.isArray(letters)) letters.push(i - 1);
+    if (kind && Array.isArray(quads)) quads.push({ at: i - 1, kind });
     if (op === DRAW_FROM_MEMORY) yield [drawing[i] ?? 0, drawing[i + 1] ?? 0];
     i += count;
   }
@@ -130,10 +126,10 @@ function* drawn(
 /** Live updates and offline pictures share the same command expansion. */
 export function decodeDrawing(raw: Uint32Array, begin = 0, end = 0) {
   raw = expandConfigs(raw);
-  const letters: number[] = [];
+  const quads: Quad[] = [];
   const lists = new Set<number>();
-  for (const [address] of drawn(raw, begin, end, letters)) lists.add(address);
-  return { drawing: expandGlyphs(raw, letters), lists, letters };
+  for (const [address] of drawn(raw, begin, end, quads)) lists.add(address);
+  return { drawing: expandQuads(raw, quads), lists, quads };
 }
 
 /** A field Ghost is a delta. An inn guest uses the same model format, captured
@@ -433,7 +429,7 @@ export class Decoder {
   // Keep the compact baseline separate from the exact drawing used by
   // rendering, portraits and Ghost projection.
   #raw = new Uint32Array(0);
-  #letters: number[] = [];
+  #quads: Quad[] = [];
   #drawing: Uint32Array = new Uint32Array(0);
   #ghosts: ModelState[] = [];
   #projected: Ghost[] = [];
@@ -491,7 +487,7 @@ export class Decoder {
       } else this.#drawing = raw;
       const decoded = decodeDrawing(this.#drawing, begin, end);
       this.#drawing = decoded.drawing;
-      this.#letters = decoded.letters;
+      this.#quads = decoded.quads;
       this.#lists.use(decoded.lists);
     }
     const previous = this.#ghosts;
@@ -512,7 +508,7 @@ export class Decoder {
     // this viewer's camera, which can move even while a Ghost stands still.
     if (local && (this.#scene.hero?.[0] !== begin || this.#scene.hero[1] !== end))
       throw Error("Local pose outside Hero");
-    const scene = glyphScene(this.#scene, this.#letters);
+    const scene = quadScene(this.#scene, this.#quads);
     const hero = scene.hero;
     if (hero && this.#ghosts.length) {
       const camera = this.#drawing.subarray(...hero);

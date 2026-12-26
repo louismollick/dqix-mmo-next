@@ -4,7 +4,7 @@ import { ArtIndex, ArtReader } from "./art.ts";
 import { Writer } from "./bytes.ts";
 import { PALETTES } from "./ghost.ts";
 import { type Picture, REGIONS } from "./picture.ts";
-import { Decoder, Encoder } from "./stream.ts";
+import { Decoder, decodeDrawing, Encoder } from "./stream.ts";
 
 function decode(...numbers: number[]) {
   const out = new Writer();
@@ -187,4 +187,22 @@ test("message letters scroll without shifting portraits or corrupting later draw
     expect(previous.scene.hero).toEqual([0, 3]);
     view.scene.hero = [9, 12];
   }
+});
+
+test("animated sprite pieces retain palette units, tint and both dimensions beside text", () => {
+  const sprite = [0x7f5, 0x100, 0x80, 0x42810021, 0x10002, 7, 45, 0x4321];
+  const glyph = [0x8f3, 0, 0, 0, 0, 0, 0, 31, 0];
+  const raw = Uint32Array.of(...sprite, ...glyph, ...sprite, 0x150, 0);
+  const { drawing } = decodeDrawing(raw);
+  expect(drawing.slice(0, 42)).toEqual(drawing.slice(106, 148));
+  expect(drawing.slice(148)).toEqual(Uint32Array.of(0x150, 0));
+  // biome-ignore format: one transform or vertex per line
+  expect(drawing.slice(0, 19)).toEqual(Uint32Array.of(
+    0x11, 0x12a, 0x29100020, 0x12b, 16, 0x129, 0x070d80c0,
+    0x31c, 129 << 12, 66 << 12, 0, 0x31b, 16 << 12, 32 << 12, 4096,
+    0x140, 1, 0x120, 0x4321,
+  ));
+  expect(drawing[30]).toBe(0x02000100);
+  expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
+  expect(() => decodeDrawing(raw, 3, 7)).toThrow("splits a command");
 });

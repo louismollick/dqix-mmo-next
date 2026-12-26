@@ -5,6 +5,7 @@
 #include "host.h"
 #include "Graphics/Model3D.h"
 #include "NitroSDK/Graphics3D/RenderConfig.h"
+#include "Graphics/SPRSprite.h"
 
 DrawList gDrawLists[2];
 extern "C" { DrawList* gDrawing = &gDrawLists[0]; DrawList* gDrawn = &gDrawLists[1]; unsigned int gDrawnCount; }
@@ -502,4 +503,22 @@ extern "C" void StartGeometry()
     geometry.seedFlags = 0x86008000;
     geometry.visible = false;
     resetStacks(true, 0, 0);
+}
+
+// Only the push leaves a readable matrix behind. The browser translates
+// and scales the piece inside that push, using the visible sprite's banks.
+void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
+{
+    const int one = 1;
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x12, &one);
+
+    write(0xf5 | 7 << 8);
+    write(image->vramOffset);
+    write(paletteVRAMOffset_);
+    write(image->logDimensions | image->position << 16);
+    write(textureFormat_ | transparent0 << 16);
+    write(polygonID_);
+    write(alpha_);
+    write(tint_);
 }

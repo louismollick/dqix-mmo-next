@@ -23,19 +23,6 @@ extern "C"
 extern bool data_02114e00;
 extern int data_02114e50; // frame counter
 
-static inline void WriteVertex(fix32_t x, fix32_t y, fix32_t z)
-{
-    GXFIFO_VERTEX_16 = (unsigned short)x | ((unsigned short)y << 16);
-    GXFIFO_VERTEX_16 = (unsigned short)z;
-}
-
-static inline void WriteTexCoords(fix32_t x, fix32_t y)
-{
-    short xFixed4 = x >> 8;
-    short yFixed4 = y >> 8;
-    GXFIFO_VERTEX_TEXCOORD = (unsigned short)xFixed4 | ((unsigned short)yFixed4 << 16);
-}
-
 static inline void WriteTranslate(fix32_t x, fix32_t y, fix32_t z)
 {
     GXFIFO_MATRIX_TRANSLATE = x;
@@ -212,48 +199,6 @@ void SPRSprite::DrawTextureStatic(int index, bool transparent0)
         DrawTexturePiece(image, transparent0);
     }
     GXFIFO_MATRIX_POP = 1;
-}
-
-void SPRSprite::DrawTexturePiece(TexturePiece *image, bool transparent0)
-{
-    GXFIFO_MATRIX_PUSH = 0;
-    int logWidth = image->logDimensions & 0xf;
-    int logHeight = (image->logDimensions & 0xf0) >> 4;
-    fix32_t width = 8 << (logWidth + 12);
-    fix32_t height = 8 << (logHeight + 12);
-    fix32_t posX = (image->position & 0xff) << 12;
-    fix32_t posY = ((image->position & 0xff00) >> 8) << 12;
-    int textureFormat = textureFormat_;
-    textureFormat <<= 26;
-    GXFIFO_TEXIMAGE_PARAMS = (image->vramOffset >> 3) | 
-        textureFormat | (logWidth << 20) | (logHeight << 23) | (transparent0 << 29);
-    GXFIFO_PALETTE_BASE = paletteVRAMOffset_ >> (4 - (textureFormat_ == 2));
-    // show front & back face, enable fog
-    int alphaMask = (alpha_ & 0x1f);
-    alphaMask <<= 16;
-    GXFIFO_POLYGON_ATTRIBUTES = 0x80c0 | (polygonID_ << 24) | alphaMask;
-
-    WriteTranslate(posX, posY, 0);
-    WriteScale(width, height, 1 << 12);
-
-    GXFIFO_POLYGON_BEGIN = 1;
-    GXFIFO_VERTEX_COLOR = tint_;
-
-    GXFIFO_VERTEX_TEXCOORD = 0;
-    WriteVertex(0, 1 << 12, 0);
-
-    WriteTexCoords(width, 0);
-    WriteVertex(1 << 12, 1 << 12, 0);
-
-    WriteTexCoords(width, height);
-    WriteVertex(1 << 12, 0, 0);
-
-    WriteTexCoords(0, height);
-    WriteVertex(0, 0, 0);
-
-    GXFIFO_POLYGON_END = 0;
-    GXFIFO_MATRIX_POP = 1;
-
 }
 
 void SPRSprite::SetAnimation(int idx)

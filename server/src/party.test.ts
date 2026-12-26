@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { decodeDrawing } from "@dqix/wire/stream";
 import { BUTTONS, Console, type Input, type Language, loadProgram, type Program } from "./console.ts";
 import { Party } from "./party.ts";
+import { shownBy } from "./picture.ts";
 import { hasQuickSave, SLOT, storable, summarize } from "./save.ts";
 
 // Single-Hero saves from make-test-save, players 0..3. f0..f3 start
@@ -325,7 +328,25 @@ withSaves(
           ],
         });
       }
-      for (let f = 0; f < 500; f++) run.frame([]);
+      // Compare the absent host's popup animation and the single-picture target
+      // cursor with the original sprite commands, including their display ticks.
+      const host = run.players.get(0);
+      if (!host) throw Error("missing host");
+      const sprites = createHash("sha256");
+      let previous = -1;
+      const sample = (tick: number) => {
+        const { drawing, drawingNumber } = shownBy(host, tick);
+        if (previous === drawingNumber) return;
+        previous = drawingNumber;
+        for (let i = 0; i < drawing.length; i += 1 + ((drawing[i] ?? 0) >>> 8)) {
+          if (drawing[i] === 0x7f5)
+            sprites.update(Uint32Array.of(tick)).update(decodeDrawing(drawing.subarray(i, i + 8)).drawing);
+        }
+      };
+      for (let f = 1; f <= 500; f++) {
+        run.frame([]);
+        sample(f);
+      }
       for (const [slot, player] of run.players) {
         const original = players[slot];
         if (!original) throw new Error("unexpected seat");
@@ -334,7 +355,11 @@ withSaves(
       // Seat 2 and the returning host defend. Only the returning owner can win.
       defend(run, 0, 2);
       expect(run.canSuspend([1])).toBe(true);
-      confirm(run, 100, 1);
+      for (let f = 0; f < 100; f++) {
+        run.frame([{ buttons: 0 }, fightInput(f, 1)]);
+        sample(500 + 3 * 24 + f + 1);
+      }
+      expect(sprites.digest("hex")).toBe("af9e4b4f59f3e72448505fd4267a824cb510cf0f49c5073ebdca87cabd2e8f75");
       for (const player of run.players.values()) {
         expect(battle(player).turn).toBe(2);
         expect(battle(player).actions).toContainEqual([1, 1]);
