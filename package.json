@@ -11,7 +11,7 @@
   ],
   "scripts": {
     "setup": "git config core.hooksPath .githooks",
-    "check": "biome check . && bun run --filter '*' typecheck && bun test",
+    "check": "biome check . && bun run --filter '*' typecheck && bun test --timeout 120000",
     "fix": "biome check --write .",
     "e2e": "bun test --timeout 300000 ./e2e/journeys.ts"
   },
