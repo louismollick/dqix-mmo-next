@@ -74,15 +74,6 @@ ARM InterruptHandlerProc GetInterruptHandler(unsigned int mask) {
 }
 
 // KEEP-NAME
-// USA: func_020c6c00
-ARM void SetDMACompletionCallback(int channel, DMACompletionCallback callback, int userdata) {
-    CallbackByIndex(channel)          = callback;
-    CallbackUserdataByIndex(channel)  = userdata;
-    unsigned int previousInterruptMask                = EnableSpecificInterrupts(IRQ_MASK_DMA_N(channel));
-    ShouldStayEnabledByIndex(channel) = previousInterruptMask & IRQ_MASK_DMA_N(channel);
-}
-
-// KEEP-NAME
 // USA: func_020c6c48
 ARM void SetTimerOverflowCallback(int timer, DMACompletionCallback callback, int userdata) {
     CallbackByIndex(timer, 4)         = callback;

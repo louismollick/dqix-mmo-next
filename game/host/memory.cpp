@@ -120,30 +120,6 @@ extern "C" void func_020c8a18(unsigned int, unsigned int) {}
 extern "C" void func_020c8a2c(unsigned int) {}
 extern "C" void func_020c8a34(unsigned int) {}
 
-/** DMA happens at once, and the channel is free again when it returns. */
-extern "C" void RunDMA(int channel, unsigned int src, unsigned int dst, unsigned int control)
-{
-    volatile unsigned int* registers = (volatile unsigned int*)(0x040000b0 + 12 * channel);
-    registers[0] = src;
-    registers[1] = dst;
-    registers[2] = control & ~(1u << 31);
-    unsigned int timing = (control >> 27) & 7;
-    // on HBlank, the display or the 3D command port: only a picture would see it
-    if (!(control & (1u << 31)) || timing == 2 || timing == 3 || timing == 4 || timing == 7) return;
-    unsigned int count = control & 0x1fffff;
-    int dstStep = (control >> 21) & 3, srcStep = (control >> 23) & 3;
-    int width = control & (1u << 26) ? 4 : 2;
-    if ((dst >> 24) == 4) return;
-    if (dstStep == 0 || dstStep == 3)
-    {
-        if (srcStep == 0) copy32((const void*)src, (void*)dst, width == 4 ? count * 4 : 0);
-        if (srcStep == 0 && width == 2) Memcpy16Bit_020ca3b8((const void*)src, (void*)dst, count * 2);
-        if (srcStep == 2 && width == 4) fill32(*(unsigned int*)src, (void*)dst, count * 4);
-        if (srcStep == 2 && width == 2) fill16(*(unsigned short*)src, (void*)dst, count * 2);
-    }
-    if ((control & (1u << 30)) != 0) OnDMAOrTimerCompletion(channel);
-}
-
 // The BIOS's memory calls.
 extern "C" void CpuSet(const void* src, void* dst, unsigned int control)
 {
