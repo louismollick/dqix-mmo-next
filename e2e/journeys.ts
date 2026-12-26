@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import type { Browser } from "playwright-core";
 import { complete, hasQuickSave, SLOT, summarize } from "../server/src/save.ts";
 import { DQIX_PARTY_SAVES, DQIX_ROM, E2E_BROWSER, launch, Player, Preview } from "./harness.ts";
-import { chat, visit } from "./social.ts";
+import { chat, meet, visit } from "./social.ts";
 
 if (!DQIX_ROM || !DQIX_PARTY_SAVES) throw new Error("Set DQIX_ROM and DQIX_PARTY_SAVES");
 let server: Preview;
@@ -169,9 +169,25 @@ test.skipIf(E2E_BROWSER !== "chromium")(
   "an unreadable compact frame reconnects once in plain mode",
   async () => {
     const p = await Player.open(browser, "fallback");
+    const other = await Player.open(browser, "fallback-peer", {
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 844, height: 390 },
+    });
     const modes = gameSockets(p);
-    await p.signIn(server.url, server.account("t0").code);
-    await p.play();
+    const peerModes = gameSockets(other);
+    const { guestCard, hostCard } = await meet(server, p, other);
+    const together = async () => (await guestCard.isVisible()) && (await hostCard.isVisible());
+    await Promise.all(
+      [p, other].map((player) =>
+        player.page.waitForFunction(() =>
+          Object.keys(localStorage).some(
+            (key) => key.startsWith("portrait:") && localStorage.getItem(key)?.startsWith("data:image/jpeg"),
+          ),
+        ),
+      ),
+    );
+    await p.hold(360, "r");
     const worker = p.page.workers().find((w) => w.url().includes("/assets/worker-"));
     if (!worker) throw new Error("Missing game worker");
     await worker.evaluate(() => {
@@ -179,15 +195,22 @@ test.skipIf(E2E_BROWSER !== "chromium")(
         this.dispatchEvent(new MessageEvent("message", { data: new ArrayBuffer(0) }));
       };
     });
-    await p.until("plain reconnect", async () => modes.length > 1 && (await p.inField()), 15);
+    await p.until(
+      "plain reconnect",
+      async () => modes.length > 1 && (await p.inField()) && (await together()),
+      20,
+    );
     await p.until(
       "menu after fallback",
       async () => (await p.layout()) === "menu",
       10,
       () => p.press("x"),
     );
+    await p.press("b");
+    await p.until("both nameplates after return", together, 15);
     expect(modes).toEqual(["1", null]);
-    expect(p.errors).toEqual([]);
+    expect(peerModes).toEqual(["1"]);
+    expect([...p.errors, ...other.errors]).toEqual([]);
   },
 );
 

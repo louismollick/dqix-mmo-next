@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
 import { expandConfigs, HERO_CONFIG } from "@dqix/wire/hero";
-import { Decoder, Encoder } from "@dqix/wire/stream";
+import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
@@ -265,7 +265,7 @@ withSaves(
       expect(samples).toBe(before);
       const packet = local.encoder.encode(shown, [], 0, models);
       const current = local.decoder.decode(packet);
-      expect(current.drawing).toEqual(expandConfigs(shown.drawing));
+      expect(current.drawing).toEqual(decodeDrawing(shown.drawing).drawing);
       expect(current.drawing).toEqual(expected.drawing);
       expect(current.lists).toEqual(expected.lists);
       expect(current.ghosts[0]?.drawing).toEqual(expected.ghosts[0]?.drawing);
@@ -276,7 +276,7 @@ withSaves(
         local.encoder.invalidateDrawing();
         const again = local.encoder.encode(shown, [], 0, models);
         expect(again[3]).toBe(i === 44 ? 4 : 12);
-        expect(local.decoder.decode(again).drawing).toEqual(expandConfigs(shown.drawing));
+        expect(local.decoder.decode(again).drawing).toEqual(decodeDrawing(shown.drawing).drawing);
       }
       if (i !== 0 && i !== 63) {
         localBytes += packet.length;
