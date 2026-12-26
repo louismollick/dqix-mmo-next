@@ -72,7 +72,6 @@ export function start(
   let innPhase = 0;
   const online = new Online(sockets, accounts, options.seats);
   let ticks = 0,
-    missingArt = 0,
     stopped = 0;
   let lastReport = performance.now();
   let lastTick = lastReport;
@@ -184,7 +183,7 @@ export function start(
           encoder: new Encoder(
             art,
             () => {
-              missingArt++;
+              program.missingArt++;
             },
             "local",
           ),
@@ -432,12 +431,12 @@ export function start(
             rss: process.memoryUsage.rss(),
             database: size(path),
             wal: size(`${path}-wal`),
-            missingArt,
+            missingArt: program.missingArt,
             stopped,
           }),
         );
         lastReport = lastTick;
-        ticks = missingArt = stopped = 0;
+        ticks = program.missingArt = stopped = 0;
       }
     } catch (e) {
       console.error(e);

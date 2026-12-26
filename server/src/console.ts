@@ -47,6 +47,8 @@ export type Program = {
   build: Build;
   rom: Rom;
   readonly art: ArtIndex;
+  missingArt: number;
+  readonly missingModels: Set<number>;
   modules: Module[];
   /** The sequences and instruments that games played so far. */
   sounds: Loader;
@@ -67,13 +69,15 @@ export function loadProgram(romPath: string, shopPath = process.env.DQIX_SHOP, b
   if (shop !== null) hash.update("shop").update(shop);
   for (const dir of ["server/src", "packages/sound/src", "packages/rom/src", "packages/wire/src"]) {
     const source = join(import.meta.dir, "../..", dir);
-    for (const file of readdirSync(source)
+    for (const file of readdirSync(source, { recursive: true, encoding: "utf8" })
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
       .sort())
       hash.update(file).update(readFileSync(join(source, file)));
   }
   const module = new WebAssembly.Module(code);
   return {
+    missingArt: 0,
+    missingModels: new Set(),
     get art() {
       art ??= new ArtIndex(rom);
       return art;
@@ -670,6 +674,9 @@ export class Console {
       this.#enter(isNew);
       isNew = false;
     } while (this.#next !== "frame");
+    this.models.prune();
+    // In tests, report any omitted art only after the tick has completed.
+    if (this.#program.missingArt && process.env.NODE_ENV === "test") throw Error("Missing art");
   }
 
   /** Starts or carries on the current slot's context, until it stops again. */
