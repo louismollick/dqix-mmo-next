@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
-import { DISPLAY_VERSION } from "@dqix/wire/messages";
 import type { SocialAction, SocialEvent } from "@dqix/wire/social";
 import { Decoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
@@ -40,12 +39,9 @@ function clients(p: Program, accounts: Accounts, origin: string) {
     return { hero, cookie: `session=${accounts.signIn(code)}` };
   }
   function connect({ hero, cookie }: { hero: string; cookie: string }) {
-    const socket = new WebSocket(
-      `${origin.replace("http", "ws")}/game?hero=${hero}&display=${DISPLAY_VERSION}`,
-      {
-        headers: { origin, cookie },
-      },
-    );
+    const socket = new WebSocket(`${origin.replace("http", "ws")}/game?hero=${hero}`, {
+      headers: { origin, cookie },
+    });
     socket.binaryType = "arraybuffer";
     const events: SocialEvent[] = [];
     const send = (m: SocialAction) => socket.send(JSON.stringify(m));

@@ -1,4 +1,4 @@
-import { DISPLAY_VERSION, type Opening } from "@dqix/wire/messages";
+import type { Opening } from "@dqix/wire/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openingKeys, trackKeys } from "../game/input.ts";
 import { play } from "../game/play.ts";
@@ -91,7 +91,6 @@ export function GameView({ rom, hero, files, language, setLanguage, exit }: Prop
     const url = new URL("/game", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.searchParams.set("hero", hero);
-    url.searchParams.set("display", DISPLAY_VERSION);
     url.searchParams.set("language", String(typeof bootLanguage === "number" ? bootLanguage : 1));
     let stopRetry: (() => void) | undefined;
     function signIn() {

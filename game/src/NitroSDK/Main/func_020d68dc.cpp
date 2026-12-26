@@ -1,9 +1,9 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
 extern "C" int func_020d4204(void);
 void CleanCacheRange(const void* addr, unsigned int size);
 extern "C" void SetWirelessCommandCallback_020d404c(int command, int callback);
-extern "C" int SendWirelessCommand_020d40bc(int command, int paramCount, unsigned int arg2, int arg3);
 
 // USA: func_020d68dc
 extern "C" ARM int func_020d68dc(int arg0, unsigned int arg1, void* arg2) {

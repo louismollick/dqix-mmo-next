@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 #include "NitroSDK/Cache.h"
 
 
@@ -72,7 +73,6 @@ struct Struct_020d5684_2
 
 extern "C" void func_020ca3ec(unsigned long arg0, void* arg1, unsigned long arg2);
 extern "C" void func_020ca408(const void* arg0, void* arg1, unsigned long arg2);
-extern "C" int CheckWirelessState_020d424c(int stateCount, ...);
 extern "C" Struct_020d424c_2* GetWirelessDriver_020d41d8();
 extern "C" int func_020d4900();
 extern "C" int GetMinWirelessSendBufferSize_020d4894();

@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
 
 typedef void (*Type_020d42e0)(void* arg);
@@ -31,7 +32,6 @@ struct WirelessRecordShare_020d5d34
 struct Struct_020d5fd0;
 struct Struct_020d5fd0_2;
 
-extern "C" int CheckWirelessState_020d424c(int stateCount, ...);
 extern "C" void Memcpy16Bit_020ca3b8(const void* src, void* dst, unsigned long size);
 extern "C" int func_020d59bc(Type_020d42e0 arg0, void* arg1, const unsigned short* arg2,
                              unsigned short arg3, unsigned short arg4, unsigned short arg5,

@@ -6,13 +6,10 @@ const initial = {
   quickSaves: 0,
   pictures: 0,
   backpressure: 0,
-  motions: 0,
-  fallbacks: 0,
   missingArt: 0,
   ghosts: 0,
   minGhosts: Infinity,
   maxGhosts: 0,
-  animated: 0,
 };
 
 type Frame = { hero: string; frame: number };

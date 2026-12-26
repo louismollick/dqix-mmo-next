@@ -19,7 +19,7 @@ export const DRAW_SKY = 0xfc;
 export const DRAW_NPC_PIECE = 0xfd;
 export const REUSE_LIGHTING = 0xfe;
 
-// SubmitModelConfig uses several ordinary headers so that a sparse update
+// SubmitModelConfig uses several ordinary headers so that a delta
 // can change the camera without resending the lights or object transform.
 const config: Kind = { args: 61, size: () => 77, draw: model };
 const texture: Kind = {

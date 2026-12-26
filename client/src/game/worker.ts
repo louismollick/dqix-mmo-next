@@ -229,7 +229,14 @@ class Game {
       this.#socket.close(4000, "Display paused");
       return;
     }
-    const update = this.#decoder.decode(message);
+    let update: Update;
+    try {
+      update = this.#decoder.decode(message);
+    } catch {
+      // The next delta depends on this one. Reconnect for a full picture.
+      this.#socket.close(4000, "Display out of sync");
+      return;
+    }
     if (update.frame) this.#clock.arrived(update.frame, performance.now());
     this.#waiting.push(update);
     this.#feel.bytes += message.length;

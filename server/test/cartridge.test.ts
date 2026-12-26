@@ -118,9 +118,12 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
 function starts() {
   const prepared = new Map<number, string>();
   const cues: string[] = [];
+  const requests: string[] = [];
   return {
     cues,
+    requests,
     queue(op: number, player: number, id: string) {
+      if (op === 0 || op === 2) requests.push(id);
       if (op === 2) prepared.set(player, id);
       if (op === 0) cues.push(id);
       if (op === 3) {
@@ -185,6 +188,31 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
         if (!row?.[2]) throw Error(route);
         const [, place, , fighting, , , , progress, x, y, z, , , gold] = row;
         const resources = word(state);
+        if (route === "menu" && (i === 409 || i === 509)) {
+          // The cartridge shows the equipped weapon and its attack in both cursor modes.
+          const menu = word(word(resources + 0x3708) + 0x1c);
+          const ui = word(menu);
+          const panel = ui + 0x1244;
+          const layout = panel + 0xcc;
+          const game = c.game as typeof c.game & {
+            GetItemDataId_020de56c(item: number): number;
+            FindLayoutGroup_ov023_021db4e4(layout: number, id: number): number;
+            FindLayoutGroupFirstElement_ov023_021e2418(layout: number, id: number): number;
+          };
+          expect(c.memory[ui + 0x3db8]).toBe(i === 409 ? 0 : 3);
+          expect(c.memory[ui + 0x3dbb]).toBe(0);
+          expect(game.GetItemDataId_020de56c(word(panel + 0x4c))).toBe(c.view.getInt16(ui + 0x2d90, true));
+          for (const id of [0x2d, 0x2e]) {
+            const group = game.FindLayoutGroup_ov023_021db4e4(layout, id);
+            expect(group).toBeTruthy();
+            expect(c.view.getUint8(group + 0x16) & 1).toBe(id === 0x2d ? 1 : 0);
+          }
+          const attack = game.FindLayoutGroupFirstElement_ov023_021e2418(
+            layout,
+            c.view.getInt16(0x021fd5f6, true),
+          );
+          expect(word(attack + 0xc)).toBe(16);
+        }
         const task = word(resources + 0x3734);
         const manager = word(resources + 0x3718);
         const event = task && c.memory[task + 3] ? c.view.getUint16(task + 8, true) : 0;
@@ -204,8 +232,9 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
       const started = (events: string[]) => events.filter((entry) => entry !== "0 0");
       expect(started(triggers), route).toEqual(started(referenceTriggers));
       expect(actual, route).toEqual(expected);
-      // The text bleeps repeat as letters appear. Loading delays change
-      // how many play before the next button dismisses a dialogue page.
+      // The dialogue requests match exactly. At the end of a run the game
+      // can stop the last bleep before the sound update starts it.
+      expect(server.requests, route).toEqual(original.requests);
       const ordered = (cues: string[]) =>
         cues.filter((cue, i) => cue !== cues[i - 1] || !bleeps.includes(cue));
       expect(ordered(server.cues), route).toEqual(ordered(original.cues));
@@ -235,4 +264,51 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
     }
   },
   120000,
+);
+
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("battle script branches pass the command label", () => {
+  const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
+  const game = c.game as typeof c.game & {
+    RunBACTBranchCommand_ov025_021e3178(command: number, action: number): number;
+    RunBACTLabelCommand_ov025_021e3c3c(command: number): number;
+  };
+  const command = ram,
+    action = ram + 0x20,
+    script = ram + 0x100;
+  c.view.setUint32(0x021ef988 + 0xc, script, true);
+  c.view.setUint16(command + 8, 123, true);
+  c.view.setUint16(action + 0x18, 0x1ef, true);
+  for (const condition of [0, 22]) {
+    c.view.setUint16(command + 0xa, condition, true);
+    expect(game.RunBACTBranchCommand_ov025_021e3178(command, action)).toBe(1);
+    expect(c.view.getUint16(script + 0x57c, true)).toBe(123);
+    game.RunBACTLabelCommand_ov025_021e3c3c(command);
+    expect(c.view.getUint16(script + 0x57c, true)).toBe(0);
+  }
+});
+
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
+  "wireless state and command parameters survive variadic calls",
+  () => {
+    const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
+    const game = c.game as typeof c.game & { func_020d51a8(callback: number, value: number): number };
+    // A started driver with a single free command buffer. No wireless peer is needed.
+    const ipc = 0x021142e0,
+      queue = ipc + 8,
+      driver = ram,
+      status = ram + 0x200,
+      buffer = ram + 0x300;
+    c.view.setUint16(ipc, 1, true);
+    c.view.setUint32(ipc + 4, driver, true);
+    c.view.setUint32(driver + 4, status, true);
+    c.view.setUint16(status, 2, true);
+    c.view.setUint32(queue + 0x10, status + 4, true);
+    c.view.setUint32(queue + 0x14, 1, true);
+    c.view.setUint32(queue + 0x1c, 1, true);
+    c.view.setUint32(status + 4, buffer, true);
+    c.view.setUint16(buffer, 0x8000, true);
+    expect(game.func_020d51a8(0, 0x1234)).toBe(2);
+    expect(c.view.getUint16(buffer, true)).toBe(8);
+    expect(c.view.getUint32(buffer + 4, true)).toBe(0x1234);
+  },
 );

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { MODEL, readModel } from "../model.ts";
 import { MODEL_BOUNDS } from "../picture.ts";
 import { ModelPlayer } from "./player.ts";
+import { ReferencePlayer } from "./reference.ts";
 
 // A single translated joint, one material and one mesh. Synthetic offsets
 // leave out the optional dictionary names, which this draw never looks up.
@@ -56,7 +57,7 @@ test("a full byte of track entries leaves the next clip aligned", () => {
 
 test("compressed keys and both layer weights affect the exact draw and the stored slot", () => {
   const resources = [undefined, shape(), clip(12, 20), clip(-8, 12)];
-  const player = new ModelPlayer((h) => resources[h]);
+  const player = new ReferencePlayer((h) => resources[h]);
   const expected = Uint32Array.of(
     0x31c,
     5,
@@ -104,7 +105,7 @@ test("compressed keys and both layer weights affect the exact draw and the store
 
 test("a camera target stores its joint but emits neither materials nor meshes", () => {
   const resources = [undefined, shape(), clip(12, 20), clip(-8, 12)];
-  const player = new ModelPlayer((h) => resources[h]);
+  const player = new ReferencePlayer((h) => resources[h]);
   const r = command();
   r.flags = 4;
   expect(player.words(r)).toEqual(Uint32Array.of(0x31c, 5, 0, 0, 0x113, 3));
