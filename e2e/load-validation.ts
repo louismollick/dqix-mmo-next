@@ -11,6 +11,7 @@ import {
   widthOf,
 } from "../packages/wire/src/ghost.ts";
 import { type ClientMessage, DISPLAY_VERSION } from "../packages/wire/src/messages.ts";
+import { ModelDrawing } from "../packages/wire/src/model/drawing.ts";
 import { DRAW_FROM_MEMORY } from "../packages/wire/src/picture.ts";
 import { Decoder } from "../packages/wire/src/stream.ts";
 import { BUTTONS, type Program } from "../server/src/console.ts";
@@ -69,15 +70,22 @@ export function localLook({ console: c, frame }: Game, picture = shownBy(c, fram
   const dots = textureSlots(control),
     colours = texturePaletteSlots(control);
   const read = (at: number, size: number) => c.memory.subarray(at, at + size);
-  return appearance(drawing.subarray(...scene.hero), read, (key, size) => {
-    const palette = key >= PALETTES;
-    const span = palette ? 0x4000 : 0x20000;
-    const offset = palette ? key - PALETTES : key;
-    const bank = (palette ? colours : dots)[Math.floor(offset / span)];
-    if (bank === undefined || bank < 0 || (offset % span) + size > span)
-      throw Error("Unsupported fixture texture");
-    return read(0x06800000 + bank + (offset % span), size);
-  });
+  const lists = new Map<number, Uint8Array>();
+  const models = new ModelDrawing(new ArtReader(c.models.program.rom));
+  const hero = models.expand(drawing.subarray(...scene.hero), (id, data) => lists.set(id, data));
+  return appearance(
+    hero,
+    (id) => lists.get(id),
+    (key, size) => {
+      const palette = key >= PALETTES;
+      const span = palette ? 0x4000 : 0x20000;
+      const offset = palette ? key - PALETTES : key;
+      const bank = (palette ? colours : dots)[Math.floor(offset / span)];
+      if (bank === undefined || bank < 0 || (offset % span) + size > span)
+        throw Error("Unsupported fixture texture");
+      return read(0x06800000 + bank + (offset % span), size);
+    },
+  );
 }
 
 export function checkActors(
@@ -172,8 +180,7 @@ export async function validate({
   let appearances: number[] = [];
   let decoded = 0,
     transitionFrames = 0,
-    animated = 0,
-    ordinary = 0;
+    actors = 0;
   function connect(i: number) {
     const user = users[i];
     if (!user) throw Error("Missing fixture");
@@ -226,17 +233,14 @@ export async function validate({
           visible.set(other, look);
         }
         checkActors(visible, update.scene.ghosts ?? [], update.ghosts);
-        const poses = update.ghosts.filter((actor) => actor.pose).length;
-        if (poses !== probe.sampled.get(hero)) throw Error("Compact/ordinary count mismatch");
+        if (update.ghosts.length !== probe.sampled.get(hero)) throw Error("Actor count mismatch");
         probe.sampled.set(hero, -1);
-        if (plain && poses) throw Error("Unexpected compact actor");
         if (tick <= warmup || tick > warmup + size) {
           transitionFrames++;
           return;
         }
         decoded++;
-        animated += poses;
-        ordinary += update.ghosts.length - poses;
+        actors += update.ghosts.length;
       } catch (error) {
         failure = Error(`Viewer ${i + 1}, tick ${tick}: ${error}`);
       }
@@ -311,11 +315,9 @@ export async function validate({
       size,
       true,
     );
-    const { checkpoints, quickSaves, motions, fallbacks } = probe;
+    const { checkpoints, quickSaves } = probe;
     const sampled = probe.sampled.size * size;
-    if (decoded !== sampled || animated + ordinary !== sampled * (groupSize - 1))
-      throw Error("Incomplete validation");
-    if (!plain && !motions) throw Error("No motion attempts in compact crowd");
+    if (decoded !== sampled || actors !== sampled * (groupSize - 1)) throw Error("Incomplete validation");
     const first = players[0];
     if (!first) throw Error("Missing viewer");
     first.send({ type: "privacy", audience: "nobody" });
@@ -346,10 +348,7 @@ export async function validate({
         ticks: size,
         decoded,
         transitionFrames,
-        motionCalls: motions,
-        motionFallbacks: fallbacks,
-        animated,
-        ordinary,
+        actors,
         checkpoints,
         quickSaves,
         reconnected: true,
