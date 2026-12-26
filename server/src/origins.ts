@@ -185,8 +185,11 @@ export class Origins {
   copy(src: number, dst: number, length: number, palette = 0xffff) {
     if ((src === dst && palette === 0xffff) || !length) return;
     const spans: Origin[] = [];
+    // Collect before writing: an overlapping move can overwrite its own source.
     if (src)
-      for (const o of this.overlapping(src, src + length)) {
+      for (let i = firstEndingAfter(this.ranges, src); ; i++) {
+        const o = this.ranges[i];
+        if (!o || o.start >= src + length) break;
         const part = clip(o, Math.max(src, o.start), Math.min(src + length, o.end), dst - src);
         if (palette !== 0xffff && !part.tile) {
           const index = palette & 15;
@@ -201,7 +204,7 @@ export class Origins {
   }
 
   #replace(start: number, end: number, spans: Origin[]) {
-    const first = firstEndingAfter(this.ranges, start);
+    let first = firstEndingAfter(this.ranges, start);
     let last = first;
     while (last < this.ranges.length && (this.ranges[last]?.start ?? end) < end) last++;
     if (last > first) {
@@ -209,7 +212,13 @@ export class Origins {
         right = this.ranges[last - 1];
       if (left && left.start < start) spans.unshift(clip(left, left.start, start));
       if (right && right.end > end) spans.push(clip(right, end, right.end));
-    } else if (!spans.length) return;
-    this.ranges.splice(first, last - first, ...spans);
+    }
+    // Shift the tail only when its position changes. Grow before moving
+    // right and shrink after moving left so neither move drops the last span.
+    const delta = spans.length - (last - first);
+    if (delta > 0) this.ranges.length += delta;
+    if (delta) this.ranges.copyWithin(last + delta, last);
+    if (delta < 0) this.ranges.length += delta;
+    for (const span of spans) this.ranges[first++] = span;
   }
 }

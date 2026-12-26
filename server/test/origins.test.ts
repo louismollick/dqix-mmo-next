@@ -35,6 +35,27 @@ test("mixed copies, overwrites and overlapping moves retain the correct file off
   ]);
 });
 
+test("a backward move copies gaps and keeps both fragments and the following range", () => {
+  const marks = new Origins();
+  marks.read(10, 12, 100);
+  marks.read(30, 4, 300);
+  marks.copy(40, 14, 2); // An untracked source clears the middle.
+  marks.copy(13, 11, 7);
+  const spans = () => marks.ranges.map(({ start, end, offset }) => [start, end, offset]);
+  expect(spans()).toEqual([
+    [10, 11, 100],
+    [11, 12, 103],
+    [14, 18, 106],
+    [18, 22, 108],
+    [30, 34, 300],
+  ]);
+  marks.copy(0, 11, 11);
+  expect(spans()).toEqual([
+    [10, 11, 100],
+    [30, 34, 300],
+  ]);
+});
+
 function fixture() {
   const bytes = new Uint8Array(1024);
   new DataView(bytes.buffer).setUint32(0x44, 8, true); // empty file name table
