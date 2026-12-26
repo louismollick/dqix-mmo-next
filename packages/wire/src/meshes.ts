@@ -3,7 +3,7 @@ import type { Reader, Writer } from "./bytes.ts";
 
 /** Parts of a BMD0 model that are packed geometry lists. Both dictionaries
  * contain 32-bit offsets. Models are relative to MDL0 and shapes to their dictionary. */
-function* meshes(data: Uint8Array) {
+export function* meshes(data: Uint8Array) {
   const v = view(data);
   if (data.length < 20 || v.getUint32(0, true) !== 0x30444d42) return;
   const set = v.getUint32(16, true);

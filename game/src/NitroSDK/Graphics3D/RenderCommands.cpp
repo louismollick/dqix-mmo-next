@@ -1,4 +1,8 @@
 #include "NitroSDK/Graphics3D/Internal.h"
+#include "host.h"
+
+// The billboard hook installed only by LoadBMDJModel for zone scenery.
+extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler*);
 
 static void MaterialBindProc(Nitro3DRenderCommandHandler* handler, int modifier, Nitro3DMaterial* material, unsigned int idx);
 static void MeshDrawProc(Nitro3DRenderCommandHandler* handler, int modifier, Nitro3DMesh* mesh, unsigned int meshIdx);
@@ -539,7 +543,15 @@ static void MeshDrawProc(Nitro3DRenderCommandHandler* handler, int modifier, Nit
         flagbit6 = 0;
 
     if (flagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
-        Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+    {
+        // Map meshes are immutable after zone lighting. Even the short ones
+        // contain no matrix operations, so the browser can run the entire
+        // list from the ROM at this point in the draw order.
+        if (handler->hooks[8] == func_020e2fc0)
+            DrawFromMemory(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+        else
+            Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+    }
 
     if (callbackStage == 2)
     {

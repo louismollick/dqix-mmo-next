@@ -11,6 +11,7 @@ import { hasQuickSave, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
 import { newDirectory } from "./library.ts";
 import { bootTime, referenceMovie } from "./replay.ts";
+import { inlineScenery } from "./scenery.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const windowSize = 360;
@@ -68,11 +69,12 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   }
   match(digest(save));
   const viewers = comparePictures(program);
+  const kept = new Map<number, Uint8Array>();
   const start = c.state();
   function tick(input: Input) {
     frame++;
     c.frame(input);
-    const legacy = viewers.check(c, frame);
+    const legacy = inlineScenery(viewers.check(c, frame), kept);
     const state = 0x020f33d8;
     const player = c.view.getUint32(state + 8, true);
     // The decoders can share a bug. Also compare what they produced with
