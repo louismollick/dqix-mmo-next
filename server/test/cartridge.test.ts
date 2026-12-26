@@ -201,6 +201,7 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
       const c = new Console(program, { bootTime, save: readFileSync(join(dir, "input.sav")) });
       for (let i = 0; i < 2400 && !c.game.party_ready(0); i++) c.frame({ buttons: i % 24 < 4 ? 1 : 0 });
       expect(c.game.party_ready(0)).toBe(1);
+      if (route === "inn") checkMemberInfo(c.copy());
       if (route === "inn") checkCanvassingTitle(c.copy());
       c.view.setBigUint64(0x02108ddc, 2n, true);
       const word = (at: number) => c.view.getUint32(at, true);
@@ -440,4 +441,26 @@ function checkCanvassingTitle(c: Console) {
   const game = c.game as typeof c.game & { UpdateInnReceptionCanvassing_ov003_0216c00c(at: number): void };
   game.UpdateInnReceptionCanvassing_ov003_0216c00c(reception);
   expect(word(profile + 4)).toBe(((before & ~(2047 << 19)) | (title << 19)) >>> 0);
+}
+
+function checkMemberInfo(c: Console) {
+  // Give the original panel twelve text entries. The inn save has a real
+  // party and equipment, so the panel recalculates all the displayed stats.
+  const panel = 0x027e2000;
+  const layout = panel + 0x100;
+  const entries = panel + 0x200;
+  c.memory.fill(0, panel, panel + 0x500);
+  c.view.setUint32(panel + 0x10, layout, true);
+  c.view.setUint32(layout + 4, entries, true);
+  c.view.setUint16(layout + 8, 12, true);
+  for (let i = 0; i < 12; i++) c.view.setUint16(entries + 0x30 * i + 4, 0x13 + i, true);
+  const game = c.game as typeof c.game & { func_ov003_02167b34(panel: number): void };
+  game.func_ov003_02167b34(panel);
+  const word = (at: number) => c.view.getUint32(at, true);
+  const stats = word(word(state + 8) + 0x150);
+  for (let i = 0; i < 10; i++) {
+    const packed = word(stats + 4 * Math.floor(i / 3));
+    const row = i === 9 ? 11 : i; // Attack and defence precede style.
+    expect(word(entries + 0x30 * row)).toBe((packed >>> ((i % 3) * 10)) & 1023);
+  }
 }

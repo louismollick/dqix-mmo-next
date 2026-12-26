@@ -1,26 +1,6 @@
 #include <globaldefs.h>
 #include "std_library_functions.h"
-
-struct Struct_02083e28_10 {
-    unsigned int unknown_0_0_ : 10;
-    unsigned int unknown_1_2_ : 10;
-    unsigned int unknown_2_4_ : 10;
-    unsigned int : 2;
-};
-
-struct Struct_02083e28_4 {
-    int unknown_0_0_ : 10;
-    int unknown_1_2_ : 10;
-    int unknown_2_4_ : 10;
-    int : 2;
-};
-
-struct Struct_02083e28_7 {
-    int attack_0_0_ : 10;
-    int defense_1_2_ : 10;
-    unsigned int mpAbsorption_2_4_ : 10;
-    unsigned int : 2;
-};
+#include "Combat/Main/PackedStats.h"
 
 struct Struct_02083e28_8 {
     int unknown_0_0_ : 8;
@@ -29,19 +9,8 @@ struct Struct_02083e28_8 {
     int unknown_3_0_ : 8;
 };
 
-struct EquipData_02083e28_9 {
-    int unknown_0_;
-    int unknown_4_;
-    struct Struct_02083e28_7 attackDefenseAndMPAbsorption_8_;
-    struct Struct_02083e28_10 chances_c_;
-    struct Struct_02083e28_4 deftnessAgilityAndMagicalMight_10_;
-    struct Struct_02083e28_4 magicalMendingMaxHPAndMaxMP_14_;
-    struct Struct_02083e28_4 styleBonuses_18_;
-    struct Struct_02083e28_4 styleBonuses_1c_;
-};
-
 struct ItemData_0208358c_2 {
-    struct EquipData_02083e28_9* unknown_0_;
+    struct PackedEquipData* unknown_0_;
     char* unknown_4_;
     unsigned int category_8_0_ : 4;
     unsigned int unknown_8_4_ : 5;
@@ -63,12 +32,12 @@ struct Struct_02083e28 {
 };
 
 struct Struct_02083e28_2 {
-    struct Struct_02083e28_10 unknown_0_[3];
+    struct PackedStats unknown_0_[3];
 };
 
 struct PartyMemberData_02083e28_3 {
-    struct Struct_02083e28_10 stats_0_[3];
-    struct Struct_02083e28_10 styles_c_[3];
+    struct PackedStats stats_0_[3];
+    struct PackedStats styles_c_[3];
     char unknown_18_[4];
     unsigned short unknown_1c_;
     unsigned short unknown_1e_;
@@ -81,14 +50,14 @@ struct PartyMemberData_02083e28_3 {
     unsigned short defense_72_;
     unsigned short agility_74_;
     char unknown_76_[2];
-    struct Struct_02083e28_10 unknown_78_;
+    struct PackedStats unknown_78_;
     unsigned char unknown_7c_[0x18];
     char unknown_94_[0x100];
     struct ItemData_0208358c_2 equipment_194_[11];
     struct Struct_02083e28_11 unknown_2f4_[8];
     char unknown1_454_[0x850 - 0x454];
     struct Struct_02083e28_2 seedBonuses_850_[17];
-    struct Struct_02083e28_10 levelStats_91c_[3];
+    struct PackedStats levelStats_91c_[3];
     char unknown_928_[0xc];
     unsigned char unknown_934_[0x16];
     char unknown_94a_[6];
@@ -200,7 +169,7 @@ extern "C" ARM void CalculatePartyMemberStats_02083e28(struct PartyMemberData_02
     }
     for (int i = 0; i < 11; i++) {
         struct ItemData_0208358c_2* item = items[i];
-        struct EquipData_02083e28_9* equipData;
+        struct PackedEquipData* equipData;
         if (item != NULL && item->itemId_18_ > 0 && (equipData = item->unknown_0_) != NULL) {
             agility += equipData->deftnessAgilityAndMagicalMight_10_.unknown_1_2_;
             deftness += equipData->deftnessAgilityAndMagicalMight_10_.unknown_0_0_;
