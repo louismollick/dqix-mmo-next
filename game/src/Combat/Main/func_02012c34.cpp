@@ -9,7 +9,6 @@ extern "C" {
     void func_020c36ec(void);
     void func_020c36f0(void);
     void func_020ce270(void);
-    void InitializeClock_020cf020(void);
     void _Z20Initialize64BitTimerv(void);
     void _Z25InitializeActiveAlarmListv(void);
     void _Z23InitializeResourceMutexv(void);
@@ -37,7 +36,6 @@ extern "C" ARM void InitSystem_02012c34(void) {
     data_020f2270 = 0;
     func_020c36f0();
     func_020ce270();
-    InitializeClock_020cf020();
     _Z20Initialize64BitTimerv();
     _Z25InitializeActiveAlarmListv();
     _Z23InitializeResourceMutexv();

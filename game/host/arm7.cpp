@@ -10,7 +10,7 @@ extern "C"
     HostInput gInput;
 }
 
-#define ANSWERED_CHANNELS 0x7be0 // the ones above without WIRELESS: the game then has no wireless
+#define ANSWERED_CHANNELS 0x7b80 // no clock, touch or wireless requests
 
 #define SHARED(type, address) (*(volatile type*)(address))
 static unsigned int* const registeredHandlers = (unsigned int*)0x027fff88; // [0] the game's, [1] the ARM7's
@@ -78,10 +78,13 @@ unsigned int ReadHostDate(unsigned int date[4])
     return time;
 }
 
-/** Date and time in binary coded decimal: year, month, day, weekday, hour (bit 6: afternoon), minute, second. */
-static void writeClock()
+extern "C" int ComputeWeekday_020cfc00(const unsigned int date[4]);
+
+// Pending replies run before the sample. GatherRandomSeed also reads the last
+// sample in binary coded decimal, with bit 6 of the hour set in the afternoon.
+static unsigned int readClock(unsigned int date[4])
 {
-    unsigned int date[4];
+    DeliverReplies();
     unsigned int time = ReadHostDate(date), hour = time / 3600;
     volatile unsigned char* to = &SHARED(unsigned char, 0x027ffde8);
     for (int i = 0; i < 4; ++i) to[i] = decimal(date[i]);
@@ -89,6 +92,28 @@ static void writeClock()
     to[5] = decimal(time / 60 % 60);
     to[6] = decimal(time % 60);
     to[7] = 0;
+    return time;
+}
+
+// The original 100-cycle wait let alarms run after the result was written.
+extern "C" int GetCurrentDate_020cf0fc(unsigned int date[4])
+{
+    readClock(date);
+    // The game interprets the two-digit year as 2000..2099, even outside that range.
+    date[3] = ComputeWeekday_020cfc00(date);
+    PassTime(100);
+    return 0;
+}
+
+extern "C" int GetCurrentTime_020cf1a8(unsigned int time[3])
+{
+    unsigned int date[4];
+    unsigned int seconds = readClock(date);
+    time[0] = seconds / 3600;
+    time[1] = seconds / 60 % 60;
+    time[2] = seconds % 60;
+    PassTime(100);
+    return 0;
 }
 
 // ---- buttons and touch
@@ -149,20 +174,16 @@ IPCResult SendCommandToArm7(int channel, int argument, bool /*flag*/)
 {
     // Power requests are several words: bit 25 on the first, which
     // holds the command, and bit 24 on the last.
-    static unsigned int multiWordCommand[32];
+    static unsigned int powerCommand;
     unsigned int command = (argument & 0x7f00) >> 8;
     if (channel == POWER)
     {
-        if (argument & 0x02000000) multiWordCommand[channel] = command;
-        command = multiWordCommand[channel];
+        if (argument & 0x02000000) powerCommand = command;
+        command = powerCommand;
         if (!(argument & 0x01000000)) return IPCResult_Success;
     }
     switch (channel)
     {
-    case CLOCK:
-        writeClock();
-        Reply(CLOCK, command << 8);
-        break;
     case POWER:
         Reply(POWER, command << 8);
         break;
