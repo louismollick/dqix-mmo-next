@@ -35,14 +35,17 @@ export function select<T extends Binding>(sets: readonly T[], start: number, end
 export const DISPLAY = 0x100000;
 const LIMIT = PALETTES + 6 * 0x4000;
 
-/** Merge two sorted lists. Zero size releases a key. */
+/** Merge two sorted lists. Send distances between changed keys. Zero
+ * length releases a key. Only clipped bindings need an offset and size. */
 export function writeTextures(out: Writer, sets: readonly Binding[], previous: readonly Binding[]) {
   if (sets !== previous) {
-    let i = 0;
+    let i = 0,
+      last = -1;
     for (const set of sets) {
       let old = previous[i];
       while (old && old.start < set.start) {
-        out.number(old.start + 1);
+        out.number(old.start - last);
+        last = old.start;
         out.number(0);
         old = previous[++i];
       }
@@ -56,14 +59,22 @@ export function writeTextures(out: Writer, sets: readonly Binding[], previous: r
         )
           continue;
       }
-      out.number(set.start + 1);
-      out.number(set.end - set.start);
-      out.number(set.offset);
-      out.number(set.size);
-      out.text(set.name);
+      out.number(set.start - last);
+      last = set.start;
+      const length = set.end - set.start;
+      const recipe = Buffer.from(set.name, "base64");
+      const clipped = length !== set.size;
+      out.number(length);
+      out.number(recipe.length * 2 + Number(clipped));
+      if (clipped) {
+        out.number(set.offset);
+        out.number(set.size);
+      }
+      out.data(recipe);
     }
     for (const old of previous.slice(i)) {
-      out.number(old.start + 1);
+      out.number(old.start - last);
+      last = old.start;
       out.number(0);
     }
   }
@@ -79,10 +90,10 @@ export class TextureReader {
 
   constructor(private readonly art: ArtReader) {}
 
-  resolve(set: Binding): Texture {
+  resolve(set: Binding, encoded?: Uint8Array): Texture {
     const { name, size } = set;
     const source = this.#sources.get(name, () => {
-      const recipe = new Reader(Uint8Array.from(atob(name), (c) => c.charCodeAt(0)));
+      const recipe = new Reader(encoded ?? Uint8Array.from(atob(name), (c) => c.charCodeAt(0)));
       const glyphs: MessageGlyph[] = [];
       const bytes = this.art.read(recipe, size, 0, undefined, glyphs);
       if (!recipe.isDone) throw Error("Trailing texture recipe");
@@ -99,8 +110,7 @@ export class TextureReader {
     let i = 0,
       last = -1;
     for (; key; key = from.number()) {
-      const start = key - 1;
-      if (start <= last) throw Error("Unordered texture bindings");
+      const start = last + key;
       last = start;
       while (i < previous.length && (previous[i]?.start ?? Infinity) < start) {
         const old = previous[i++];
@@ -112,11 +122,15 @@ export class TextureReader {
       const end = start + length;
       if (end > (display && start >= DISPLAY ? DISPLAY + 256 * 192 * 2 : start < PALETTES ? PALETTES : LIMIT))
         throw Error("Invalid texture span");
-      const offset = from.number(),
-        size = from.number();
+      const header = from.number();
+      const offset = header & 1 ? from.number() : 0,
+        size = header & 1 ? from.number() : length;
       if (size > LIMIT || offset + length > size) throw Error("Invalid texture range");
-      const name = from.text();
-      result.push(this.resolve({ start, end, size, offset, name }));
+      const recipe = from.data(header >>> 1);
+      let binary = "";
+      for (const byte of recipe) binary += String.fromCharCode(byte);
+      const name = btoa(binary);
+      result.push(this.resolve({ start, end, size, offset, name }, recipe));
     }
     for (const old of previous.slice(i)) result.push(old);
     for (let i = 1; i < result.length; i++)

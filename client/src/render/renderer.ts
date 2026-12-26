@@ -6,7 +6,7 @@
  *   renderer.load(picture);                        // a whole picture, or only what changed:
  *   renderer.memory.now++;
  *   renderer.memory.write(0x06000800, bytes);
- *   renderer.show({ drawing, lists, models, scene, movie });
+ *   renderer.show({ drawing, lists, models, textures, scene, movie });
  *   renderer.draw();                               // on the canvas, at the size it has now
  *
  * `show` once for each of the game's pictures (60 a second), `draw` after it. What didn't change isn't drawn
@@ -186,10 +186,10 @@ export class Renderer {
     guests = [],
     textures,
   }: Omit<Picture, "memory"> &
-    Drawing & { ghosts?: readonly Ghost[]; guests?: readonly Ghost[]; textures?: Textures }) {
+    Drawing & { ghosts?: readonly Ghost[]; guests?: readonly Ghost[]; textures: Textures }) {
     this.showing = this.geometry;
     this.ink?.language(scene);
-    if (textures && textures !== this.memory.textures) {
+    if (textures !== this.memory.textures) {
       this.memory.textures = textures;
       this.world.textures.bind(textures);
       this.worldKey = "";
