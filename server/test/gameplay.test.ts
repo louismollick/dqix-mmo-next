@@ -9,7 +9,7 @@ import { Game } from "../src/game.ts";
 import { shownBy } from "../src/picture.ts";
 import { crc32, SLOT, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
-import { atGrotto, atRegularGrotto } from "./grotto.ts";
+import { atGrotto, atRegularGrotto, skillListOpen } from "./grotto.ts";
 
 const { DQIX_ROM = "", DQIX_BASE_SAVE = "" } = process.env;
 const { a, b, x, down, up, right, left } = BUTTONS;
@@ -121,7 +121,8 @@ postgame(
     hold(80);
     confirm(60);
     expect(readVitals(game.console)?.battle).toBe(true);
-    confirm(220);
+    for (let i = 0; i < 320 && !skillListOpen(game.console); i++) confirm(1);
+    expect(skillListOpen(game.console)).toBe(true);
     expect(party()?.[1]?.hp).toBe(0);
     expect(party()?.[2]?.level).toBe((before?.[2]?.level ?? 0) + 1);
     // Close the skill allocation screen, collect the rewards and re-enter.
