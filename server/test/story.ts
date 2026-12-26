@@ -13,7 +13,7 @@ import { hasQuickSave, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
 import { newDirectory } from "./library.ts";
 import { bootTime, referenceMovie } from "./replay.ts";
-import { inlineScenery, normalizeSetup, type ReferencePicture } from "./scenery.ts";
+import { inlineScenery, type ReferencePicture } from "./scenery.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const windowSize = 360;
@@ -169,7 +169,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   function tick(input: Input) {
     frame++;
     c.frame(input);
-    const legacy = withoutTrackingReads(normalizeSetup(inlineScenery(viewers.check(c, frame), kept)));
+    const legacy = withoutTrackingReads(inlineScenery(viewers.check(c, frame), kept));
     const state = 0x020f33d8;
     const player = c.view.getUint32(state + 8, true);
     // Compare decoded content with the frozen build independently of packet encoding.

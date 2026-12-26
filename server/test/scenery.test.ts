@@ -9,7 +9,7 @@ import { Geometry } from "../../client/src/render/geometry.ts";
 import { meshOf } from "../../client/src/render/mesh.ts";
 import { BUTTONS, Console, loadProgram } from "../src/console.ts";
 import { meshes } from "./meshes.ts";
-import { inlineMesh, inlineScenery, normalizeSetup } from "./scenery.ts";
+import { inlineMesh, inlineScenery } from "./scenery.ts";
 import { comparePictures, withoutTrackingReads } from "./story.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
@@ -32,36 +32,6 @@ test("a model test saves the placement and starts an empty triangle", () => {
   expect(current).toEqual(
     draw(0x11, 0x31b, 8192, 8192, 8192, 0x129, 0x30c1, 0x140, 0, 0x41, 0x370, 0, 0, 0, 0x112, 1),
   );
-});
-
-test("the reference drops only overwritten terms of a complete skin blend", () => {
-  const start = [0x110, 0, 0x113, 1, 0x15, 0x110, 2];
-  const term = [0x114, 7, 0x110, 1, 0xc19, ...Array(12).fill(3), 0x110, 2, 0x91a, ...Array(9).fill(4)];
-  const blend = [0xc17, ...Array(12).fill(5), 0x110, 1, 0xc17, ...Array(12).fill(6)];
-  const finish = [0x110, 0, 0x114, 1, 0x110, 2, 0x113, 13];
-  const current = Uint32Array.of(...start, ...blend, ...finish);
-  const old = Uint32Array.of(...start, ...term, ...term, ...blend, ...finish);
-  const normalize = (drawing: Uint32Array) =>
-    normalizeSetup({
-      drawing,
-      scene: { hero: [0, drawing.length], overlays: [], map: "", place: 0 },
-      frame: 1,
-      input: 0,
-      movie: null,
-      sound: [],
-      ghosts: [],
-      guests: [],
-      textures: [],
-      lists: new Map(),
-      models: new Map(),
-      memory: [],
-    });
-  expect(normalize(old)).toEqual(normalize(current));
-  expect(normalize(old.subarray(0, -2)).drawing).toHaveLength(old.length - 2);
-  old[start.length + 2 * term.length + 1] = 100;
-  expect(normalize(old).drawing).not.toEqual(current);
-  old[start.length + 4] = 0xc17;
-  expect(normalize(old).drawing).toHaveLength(old.length);
 });
 
 test.skipIf(!DQIX_ROM)("unflagged meshes only set vertex attributes and draw primitives", () => {
@@ -132,7 +102,6 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       expect(tested).toBe(boxes);
       expect(short).toHaveLength(shortCount);
       const full = inlineScenery(picture, kept);
-      expect(normalizeSetup(full)).toBe(full);
       expect(digest(full)).toBe(expected);
       for (const at of short) {
         const bytes = lists.get(drawing[at + 1] ?? 0);
