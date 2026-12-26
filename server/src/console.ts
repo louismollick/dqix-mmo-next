@@ -170,7 +170,11 @@ const USED = [
   [SLOTS, SLOTS + SLOT_COUNT * SLOT_SIZE],
   REGISTERS,
   [0x05000000, 0x05004000], // palettes
-  [0x06000000, 0x06620000], // 2D layers
+  // Only the four 2D banks in REGIONS can hold tiles and maps.
+  [0x06000000, 0x06080000], // main backgrounds
+  [0x06200000, 0x06220000], // sub backgrounds
+  [0x06400000, 0x06440000], // main sprites
+  [0x06600000, 0x06620000], // sub sprites
   [0x06880000, 0x068a4000], // extended palettes
   [0x07000000, 0x07004000], // sprite lists
 ] as const;
@@ -195,7 +199,7 @@ function quickSaveWriter(code: WebAssembly.Module) {
     const writer = spare ?? create();
     spare = undefined; // Never reuse a trapped instance.
     const memory = new Uint8Array(writer.memory.buffer);
-    // Reset all writable state used by write_portable, including the DMA
+    // Reset all writable state used by write_portable, including the
     // registers and the stack. The chip and heap are both inside GAME_RAM.
     memory.fill(0, 0, writer.__stack_pointer.value);
     memory.fill(0, ...REGISTERS);
@@ -212,7 +216,7 @@ function quickSaveWriter(code: WebAssembly.Module) {
 type Next = "frame" | { slot: number; isNew: boolean };
 
 /** The game stopped itself: one of its own checks failed, or it asked for a restart. */
-export class Halted extends Error {
+class Halted extends Error {
   readonly reason: number;
   constructor(reason: number) {
     super(`the game halted (${reason})`);

@@ -7,9 +7,6 @@
 #include "../ProcessorContext.h"
 
 #if defined(jpn)
-#define func_020d1198 func_020d2c64
-
-
 #define data_02111728 data_021113c8
 #define data_0211172c data_021113cc
 #define data_02111738 data_021113d8
@@ -19,11 +16,6 @@
 #define data_021118e0 data_02111580
 #define data_02111f00 data_02111ba0
 #endif
-
-extern "C"
-{
-    CBool func_020d1198();
-}
 
 #define GET_FLAG_BIT(what, idx) (((what) & (1 << (idx))) ? 1 : 0)
 

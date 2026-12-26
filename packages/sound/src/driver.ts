@@ -29,7 +29,7 @@ import {
 
 /** Ticks of the channels' clock (half the DS's bus clock of 33513982 Hz) between two updates. */
 export const CLOCKS_PER_UPDATE = 87296;
-export const CHANNEL_COUNT = 16;
+const CHANNEL_COUNT = 16;
 
 /** What the driver needs from the ROM, by names made with `assetName`. */
 export type Assets = {

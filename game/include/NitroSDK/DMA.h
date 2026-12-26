@@ -10,5 +10,4 @@ void DMAMemcpySynchronous(int channel, unsigned int src, unsigned int dst, unsig
 void DMAMemcpySynchronous16Bit(int channel, unsigned int src, unsigned int dst, unsigned int len);
 
 void AwaitDMACompletion(int channel);
-void ResetDMAChannel(int channel);
 void ResetAllDMAChannels();

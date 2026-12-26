@@ -9,7 +9,6 @@ extern "C" void func_020c6d48(void);
 extern "C" void func_020cad00(void);
 extern "C" void func_020c9a54(void);
 extern "C" void func_020c745c(void);
-extern "C" void InitializeResetCommandHandler_020c983c(void);
 void InitializeCardReading(void);
 extern "C" void func_020ce270(void);
 
@@ -24,7 +23,6 @@ extern "C" ARM void func_020c8368(void) {
     func_020cad00();
     func_020c9a54();
     func_020c745c();
-    InitializeResetCommandHandler_020c983c();
     InitializeCardReading();
     func_020ce270();
 }

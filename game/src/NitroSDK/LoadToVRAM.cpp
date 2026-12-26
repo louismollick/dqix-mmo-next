@@ -337,9 +337,9 @@ void MemoryMapTextureImage()
 
 extern "C" __attribute__((import_module("env"), import_name("host_texture")))
 void host_texture(const void* src, unsigned dst, unsigned length);
-unsigned RecordWordDMA(int channel, unsigned src, unsigned dst, unsigned length);
+unsigned WordDMABytes(int channel, unsigned src, unsigned length);
 
-// Retain transfer ordering and channel state. Record the source while
+// Retain transfer ordering and word rounding. Record the source while
 // staging still owns it, without filling a second copy of the texture.
 static void texture(const void* src, unsigned dst, unsigned length, bool split = false)
 {
@@ -349,7 +349,7 @@ static void texture(const void* src, unsigned dst, unsigned length, bool split =
     else
     {
         if (!split && length) AwaitDMACompletion(channel);
-        length = RecordWordDMA(channel, (unsigned)src, dst, length);
+        length = WordDMABytes(channel, (unsigned)src, length);
     }
     if (length) host_texture(src, dst, length);
 }
