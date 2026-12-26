@@ -464,3 +464,15 @@ function checkMemberInfo(c: Console) {
     expect(word(entries + 0x30 * row)).toBe((packed >>> ((i % 3) * 10)) & 1023);
   }
 }
+
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("stream error flag follows the state word and EOF byte", () => {
+  const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
+  const game = c.game as typeof c.game & { FlushStream_02001878(stream: number): number };
+  c.memory.fill(0, ram, ram + 0x48);
+  c.memory[ram + 4] = 0x84; // Open for reading, nonzero stream kind.
+  c.memory[ram + 0xa] = 1;
+  expect(game.FlushStream_02001878(ram)).toBe(0);
+  c.memory[ram + 0xa] = 0;
+  c.memory[ram + 0xd] = 1;
+  expect(game.FlushStream_02001878(ram)).toBe(-1);
+});
