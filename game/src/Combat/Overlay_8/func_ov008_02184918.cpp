@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "World/Object3D.h"
 
@@ -8,7 +9,7 @@ extern "C" ARM void DrawBattleRecords3D_ov008_02184918(struct Struct_ov008_02184
     signed char state = battleRecords->state_b10_;
     if (state == 0 || state == 0xe) return;
     if (battleRecords->flags_b18_ & 0x80) return;
-    *(volatile unsigned int*)0x04000444 = 0;
+    Draw::push();
     ((Object3D*)((char*)battleRecords + 0x790))->Draw(0);
-    *(volatile unsigned int*)0x04000448 = 1;
+    Draw::pop(1);
 }

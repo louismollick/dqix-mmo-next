@@ -8,7 +8,6 @@
 extern "C"
 {
     void func_020c51dc();
-    void func_020ca430(const void* src, void* dst, unsigned int byteCount);
 }
 
 // All writes complete synchronously. Retain the game's inline path for
@@ -16,7 +15,7 @@ extern "C"
 void Nitro3Di_SendRawDataToFifo(const uint32_t* data, unsigned int numBytes)
 {
     if (numBytes < 256 || data_020f2270 == -1)
-        func_020ca430(data, nullptr, numBytes);
+        SubmitDrawList(data, numBytes);
     else
         DrawFromMemory(data, numBytes);
 }

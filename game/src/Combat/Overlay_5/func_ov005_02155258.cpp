@@ -1,5 +1,5 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
-
 
 extern "C" int GetMessageWindow_020421a0();
 extern "C" void func_02045f3c(void*, void*, int, int, int, int, int, int, int, int);
@@ -12,12 +12,9 @@ extern "C" ARM void DrawEquipMenuTwoDigitNumber_ov005_02155258(void* equipMenuUI
     short x, short y
     , unsigned short color) {
     int messageWindow = GetMessageWindow_020421a0();
-    volatile unsigned int* geometryRegisters = (volatile unsigned int*)0x04000444;
-    geometryRegisters[0] = 0;
-    geometryRegisters[0x2f] = 1;
-    geometryRegisters[0xb] = 0;
-    geometryRegisters[0xb] = 0;
-    geometryRegisters[0xb] = 0xffc01000;
+    Draw::push();
+    Draw::begin(1);
+    Draw::translate(0, 0, 0xffc01000);
     int tens = number / 10;
     int ones = number % 10;
     short digitX = x;
@@ -29,6 +26,6 @@ extern "C" ARM void DrawEquipMenuTwoDigitNumber_ov005_02155258(void* equipMenuUI
     digitX = x + DIGIT_STEP;
     if (ones == 1) digitX++;
     DRAW_DIGIT((void*)messageWindow, (char*)equipMenuUI + DIGIT_BASE + ones * 6, digitX, y, color);
-    *(volatile unsigned int*)0x04000504 = 0;
-    *(volatile unsigned int*)0x04000448 = 1;
+    Draw::end();
+    Draw::pop(1);
 }

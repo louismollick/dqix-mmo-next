@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "NitroSDK/Graphics.h"
 #include "GameState/GameState.h"
@@ -32,9 +33,9 @@ extern const signed char data_ov000_021836d5[][2];
 extern const signed char data_ov000_021836d6[][2];
 
 static inline void inline_ov000_0218251c(Struct_ov000_0218251c* arg0) {
-    GXFIFO_MATRIX_PUSH = 0;
+    Draw::push();
     ((SPRSprite*)(arg0))->DrawTextureScaleTranslate(0, 1);
-    GXFIFO_MATRIX_POP = 1;
+    Draw::pop(1);
 }
 
 // USA: func_ov000_0218251c

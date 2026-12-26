@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 
 extern "C" void Mat4x4_WriteProjectionUnknown(int arg0, int arg1, int arg2, int arg3, int arg4, int arg5, int arg6, void* arg7);
@@ -9,6 +10,6 @@ extern "C" ARM void SetOrthographicProjection_020c5770(int top, int bottom, int 
     void* matrix = projectionMatrix ? projectionMatrix : localMatrix;
     Mat4x4_WriteProjectionUnknown(top, bottom, left, right, nearPlane, farPlane, matrixScale, matrix);
     if (isLoadedAsProjection == 0) return;
-    *(volatile unsigned int*)0x4000440 = 0;
+    Draw::mode(0);
     LoadMatrix4x4_020c516c(matrix);
 }

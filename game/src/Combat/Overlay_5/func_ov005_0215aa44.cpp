@@ -1,12 +1,6 @@
+#include "Graphics/Draw.h"
 #define LOW_REGION(j, u) (u)
 #include <globaldefs.h>
-
-
-#define GXFIFO_MATRIX_PUSH (*(volatile unsigned int*)0x04000444)
-#define GXFIFO_MATRIX_POP (*(volatile unsigned int*)0x04000448)
-#define GXFIFO_MATRIX_TRANSLATE (*(volatile unsigned int*)0x04000470)
-#define GXFIFO_BEGIN_VTXS (*(volatile unsigned int*)0x04000500)
-#define GXFIFO_END_VTXS (*(volatile unsigned int*)0x04000504)
 
 struct MessageWindow_02021b84;
 
@@ -31,11 +25,9 @@ extern "C" ARM void func_ov005_0215aa44(Struct_ov005_02153954* arg0)
     MessageWindow_02021b84* var0 = GetMessageWindow_020421a0();
     int var1 = arg0->unknown_3dbd_ + 1;
     int var2 = arg0->unknown_3df4_[arg0->unknown_3dbc_];
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_BEGIN_VTXS = 1;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_TRANSLATE = -0x3ff000;
+    Draw::push();
+    Draw::begin(1);
+    Draw::translate(0, 0, -0x3ff000);
     int var3 = var2 / 10;
     if (var3 != 0)
     {
@@ -56,6 +48,6 @@ extern "C" ARM void func_ov005_0215aa44(Struct_ov005_02153954* arg0)
     {
         func_02045f3c(var0, arg0->digitGlyphs_3e0c_[var1], 0xac, 0x9e, 0x7fff, 8, 0, 0, 0, 0x11);
     }
-    GXFIFO_END_VTXS = 0;
-    GXFIFO_MATRIX_POP = 1;
+    Draw::end();
+    Draw::pop(1);
 }

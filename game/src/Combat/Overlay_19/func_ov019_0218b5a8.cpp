@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "NitroSDK/Graphics.h"
 #include "NitroSDK/Matrix.h"
@@ -15,11 +16,6 @@
 #include "Resource/PAC.h"
 #include "Resource/StringList.h"
 #include "NitroSDK/Graphics3D/Graphics3D.h"
-
-
-
-
-
 
 struct SpriteAnimationList_02043368 {
     int pAnimations_0_;
@@ -175,11 +171,11 @@ static inline void inline_ov019_0218b5a8_4(int arg0, int arg1, int arg2, int arg
 }
 
 static inline void inline_ov019_0218b5a8_5(int arg0) {
-    GXFIFO_MATRIX_STORE = arg0;
+    Draw::store(arg0);
 }
 
 static inline void inline_ov019_0218b5a8_6(int arg0, int arg1, int arg2, int arg3) {
-    *(volatile unsigned int*)0x4000580 = arg0 | (arg1 << 8) | (arg2 << 16) | (arg3 << 24);
+    Draw::viewport(arg0 | (arg1 << 8) | (arg2 << 16) | (arg3 << 24));
 }
 
 static inline void inline_ov019_0218b5a8_7() {
@@ -187,7 +183,7 @@ static inline void inline_ov019_0218b5a8_7() {
 }
 
 static inline void inline_ov019_0218b5a8_8(int arg0) {
-    GXFIFO_MATRIX_MODE = arg0;
+    Draw::mode(arg0);
 }
 
 static inline void inline_ov019_0218b5a8_9(Vector3fix* arg0, Vector3fix* arg1, Vector3fix* arg2, void* arg3) {

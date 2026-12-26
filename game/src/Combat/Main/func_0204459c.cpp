@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 
 struct Struct_020e23c0;
@@ -72,26 +73,18 @@ extern "C" ARM void func_0204459c(struct Struct_0204459c_2* arg0, int arg1) {
         return;
     }
     unsigned int var14 = 0xf000f000;
-    volatile unsigned int* var15 = (volatile unsigned int*)0x04000444;
-    var15[0] = 0;
-    var15[0x3c / 4] = 0x7fff;
-    var15[0x64 / 4] = 0x900000;
-    var15[0x60 / 4] = 0x3e1f00c0;
-    var15[0] = 0;
-    var15[0x2c / 4] = var10 << 12;
-    var15[0x2c / 4] = var11 << 12;
-    var15[0x2c / 4] = 0x400000;
-    var15[0x28 / 4] = 0x6000;
-    var15[0x28 / 4] = 0x6000;
-    var15[0x28 / 4] = 0x1000;
-    var15[0xbc / 4] = 0;
-    var15[0x48 / 4] = 0;
-    var15[0x48 / 4] = 0;
-    var15[0x48 / 4] = var14;
-    var15[0x48 / 4] = 0;
-    var15[0x48 / 4] = var14 - 0xe000;
-    var15[0x48 / 4] = 0;
-    var15[0xc0 / 4] = 0;
-    var15[4 / 4] = 1;
-    var15[4 / 4] = 1;
+    Draw::push();
+    Draw::colour(0x7fff);
+    Draw::texture(0x900000);
+    Draw::polygon(0x3e1f00c0);
+    Draw::push();
+    Draw::translate(var10 << 12, var11 << 12, 0x400000);
+    Draw::scale(0x6000, 0x6000, 0x1000);
+    Draw::begin(0);
+    Draw::vertex(0, 0);
+    Draw::vertex(var14, 0);
+    Draw::vertex(var14 - 0xe000, 0);
+    Draw::end();
+    Draw::pop(1);
+    Draw::pop(1);
 }

@@ -1,10 +1,10 @@
+#include "Graphics/Draw.h"
 
 #include <globaldefs.h>
 #include <GameState/GameState.h>
 #include <Graphics/Vector.h>
 #include "Resource/GameResources.h"
 #include "Graphics/SPRSprite.h"
-
 
 #define LOW_REGION(j, u) (u)
 
@@ -15,11 +15,6 @@ struct PartyMember_02052e14;
 extern "C" short* GetEquippedItems_02052e14(PartyMember_02052e14*);
 
 extern const unsigned char data_ov005_0215cc1c[];
-
-#define G3_MTX_PUSH  (*(volatile int*)0x04000444)
-#define G3_MTX_POP   (*(volatile int*)0x04000448)
-#define G3_MTX_SCALE (*(volatile int*)0x0400046c)
-#define G3_MTX_TRANS (*(volatile int*)0x04000470)
 
 struct Struct_ov005_0215a418_2 { char unknown_0_[0x88]; };
 
@@ -50,40 +45,30 @@ extern "C" ARM void func_ov005_0215a418(Struct_ov005_0215a418* arg0) {
         if (var4 == arg0->categoryIndex_3dbc_) var5 = 1;
         int var6 = var5 * 11;
         int var7 = (var4 * 0x18) << 12;
-        G3_MTX_PUSH = 0;
-        G3_MTX_TRANS = 0x7f000;
+        Draw::push();
         int var8 = (var6 + 4) * 0x88;
         Struct_ov005_0215a418_2* var9 = ((Struct_ov005_0215a418_3*)((char*)arg0 + LOW_REGION(0x9e8, 0xa70)))->unknown_1000_;
-        G3_MTX_TRANS = var7;
-        G3_MTX_TRANS = -0x200000;
+        Draw::translate(0x7f000, var7, -0x200000);
         ((SPRSprite*)((Struct_ov005_0215a418_2*)((char*)var9 + var8)))->DrawTextureScaleTranslate(0, 1);
-        G3_MTX_POP = 1;
-        G3_MTX_PUSH = 0;
-        G3_MTX_TRANS = 0x100000;
-        G3_MTX_TRANS = var7;
-        G3_MTX_TRANS = -0x200000;
+        Draw::pop(1);
+        Draw::push();
+        Draw::translate(0x100000, var7, -0x200000);
         Matrix4x3 var10 = RotationMatrixY(0x3244);
         func_020c51a4((int)&var10);
         ((SPRSprite*)((Struct_ov005_0215a418_2*)((char*)var9 + var8)))->DrawTextureScaleTranslate(0, 1);
-        G3_MTX_POP = 1;
-        G3_MTX_PUSH = 0;
-        G3_MTX_TRANS = 0x70000;
-        G3_MTX_TRANS = var7;
-        G3_MTX_TRANS = -0x200000;
-        G3_MTX_SCALE = 0x14000;
-        G3_MTX_SCALE = 0x1000;
-        G3_MTX_SCALE = 0x1000;
+        Draw::pop(1);
+        Draw::push();
+        Draw::translate(0x70000, var7, -0x200000);
+        Draw::scale(0x14000, 0x1000, 0x1000);
         ((SPRSprite*)(&arg0->unknown_1a70_[var6 + 5]))->DrawTextureScaleTranslate(0, 1);
-        G3_MTX_POP = 1;
+        Draw::pop(1);
         Struct_ov005_0215a418_2* var11 = &arg0->unknown_1a70_[var6 + 7 + var4];
         if (var3[data_ov005_0215cc1c[var4]] > 0) {
             var11 = &arg0->unknown_1a70_[var6 + 6];
         }
-        G3_MTX_PUSH = 0;
-        G3_MTX_TRANS = 0x85000;
-        G3_MTX_TRANS = var7;
-        G3_MTX_TRANS = -0x1ff000;
+        Draw::push();
+        Draw::translate(0x85000, var7, -0x1ff000);
         ((SPRSprite*)(var11))->DrawTextureScaleTranslate(0, 1);
-        G3_MTX_POP = 1;
+        Draw::pop(1);
     }
 }

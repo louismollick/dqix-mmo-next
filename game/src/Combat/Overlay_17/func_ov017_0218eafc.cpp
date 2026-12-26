@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/Field3b0.h"
 #include "GameState/GameState.h"
@@ -6,8 +7,6 @@
 #include "NitroSDK/Graphics3D/RenderConfig.h"
 #include "NitroSDK/Graphics.h"
 #include "Resource/Brightness.h"
-
-
 
 struct PartyMember_0205faf4_11;
 
@@ -103,9 +102,7 @@ extern "C" ARM void DrawPartyMember_ov017_0218eafc(Struct_ov017_0218eafc* gameRe
             Object3D* partObject = (Object3D*)gameState->GetGameObjectByIndex(firstHeadPartIndex);
             if (partObject) {
                 Vector3fix scale = partObject->GetScale();
-                GXFIFO_MATRIX_SCALE = scale.x;
-                GXFIFO_MATRIX_SCALE = scale.y;
-                GXFIFO_MATRIX_SCALE = scale.z;
+                Draw::scale(scale.x, scale.y, scale.z);
                 partObject->EnableFlag(0x8000);
                 partObject->Draw(false);
             }

@@ -1,8 +1,7 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include <NitroSDK/Matrix.h>
 #include <NitroSDK/Graphics3D/RenderConfig.h>
-
-
 
 extern "C" void func_02016d8c(void* arg0);
 fix32_t fix32cos(int x);
@@ -27,39 +26,23 @@ extern "C" ARM void DrawBoxSides_0208b610(Vector3fix position, unsigned short co
     Nitro3DRenderConfig::SubmitToFifo();
     func_0208b548(0, 0, 1, 1, 0, 0, 0, 0);
     func_0208b588(0, 0, 3, 0, 0, 0);
-    *(volatile unsigned int*)0x04000500 = 1;
-    *(volatile unsigned int*)0x04000480 = color;
-    *(volatile unsigned int*)0x0400048c = 0x08000800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x0400048c = 0xf8000800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x0400048c = 0xf800f800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x0400048c = 0x0800f800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x0400048c = 0x08000800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0xf8000800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0xf800f800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0x0800f800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0x08000800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x0400048c = 0x08000800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0xf8000800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0xf8000800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x0400048c = 0x0800f800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x0400048c = 0x0800f800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0xf800f800;
-    *(volatile unsigned int*)0x0400048c = 0x0000f800;
-    *(volatile unsigned int*)0x0400048c = 0xf800f800;
-    *(volatile unsigned int*)0x0400048c = 0x00000800;
-    *(volatile unsigned int*)0x04000504 = 0;
+    Draw::begin(1);
+    Draw::colour(color);
+    Draw::vertex(0x08000800, 0x00000800);
+    Draw::vertex(0xf8000800, 0x00000800);
+    Draw::vertex(0xf800f800, 0x00000800);
+    Draw::vertex(0x0800f800, 0x00000800);
+    Draw::vertex(0x08000800, 0x0000f800);
+    Draw::vertex(0xf8000800, 0x0000f800);
+    Draw::vertex(0xf800f800, 0x0000f800);
+    Draw::vertex(0x0800f800, 0x0000f800);
+    Draw::vertex(0x08000800, 0x00000800);
+    Draw::vertex(0x08000800, 0x0000f800);
+    Draw::vertex(0xf8000800, 0x0000f800);
+    Draw::vertex(0xf8000800, 0x00000800);
+    Draw::vertex(0x0800f800, 0x00000800);
+    Draw::vertex(0x0800f800, 0x0000f800);
+    Draw::vertex(0xf800f800, 0x0000f800);
+    Draw::vertex(0xf800f800, 0x00000800);
+    Draw::end();
 }

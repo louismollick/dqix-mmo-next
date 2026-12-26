@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "Resource/GameResources.h"
 #include "Graphics/SPRSprite.h"
@@ -22,10 +23,6 @@ extern "C" void SetSelectionFrameTargetPosition_ov005_02154d18(void* frame, int 
 extern "C" void SetSelectionFramePosition_ov005_02154d34(void* frame, int x, int y);
 extern "C" void SetSelectionFrameTargetSize_ov005_02154d50(void* frame, int width, int height);
 extern "C" void SetSelectionFrameSize_ov005_02154d7c(void* frame, int width, int height);
-
-#define G3_MTX_PUSH  (*(volatile int*)0x04000444)
-#define G3_MTX_POP   (*(volatile int*)0x04000448)
-#define G3_MTX_TRANS (*(volatile int*)0x04000470)
 
 struct Struct_ov005_02159c88 { int unknown_0_; int unknown_4_; int unknown_8_; };
 
@@ -119,20 +116,18 @@ extern "C" ARM void func_ov005_02159c88(Struct_ov005_02159c88_4* arg0) {
                 Struct_ov005_02159c88 var15 = var14->position_1c_;
                 var15.unknown_4_ = (var12 * 0x18) << 12;
                 func_ov005_02157174((Struct_ov005_02156ecc*)var14, (Struct_ov005_02156ecc_2*)&var15);
-                G3_MTX_PUSH = 0;
+                Draw::push();
                 ((SPRSprite*)((SPRSprite_02015ef4_2*)var14))->DrawAnimatedNoRotation(1);
-                G3_MTX_POP = 1;
+                Draw::pop(1);
                 if (arg0->unknown_3da8_ == 0 && arg0->unknown_3da9_ == 0) {
                     int var16 = var15.unknown_0_ + REGION(0x11000,0x8000);
                     int var17 = var15.unknown_4_ + REGION(0x10000,0x8000);
                     int var18 = var15.unknown_8_ + 0x1000;
-                    G3_MTX_PUSH = 0;
-                    G3_MTX_TRANS = var16;
-                    G3_MTX_TRANS = var17;
-                    G3_MTX_TRANS = var18;
+                    Draw::push();
+                    Draw::translate(var16, var17, var18);
                     arg0->unknown_2d88_ = 0xf0a;
                     ((SPRSprite*)(arg0->unknown_2d08_))->DrawTextureScaleTranslate(0, 1);
-                    G3_MTX_POP = 1;
+                    Draw::pop(1);
                 }
             }
         }
@@ -144,13 +139,11 @@ extern "C" ARM void func_ov005_02159c88(Struct_ov005_02159c88_4* arg0) {
                 int var22 = var20->unknown_c_;
                 int var23 = var20->unknown_10_;
                 Struct_ov005_02159c88 var24 = var20->unknown_8_->position_1c_;
-                G3_MTX_PUSH = 0;
-                G3_MTX_TRANS = var22;
-                G3_MTX_TRANS = var23;
-                G3_MTX_TRANS = var24.unknown_8_ - 0x1000;
+                Draw::push();
+                Draw::translate(var22, var23, var24.unknown_8_ - 0x1000);
                 arg0->unknown_2d00_ = 0x25f;
                 ((SPRSprite*)((SPRSprite_02015ef4_2*)arg0->unknown_2c80_))->DrawAnimatedNoRotation(1);
-                G3_MTX_POP = 1;
+                Draw::pop(1);
             }
             int var25 = var20->unknown_0_;
             if (var25 >= 0) {
@@ -164,13 +157,11 @@ extern "C" ARM void func_ov005_02159c88(Struct_ov005_02159c88_4* arg0) {
                         int var31 = var20->unknown_10_;
                         Struct_ov005_02159c88 var32 = var27->position_1c_;
                         if (var19 >= 8 && var19 < 0x18) {
-                            G3_MTX_PUSH = 0;
-                            G3_MTX_TRANS = var30;
-                            G3_MTX_TRANS = var31;
-                            G3_MTX_TRANS = var32.unknown_8_ - 0x1000;
+                            Draw::push();
+                            Draw::translate(var30, var31, var32.unknown_8_ - 0x1000);
                             arg0->unknown_2d00_ = 0x1ce7;
                             ((SPRSprite*)((SPRSprite_02015ef4_2*)arg0->unknown_2c80_))->DrawAnimatedNoRotation(1);
-                            G3_MTX_POP = 1;
+                            Draw::pop(1);
                         }
                         var27->unknown_80_ = 0x3def;
                     } else {
@@ -180,19 +171,17 @@ extern "C" ARM void func_ov005_02159c88(Struct_ov005_02159c88_4* arg0) {
                 if (var19 != arg0->unknown_3d78_) {
                     Struct_ov005_02159c88_2* var33 = var20->unknown_8_;
                     if (var19 == arg0->categoryIndex_3dbc_ || var19 >= 8) {
-                        G3_MTX_PUSH = 0;
+                        Draw::push();
                         ((SPRSprite*)((SPRSprite_02015ef4_2*)var33))->DrawAnimatedNoRotation(1);
-                        G3_MTX_POP = 1;
+                        Draw::pop(1);
                         if (var19 < 8) {
                             if (arg0->unknown_3da8_ == 0 && arg0->unknown_3da9_ == 0) {
                                 Struct_ov005_02159c88 var34 = var33->position_1c_;
-                                G3_MTX_PUSH = 0;
-                                G3_MTX_TRANS = var34.unknown_0_ + REGION(0x11000,0x8000);
-                                G3_MTX_TRANS = var34.unknown_4_ + REGION(0x10000,0x8000);
-                                G3_MTX_TRANS = var34.unknown_8_ + 0x1000;
+                                Draw::push();
+                                Draw::translate(var34.unknown_0_ + REGION(0x11000,0x8000), var34.unknown_4_ + REGION(0x10000,0x8000), var34.unknown_8_ + 0x1000);
                                 arg0->unknown_2d88_ = 0xf0a;
                                 ((SPRSprite*)(arg0->unknown_2d08_))->DrawTextureScaleTranslate(0, 1);
-                                G3_MTX_POP = 1;
+                                Draw::pop(1);
                             }
                         }
                     }
@@ -201,9 +190,9 @@ extern "C" ARM void func_ov005_02159c88(Struct_ov005_02159c88_4* arg0) {
         }
     }
     if (arg0->unknown_3d78_ >= 0 && arg0->unknown_3dab_ == 0) {
-        G3_MTX_PUSH = 0;
+        Draw::push();
         ((SPRSprite*)((SPRSprite_02015ef4_2*)&arg0->unknown_3cf0_))->DrawAnimatedNoRotation(1);
-        G3_MTX_POP = 1;
+        Draw::pop(1);
         Struct_ov005_02159c88 var35 = arg0->unknown_3cf0_.position_1c_;
         SetSelectionFrameTargetPosition_ov005_02154d18(&arg0->unknown_1a34_, var35.unknown_0_, var35.unknown_4_);
         SetSelectionFramePosition_ov005_02154d34(&arg0->unknown_1a34_, var35.unknown_0_, var35.unknown_4_);
@@ -211,13 +200,11 @@ extern "C" ARM void func_ov005_02159c88(Struct_ov005_02159c88_4* arg0) {
         SetSelectionFrameSize_ov005_02154d7c(&arg0->unknown_1a34_, 0x18000, 0x18000);
         if (arg0->unknown_3d78_ < 8 && arg0->unknown_3dab_ == 0) {
             Struct_ov005_02159c88 var36 = arg0->unknown_3cf0_.position_1c_;
-            G3_MTX_PUSH = 0;
-            G3_MTX_TRANS = var36.unknown_0_ + REGION(0x11000,0x8000);
-            G3_MTX_TRANS = var36.unknown_4_ + REGION(0x10000,0x8000);
-            G3_MTX_TRANS = var36.unknown_8_ + 0x1000;
+            Draw::push();
+            Draw::translate(var36.unknown_0_ + REGION(0x11000,0x8000), var36.unknown_4_ + REGION(0x10000,0x8000), var36.unknown_8_ + 0x1000);
             arg0->unknown_2d88_ = 0xf0a;
             ((SPRSprite*)(arg0->unknown_2d08_))->DrawTextureScaleTranslate(0, 1);
-            G3_MTX_POP = 1;
+            Draw::pop(1);
         }
     }
 }

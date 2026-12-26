@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Filesystem/BackgroundLoader.h"
@@ -102,7 +103,7 @@ extern "C" ARM void RunMovieScene_ov016_0218b5c4(Struct_ov016_0218b5c4* allocato
     func_02028dec(0);
     Set3DClearColorAndDepth_020c5588(0, 0x10, 0x7fff, 0x3f, 0);
     SetOrthographicProjection_020c5770(0, 0xc0000, 0, 0x100000, -0x400000, 0x400000, 0x400000, 1, 0);
-    *(volatile unsigned int*)0x400044c = 0;
+    Draw::store(0);
     SetMainScreenOnTop_ov016_0218bc70(0);
 
     InitMovieList_ov016_0218e00c(&list);

@@ -1,6 +1,6 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "Resource/MessageGlyphSlot.h"
-
 
 extern "C" int GetFontKerning_020425e4(int previousGlyphIndex, int glyphIndex, int font);
 extern "C" void func_020654b8(void* arg0, void* arg1, Struct_0204166c* arg2, short arg3, short arg4, int arg5);
@@ -38,7 +38,7 @@ extern "C" ARM void func_02045f3c(Struct_02045f3c* arg0, unsigned short* arg1, i
     int var4;
     int var5;
     unsigned short var6;
-    *(volatile int*)0x04000444 = 0;
+    Draw::push();
     int var7 = gFontDefaultWidths_020e7a94[arg8] & 0xff;
     var4 = 0;
     unsigned char var8 = 0xff;
@@ -87,5 +87,5 @@ extern "C" ARM void func_02045f3c(Struct_02045f3c* arg0, unsigned short* arg1, i
             var5 += var3->unknown2_18_->width_4_ + 1;
         }
     }
-    *(volatile int*)0x04000448 = 1;
+    Draw::pop(1);
 }

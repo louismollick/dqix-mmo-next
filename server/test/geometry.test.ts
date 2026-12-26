@@ -7,11 +7,22 @@ import { bootTime } from "./replay.ts";
 const { DQIX_ROM = "" } = process.env;
 
 const program = DQIX_ROM ? loadProgram(DQIX_ROM, "") : null;
-const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "WriteGeometry");
+const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "StartGeometry");
+
+// Feed the same packed lists as a short mesh, outside the test model's memory.
+function drawList(c: Console) {
+  const chip = c.game as typeof c.game & { SubmitDrawList(at: number, bytes: number): void };
+  const words = new Uint32Array(c.memory.buffer, 0x02310000, 33);
+  return (commands: number, ...args: number[]) => {
+    words.set([commands, ...args]);
+    chip.SubmitDrawList(words.byteOffset, (args.length + 1) * 4);
+  };
+}
 
 test.skipIf(!debug)("the game reads geometry and seed bits without DS status or matrix registers", () => {
   if (!program) throw Error("Missing debug program");
   const c = new Console(program, { bootTime });
+  const send = drawList(c);
   const chip = c.game as typeof c.game & {
     DrawGlyphQuad_020417b0(slot: number, colour: number, bounds: number, alpha: number): void;
     _Z32Nitro3D_GetCurrentPosDirMatricesP9Matrix4x3P9Matrix3x3(position: number, direction: number): void;
@@ -21,13 +32,9 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
     GeometrySeedBits(): number;
     func_020c56b0(out: number): number;
     ResetMatrixStacks_020c5414(): void;
-    WriteGeometry(port: number, value: number, offset: number): void;
     func_020c54fc(out: number): number;
     func_020c552c(out: number): number;
   };
-  function send(command: number, ...args: number[]) {
-    for (const word of args.length ? args : [0]) chip.WriteGeometry(0x04000400 + command * 4, word, 0);
-  }
   const status = 0x04000600;
   const registers = c.memory.subarray(status, status + 0xa4);
   registers.fill(0xab);
@@ -178,6 +185,11 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   expect([...new Int32Array(c.memory.buffer, resolved + 48, 9)]).toEqual(pos.slice(0, 9));
   read();
   expect(clip[4]).toBe(-6 * one);
+  // Zero padding between operations, including an operation with no arguments.
+  send(0x1c001510, 2, 1, 2, 3);
+  read();
+  expect([...clip.slice(12)]).toEqual([2, 2, 3, one]);
+  expect(() => send(0x1c, 1, 2)).toThrow("the game halted (6)");
   expect(() => send(0x2c, 1)).toThrow("the game halted (6)");
 });
 
@@ -211,13 +223,13 @@ test.skipIf(!debug)("non-map geometry preserves immediate matrix reads and the D
 test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the next buffer", () => {
   if (!program) throw Error("Missing debug program");
   const c = new Console(program, { bootTime });
+  const send = drawList(c);
   const chip = c.game as typeof c.game & {
     BeginHero(body: number, cloth: number): void;
     EndHero(drawn: number): void;
     SubmitModelConfig(config: number): void;
     SubmitJoint(model: number, joint: number, mode: number): void;
     SubmitSkin(model: number, normal: number, position: number, slot: number): void;
-    WriteGeometry(port: number, value: number, offset: number): void;
     func_020c54fc(out: number): number;
     func_020c552c(out: number): number;
   };
@@ -243,7 +255,7 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
     chip.func_020c552c(at + 1088);
     return new Int32Array(c.memory.buffer, at + 1024, 25);
   };
-  const swap = () => chip.WriteGeometry(0x04000540, 0, 0);
+  const swap = () => send(0x50, 0);
   chip.SubmitModelConfig(at);
   expect([...read().slice(12)]).toEqual([7, 9, 11, one, ...identity]);
   chip.BeginHero(body, 0);
@@ -260,7 +272,7 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   // The skin now owns its surrounding projection and bone store commands.
   // Two setups, a joint and the complete 43-word blend precede the second Hero.
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([180, 242]);
-  chip.WriteGeometry(0x04000450, 7, 0); // Restore the blended bone after another model.
+  send(0x14, 7); // Restore the blended bone after another model.
   expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
   swap();
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
@@ -269,11 +281,11 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
 test.skipIf(!debug)("joint scale modes preserve submitted words and live clip and direction matrices", () => {
   if (!program) throw Error("Missing debug program");
   const c = new Console(program, { bootTime });
+  const send = drawList(c);
   const chip = c.game as typeof c.game & {
     gDrawing: WebAssembly.Global;
     StartGeometry(): void;
     SubmitJoint(model: number, joint: number, mode: number): void;
-    WriteGeometry(port: number, value: number, offset: number): void;
     func_020c54fc(out: number): number;
     func_020c552c(out: number): number;
   };
@@ -290,8 +302,8 @@ test.skipIf(!debug)("joint scale modes preserve submitted words and live clip an
   const hash = createHash("sha256");
   for (let mode = 0; mode < 3; mode++)
     for (let flags = 0; flags < 64; flags++) {
-      chip.WriteGeometry(0x04000440, 2, 0);
-      chip.WriteGeometry(0x04000454, 0, 0);
+      send(0x10, 2);
+      send(0x15);
       data[0] = flags;
       const before = end();
       chip.SubmitJoint(joint + 256, joint, mode);
@@ -307,10 +319,10 @@ test.skipIf(!debug)("joint scale modes preserve submitted words and live clip an
 test.skipIf(!debug)("billboards preserve the saved projection and the next bone read", () => {
   if (!program) throw Error("Missing debug program");
   const c = new Console(program, { bootTime });
+  const send = drawList(c);
   const chip = c.game as typeof c.game & {
     StartGeometry(): void;
     gDrawing: WebAssembly.Global;
-    WriteGeometry(port: number, value: number, offset: number): void;
     func_020e2fdc(handler: number): void;
     func_020c54fc(clip: number): number;
     func_020c552c(normal: number): number;
@@ -323,9 +335,6 @@ test.skipIf(!debug)("billboards preserve the saved projection and the next bone 
   c.view.setUint32(handler + 4, context, true);
   c.view.setUint32(context + 4, model, true);
   chip.StartGeometry();
-  const send = (op: number, ...words: number[]) => {
-    for (const word of words) chip.WriteGeometry(0x04000400 + 4 * op, word, 0);
-  };
   const one = 4096;
   send(0x10, 0);
   send(0x1b, 2 * one, one, one);
@@ -342,7 +351,7 @@ test.skipIf(!debug)("billboards preserve the saved projection and the next bone 
   );
   expect(c.view.getUint32(handler + 8, true)).toBe(0x40);
   send(0x10, 0);
-  send(0x15, 0);
+  send(0x15);
   send(0x14, 1);
   chip.func_020c54fc(result);
   chip.func_020c552c(result + 64);

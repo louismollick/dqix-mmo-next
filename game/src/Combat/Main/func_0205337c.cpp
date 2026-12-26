@@ -1,11 +1,8 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/Field3b0.h"
 #include "GameState/GameState.h"
 #include "Graphics/SPRSprite.h"
-
-
-
-
 
 extern "C" void* func_020d6c00(void);
 extern "C" int func_02046708(struct GlobalFlags_02012de8* globalFlags, unsigned int mask);
@@ -46,7 +43,7 @@ extern "C" ARM void func_0205337c(struct Struct_0205337c_2* arg0) {
     if (arg0->unknown_190_ == NULL) return;
 
     void* var0 = func_020100bc(GameState::GetInstance());
-    *(volatile int*)0x4000444 = 0;
+    Draw::push();
 
     struct Struct_02015ef4 var1 = arg0->unknown_44_;
     var1.unknown_4_ += 0x1b33;
@@ -75,5 +72,5 @@ extern "C" ARM void func_0205337c(struct Struct_0205337c_2* arg0) {
     var9->unknown_24_ = -0xa000;
 
     ((SPRSprite*)((struct SPRSprite_02015ef4_2*)arg0->unknown_190_))->DrawAnimatedNoRotation(1);
-    *(volatile int*)0x4000448 = 1;
+    Draw::pop(1);
 }

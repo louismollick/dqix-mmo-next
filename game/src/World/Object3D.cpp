@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include "host.h"
 #include "World/Object3D.h"
 #include "NitroSDK/Graphics3D/Graphics3D.h"
@@ -10,7 +11,6 @@
 #include "NitroSDK/Filesystem/FileAccessor.h"
 #include "Resource/ResourceMutex.h"
 #include "Graphics/VRAMStaging.h"
-
 
 Nitro3DRenderContext* GetModel3DContext(Model3D* model);
 void AnimationPackageListInsert(AnimationPackage** pListStart, AnimationPackage* entry);
@@ -855,9 +855,7 @@ void Object3D::SendTranslationToFifo()
     fix32_t z = position_.z;
     fix32_t y = position_.y;
     fix32_t x = position_.x;
-    GXFIFO_MATRIX_TRANSLATE = x;
-    GXFIFO_MATRIX_TRANSLATE = y;
-    GXFIFO_MATRIX_TRANSLATE = z;
+    Draw::translate(x, y, z);
 }
 
 void Object3D::SendRotationToFifo()
@@ -875,9 +873,7 @@ void Object3D::SendScalingToFifo()
     fix32_t z = scale_[2];
     fix32_t y = scale_[1];
     fix32_t x = scale_[0];
-    GXFIFO_MATRIX_SCALE = x;
-    GXFIFO_MATRIX_SCALE = y;
-    GXFIFO_MATRIX_SCALE = z;
+    Draw::scale(x, y, z);
 }
 
 void Object3D::SetModelFromFileCopy(SafeAllocator* alloc, const void* modelFile,

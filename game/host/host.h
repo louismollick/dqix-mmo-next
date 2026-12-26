@@ -42,15 +42,15 @@ void ReadInput();
 /** An overlay's code and data are in memory now. */
 void OverlayLoaded(int overlayId);
 
-/** One picture's 3D: commands of the DS's 3D chip, each a word (its number, and from bit 8 how many words follow). */
+/** One frame of geometry. Each header stores the operation and its argument count from bit 8. */
 struct DrawList { unsigned int length, words[0x20000]; };
 #define DRAW_FROM_MEMORY 0xf0 // our own command: a list at an address, of so many bytes
 void DrawMaterial(unsigned int diffuse, unsigned int specular, unsigned int polygon,
     unsigned int texture, unsigned int palette);
 void DrawFromMemory(const void* list, unsigned int length);
 void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top);
-/** A write to one of the 3D chip's ports. */
-extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned int offset);
+/** A complete list of packed operations from a model. */
+extern "C" void SubmitDrawList(const unsigned int* words, unsigned int bytes);
 
 /** The numbered lines to the ARM7. */
 enum Channel { CLOCK = 5, TOUCH = 6, SOUND = 7, POWER = 8, MICROPHONE = 9, WIRELESS = 10, SAVE = 11, RESET = 12, CARTRIDGE_SLOT = 13, CARD = 14 };

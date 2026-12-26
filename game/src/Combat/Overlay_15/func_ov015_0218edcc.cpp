@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "World/Object3D.h"
 #include "NitroSDK/Graphics3D/RenderConfig.h"
@@ -15,10 +16,10 @@ struct Struct_ov015_0218c03c_2
 // USA: func_ov015_0218edcc
 extern "C" ARM void func_ov015_0218edcc(Struct_ov015_0218c03c_2* arg0)
 {
-    GXFIFO_MATRIX_PUSH = 0;
+    Draw::push();
     arg0->pModelObjects_24_->Draw(false);
     Nitro3DRenderConfig::SubmitToFifo();
-    GXFIFO_MATRIX_POP = 1;
+    Draw::pop(1);
     arg0->triangleCount_34_ = arg0->quadCount_36_ = 0;
     arg0->triangleCount_34_ = arg0->pModelObjects_24_->pModel_->rawInternalModel_->numTriangles;
     arg0->quadCount_36_ = arg0->pModelObjects_24_->pModel_->rawInternalModel_->numQuads;

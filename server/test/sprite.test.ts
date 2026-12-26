@@ -6,14 +6,14 @@ import { bootTime } from "./replay.ts";
 
 const { DQIX_ROM } = process.env;
 const program = DQIX_ROM && loadProgram(DQIX_ROM, "");
-const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "WriteGeometry");
+const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "StartGeometry");
 
 test.skipIf(!debug)("sprite placements preserve piece order and every saved matrix", () => {
   if (!program) throw Error("Missing debug program");
   const c = new Console(program, { bootTime });
   const chip = c.game as typeof c.game & {
     StartGeometry(): void;
-    WriteGeometry(port: number, value: number, offset: number): void;
+    SubmitDrawList(at: number, bytes: number): void;
     GeometrySeedBits(): number;
     gDrawing: WebAssembly.Global<"i32">;
     func_020c54fc(out: number): void;
@@ -29,6 +29,11 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
     _ZN9SPRSprite17DrawTextureStaticEib(sprite: number, index: number, transparent: number): void;
   };
   chip.StartGeometry();
+  const list = new Uint32Array(c.memory.buffer, 0x02310000, 2);
+  const send = (command: number, value: number) => {
+    list.set([command, value]);
+    chip.SubmitDrawList(list.byteOffset, list.byteLength);
+  };
   const sprite = 0x02300000,
     textures = sprite + 0x88,
     pieces = textures + 16,
@@ -75,7 +80,7 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
       // Projection pushes alias. Position pushes save distinct slots. Texture
       // commands must leave the game's matrices alone.
       chip.StartGeometry();
-      chip.WriteGeometry(0x04000440, mode, 0);
+      send(0x10, mode);
       for (const count of [2, 0]) {
         c.memory[textures + 10] = count;
         const begin = length();
@@ -87,7 +92,7 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
         expect(chip.GeometrySeedBits() >>> 0).toBe(0x86008000);
         read();
         for (const slot of [2, 1, 0]) {
-          chip.WriteGeometry(0x04000450, slot, 0);
+          send(0x14, slot);
           read();
         }
       }

@@ -1,7 +1,7 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Memory/SafeAllocator.h"
-
 
 extern "C" void* func_0202ae18(void);
 extern "C" void func_0200f3a4(void*);
@@ -51,9 +51,9 @@ extern "C" ARM void func_ov020_0218b5a0(struct Struct_ov020_0218b5a0* arg0) {
 
     SetOrthographicProjection_020c5770(0, 0xc0000, 0, 0x100000, -0x400000, 0x400000, 0x400000, 1, 0);
 
-    *(volatile unsigned int*)0x400044c = 0;
+    Draw::store(0);
     *(volatile unsigned short*)0x4000304 = *(volatile unsigned short*)0x4000304 & ~0x8000;
-    *(volatile unsigned int*)0x4000580 = 0xbfff0000;
+    Draw::viewport(0xbfff0000);
 
     arg0->unknown_470_.ResetAllocatorPointer();
     arg0->unknown_484_.ResetAllocatorPointer();

@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 
 extern "C" void WriteTexCoords_0203fc28(int x, int y);
@@ -24,17 +25,17 @@ struct Struct_0203f98c_2 {
 };
 
 static inline void inline_0203f98c_3(unsigned int arg0, int arg1) {
-    *(volatile unsigned int*)0x040004ac = arg0 >> (4 - (arg1 == 2));
+    Draw::palette(arg0 >> (4 - (arg1 == 2)));
 }
 
 static inline void inline_0203f98c_4(int arg0, int arg1, int arg2, int arg3, int arg4, int arg5) {
-    *(volatile unsigned int*)0x040004a4 = arg0 | (arg1 << 4) | arg2 | arg5 | (arg3 << 24) | (arg4 << 16);
+    Draw::polygon(arg0 | (arg1 << 4) | arg2 | arg5 | (arg3 << 24) | (arg4 << 16));
 }
 
 // USA: func_0203f98c
 extern "C" ARM void func_0203f98c(struct Struct_0203f98c_2* arg0, struct Struct_0203f98c* arg1, unsigned int arg2, unsigned int arg3, unsigned short arg4, unsigned short arg5, unsigned short arg6) {
-    *(volatile unsigned int*)0x04000444 = 0;
-    *(volatile unsigned int*)0x040004a8 = (arg2 >> 3) | (arg4 << 26) | 0x40000000 | (arg1->inline_0203f98c() << 20) | (arg1->inline_0203f98c_2() << 23) | 0x20000000;
+    Draw::push();
+    Draw::texture((arg2 >> 3) | (arg4 << 26) | 0x40000000 | (arg1->inline_0203f98c() << 20) | (arg1->inline_0203f98c_2() << 23) | 0x20000000);
     inline_0203f98c_3(arg3, arg4);
     inline_0203f98c_4(0, 0, 0xc0, arg0->unknown_2e_, arg0->unknown_2c_, 0x8000);
 
@@ -50,57 +51,53 @@ extern "C" ARM void func_0203f98c(struct Struct_0203f98c_2* arg0, struct Struct_
         var3 = (arg6 << 12) - (var1 + var3);
     }
 
-    *(volatile unsigned int*)0x04000470 = var2;
-    *(volatile unsigned int*)0x04000470 = var3;
-    *(volatile unsigned int*)0x04000470 = 0;
-    *(volatile unsigned int*)0x0400046c = var0;
-    *(volatile unsigned int*)0x0400046c = var1;
-    *(volatile unsigned int*)0x0400046c = 0x1000;
-    *(volatile unsigned int*)0x04000500 = 1;
-    *(volatile unsigned int*)0x04000480 = arg0->unknown_2a_;
+    Draw::translate(var2, var3, 0);
+    Draw::scale(var0, var1, 0x1000);
+    Draw::begin(1);
+    Draw::colour(arg0->unknown_2a_);
 
     if (arg0->unknown_50_ & 2) {
         if (arg0->unknown_50_ & 4) {
             WriteTexCoords_0203fc28(var0, 0);
-            *(volatile unsigned int*)0x04000494 = 0x10000000;
-            *(volatile unsigned int*)0x04000488 = 0;
-            *(volatile unsigned int*)0x04000494 = 0x10001000;
+            Draw::vertexXY(0x10000000);
+            Draw::uv(0);
+            Draw::vertexXY(0x10001000);
             WriteTexCoords_0203fc28(0, var1);
-            *(volatile unsigned int*)0x04000494 = 0x1000;
+            Draw::vertexXY(0x1000);
             WriteTexCoords_0203fc28(var0, var1);
-            *(volatile unsigned int*)0x04000494 = 0;
+            Draw::vertexXY(0);
         } else {
             WriteTexCoords_0203fc28(var0, var1);
-            *(volatile unsigned int*)0x04000494 = 0x10000000;
+            Draw::vertexXY(0x10000000);
             WriteTexCoords_0203fc28(0, var1);
-            *(volatile unsigned int*)0x04000494 = 0x10001000;
-            *(volatile unsigned int*)0x04000488 = 0;
-            *(volatile unsigned int*)0x04000494 = 0x1000;
+            Draw::vertexXY(0x10001000);
+            Draw::uv(0);
+            Draw::vertexXY(0x1000);
             WriteTexCoords_0203fc28(var0, 0);
-            *(volatile unsigned int*)0x04000494 = 0;
+            Draw::vertexXY(0);
         }
     } else {
         if (arg0->unknown_50_ & 4) {
-            *(volatile unsigned int*)0x04000488 = 0;
-            *(volatile unsigned int*)0x04000494 = 0x10000000;
+            Draw::uv(0);
+            Draw::vertexXY(0x10000000);
             WriteTexCoords_0203fc28(var0, 0);
-            *(volatile unsigned int*)0x04000494 = 0x10001000;
+            Draw::vertexXY(0x10001000);
             WriteTexCoords_0203fc28(var0, var1);
-            *(volatile unsigned int*)0x04000494 = 0x1000;
+            Draw::vertexXY(0x1000);
             WriteTexCoords_0203fc28(0, var1);
-            *(volatile unsigned int*)0x04000494 = 0;
+            Draw::vertexXY(0);
         } else {
             WriteTexCoords_0203fc28(0, var1);
-            *(volatile unsigned int*)0x04000494 = 0x10000000;
+            Draw::vertexXY(0x10000000);
             WriteTexCoords_0203fc28(var0, var1);
-            *(volatile unsigned int*)0x04000494 = 0x10001000;
+            Draw::vertexXY(0x10001000);
             WriteTexCoords_0203fc28(var0, 0);
-            *(volatile unsigned int*)0x04000494 = 0x1000;
-            *(volatile unsigned int*)0x04000488 = 0;
-            *(volatile unsigned int*)0x04000494 = 0;
+            Draw::vertexXY(0x1000);
+            Draw::uv(0);
+            Draw::vertexXY(0);
         }
     }
 
-    *(volatile unsigned int*)0x04000504 = 0;
-    *(volatile unsigned int*)0x04000448 = 1;
+    Draw::end();
+    Draw::pop(1);
 }

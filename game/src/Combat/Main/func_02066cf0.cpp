@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "Graphics/VRAMStaging.h"
 
@@ -300,35 +301,25 @@ extern "C" ARM void DrawMessageWindowContents_02066cf0(Struct_02066cf0_3* window
 
     unsigned int textureAddress = *(int*)((char*)textureArena + 0x50) << 16;
 
-    *(volatile unsigned int*)0x04000444 = 0;
-    *(volatile unsigned int*)0x04000470 = 0;
-    *(volatile unsigned int*)0x04000470 = 0x74000;
-    *(volatile unsigned int*)0x04000470 = 0x400000;
-    *(volatile unsigned int*)0x0400046c = 0x1000;
-    *(volatile unsigned int*)0x0400046c = 0x1000;
-    *(volatile unsigned int*)0x0400046c = 0x1000;
+    Draw::push();
+    Draw::translate(0, 0x74000, 0x400000);
+    Draw::scale(0x1000, 0x1000, 0x1000);
 
-    *(volatile unsigned int*)0x04000444 = 0;
-    *(volatile unsigned int*)0x04000470 = 0;
-    *(volatile unsigned int*)0x04000470 = 0x80000;
-    *(volatile unsigned int*)0x04000470 = 0;
-    *(volatile unsigned int*)0x0400046c = 0x1000;
-    *(volatile unsigned int*)0x0400046c = 0xfffff000;
-    *(volatile unsigned int*)0x0400046c = 0x1000;
+    Draw::push();
+    Draw::translate(0, 0x80000, 0);
+    Draw::scale(0x1000, 0xfffff000, 0x1000);
 
-    *(volatile unsigned int*)0x04000444 = 0;
-    *(volatile unsigned int*)0x040004c0 = 0x7fffffff;
-    *(volatile unsigned int*)0x040004c4 = 0x4210;
-    *(volatile unsigned int*)0x040004a8 = 0x6e500000u | (textureAddress >> 16);
-    *(volatile unsigned int*)0x040004ac = (unsigned int)gMessageGlyphPaletteAddress_021077fc >> 4;
-    *(volatile unsigned int*)0x040004a4 = 0x3e1f00c0;
+    Draw::push();
+    Draw::diffuse(0x7fffffff);
+    Draw::specular(0x4210);
+    Draw::texture(0x6e500000u | (textureAddress >> 16));
+    Draw::palette((unsigned int)gMessageGlyphPaletteAddress_021077fc >> 4);
+    Draw::polygon(0x3e1f00c0);
 
-    *(volatile unsigned int*)0x0400046c = 0x100000;
-    *(volatile unsigned int*)0x0400046c = 0x80000;
-    *(volatile unsigned int*)0x0400046c = 0x1000;
+    Draw::scale(0x100000, 0x80000, 0x1000);
 
-    *(volatile unsigned int*)0x04000500 = 1;
-    *(volatile unsigned int*)0x04000480 = 0x7fff;
+    Draw::begin(1);
+    Draw::colour(0x7fff);
 
     int textureHeight = 0x80;
     float topFraction = 0.0f;
@@ -338,24 +329,20 @@ extern "C" ARM void DrawMessageWindowContents_02066cf0(Struct_02066cf0_3* window
     func_020653e4(0, textureTop);
 
     unsigned int upperLeftVertexXY = ((unsigned int)(unsigned short)(int)(4096.0f * heightFraction)) << 16;
-    *(volatile unsigned int*)0x0400048c = upperLeftVertexXY;
-    *(volatile unsigned int*)0x0400048c = 0;
+    Draw::vertex(upperLeftVertexXY, 0);
     func_020653e4(0x100000, textureTop);
 
     unsigned int upperRightVertexXY = ((unsigned int)(unsigned short)(int)(4096.0f * heightFraction)) << 16;
     upperRightVertexXY |= 0x1000;
-    *(volatile unsigned int*)0x0400048c = upperRightVertexXY;
-    *(volatile unsigned int*)0x0400048c = 0;
+    Draw::vertex(upperRightVertexXY, 0);
     func_020653e4(0x100000, 0x80000);
 
-    *(volatile unsigned int*)0x0400048c = 0x1000;
-    *(volatile unsigned int*)0x0400048c = 0;
+    Draw::vertex(0x1000, 0);
     func_020653e4(0, 0x80000);
 
-    *(volatile unsigned int*)0x0400048c = 0;
-    *(volatile unsigned int*)0x0400048c = 0;
-    *(volatile unsigned int*)0x04000504 = 0;
-    *(volatile unsigned int*)0x04000448 = 1;
-    *(volatile unsigned int*)0x04000448 = 1;
-    *(volatile unsigned int*)0x04000448 = 1;
+    Draw::vertex(0, 0);
+    Draw::end();
+    Draw::pop(1);
+    Draw::pop(1);
+    Draw::pop(1);
 }

@@ -1,7 +1,6 @@
-// The DS's 3D chip, as far as the game needs one: it writes down what the
-// game draws, for the client to draw, and keeps the matrices, because the
-// game reads those back. The build sends every write to the chip's ports here
-// (tools/rewrite.ts).
+// The server keeps the matrices and visibility tests used by the game.
+// The browser draws each completed frame using the player's local assets.
+#include "Graphics/Draw.h"
 #include "host.h"
 #include "Graphics/Model3D.h"
 #include "Graphics/Vector.h"
@@ -300,11 +299,43 @@ static void transform(unsigned int op, const int* data, bool capture = false)
     if (op < 0x20) runMatrixCommand(op, data);
 }
 
-// The model interpreter already decoded the operation. Only packed
-// meshes and remaining hardware writes go through the partial command reader.
 void SubmitModelCommand(unsigned command, const void* parameters)
 {
     transform(command, (const int*)parameters);
+    if (command == 0x70) geometry.visible = isBoxInView((const int*)parameters);
+    if (command == 0x50)
+    {
+        // The picture is complete.
+        DrawList* done = gDrawing;
+        gDrawing = gDrawn;
+        gDrawn = done;
+        gDrawing->length = 0;
+        heroSpans[gDrawing - gDrawLists] = {};
+        gDrawnCount++;
+    }
+}
+
+// Short lists embedded in a model can change matrices. Each group starts
+// with up to four packed operations followed by their parameters in order.
+extern "C" void SubmitDrawList(const unsigned* data, unsigned bytes)
+{
+    if (bytes & 3) host_halt(6);
+    unsigned left = bytes / 4;
+    while (left)
+    {
+        unsigned commands = *data++;
+        --left;
+        for (; commands; commands >>= 8)
+        {
+            const unsigned op = commands & 255;
+            if (!op) continue;
+            const unsigned count = wordsOf(op);
+            if (count > left) host_halt(6);
+            SubmitModelCommand(op, data);
+            data += count;
+            left -= count;
+        }
+    }
 }
 
 // The projection stack has one slot. Both position reads and billboards
@@ -421,65 +452,6 @@ extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
     runMatrixCommand(0x1b, (const int*)&config->objectScale);
 }
 
-/** The command whose words are coming in, and through the shared port up to three more after it. */
-static struct { unsigned int start, waiting; int left; } input;
-
-static void begin(int command)
-{
-    const int count = wordsOf(command);
-    if (count < 0) host_halt(6); // Unknown command: words got lost.
-    input.left = count;
-    input.start = gDrawing->length;
-    write(command | count << 8);
-}
-
-/** All words of a command are there. */
-static void finish()
-{
-    const unsigned int* at = &gDrawing->words[input.start];
-    int command = *at & 0xff;
-    if (command < 0x20) runMatrixCommand(command, (const int*)at + 1);
-    if (command == 0x70) geometry.visible = isBoxInView((const int*)at + 1);
-    if (command == 0x50)
-    {
-        // The picture is complete.
-        DrawList* done = gDrawing;
-        gDrawing = gDrawn;
-        gDrawn = done;
-        gDrawing->length = 0;
-        heroSpans[gDrawing - gDrawLists] = {};
-        gDrawnCount++;
-    }
-}
-
-extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned int offset)
-{
-    const unsigned int port = base + offset;
-    // The shared port starts with up to four commands. A dedicated port
-    // supplies the first parameter with the command itself.
-    if (!input.left && port < 0x04000440) input.waiting = value;
-    else
-    {
-        if (!input.left) begin((port - 0x04000400) >> 2);
-        if (input.left)
-        {
-            write(value);
-            if (--input.left) return;
-        }
-        finish();
-        if (port >= 0x04000440) return;
-    }
-    while (input.waiting != 0)
-    {
-        int command = input.waiting & 0xff;
-        input.waiting >>= 8;
-        if (command == 0) continue;
-        begin(command);
-        if (input.left != 0) return;
-        finish();
-    }
-}
-
 // A model's box is tested after placement, before any material or mesh.
 // The saved stack slot and the visibility bit remain readable by the game.
 int Model3D::TestVisible()
@@ -579,14 +551,14 @@ extern "C" int func_020c56b0(int* result)
 
 static void resetStacks(bool identity, int projection, int position)
 {
-    WriteGeometry(0x04000440, 3, 0);
-    WriteGeometry(0x04000454, 0, 0);
-    WriteGeometry(0x04000440, 0, 0);
-    if (projection) WriteGeometry(0x04000448, 1, 0);
-    if (identity) WriteGeometry(0x04000454, 0, 0);
-    WriteGeometry(0x04000440, 2, 0);
-    WriteGeometry(0x04000448, position & 31, 0);
-    WriteGeometry(0x04000454, 0, 0);
+    Draw::mode(3);
+    Draw::identity();
+    Draw::mode(0);
+    if (projection) Draw::pop(1);
+    if (identity) Draw::identity();
+    Draw::mode(2);
+    Draw::pop(position & 31);
+    Draw::identity();
 }
 
 extern "C" void ResetMatrixStacksToIdentity_020c537c()

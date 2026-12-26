@@ -1,9 +1,9 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include <GameState/GameState.h>
 #include <Graphics/Vector.h>
 #include <NitroSDK/Graphics.h>
 #include "Graphics/SPRSprite.h"
-
 
 struct SPRSprite_02015ef4_2 { char unknown_0_[0x88]; };
 struct SPRSprite_0201730c_2 { char unknown_0_[0x88]; };
@@ -73,49 +73,35 @@ extern "C" ARM void DrawTouchDragArrow_02096c38(Struct_020968d0* arrowSprites, i
         Vector3fix_Subtract(&endPosition, &startPosition, &direction);
         Vector3fix_Normalize(&direction, &direction);
     }
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_MATRIX_TRANSLATE = fixedStartX;
-    GXFIFO_MATRIX_TRANSLATE = fixedStartY;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_MATRIX_TRANSLATE = -0x8000;
-    GXFIFO_MATRIX_TRANSLATE = -0x8000;
-    GXFIFO_MATRIX_TRANSLATE = 0;
+    Draw::push();
+    Draw::translate(fixedStartX, fixedStartY, 0);
+    Draw::push();
+    Draw::translate(-0x8000, -0x8000, 0);
     ((SPRSprite*)(&arrowSprites->unknown_0_[0].unrotatedSprite_0_))->DrawAnimatedNoRotation(1);
-    GXFIFO_MATRIX_POP = 1;
-    GXFIFO_MATRIX_PUSH = 0;
+    Draw::pop(1);
+    Draw::push();
     short angle = fix32ReduceAngle0To2Pi(-fix32_Atan2(direction.x, direction.y));
     rotation = RotationMatrixZ(angle);
     func_020c51a4((int)&rotation);
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_TRANSLATE = 0x1000;
-    GXFIFO_MATRIX_PUSH = 0;
+    Draw::push();
+    Draw::translate(0, 0, 0x1000);
+    Draw::push();
     int shaftScale = fix32_Divide(length - 0x5000, 0x8000);
-    GXFIFO_MATRIX_SCALE = 0x800;
-    GXFIFO_MATRIX_SCALE = shaftScale;
-    GXFIFO_MATRIX_SCALE = 0x1000;
+    Draw::scale(0x800, shaftScale, 0x1000);
     ((SPRSprite*)(&arrowSprites->unknown_0_[1].rotatedSprite_0_))->DrawAnimatedWithRotation(1);
-    GXFIFO_MATRIX_POP = 1;
-    GXFIFO_MATRIX_POP = 1;
-    GXFIFO_MATRIX_PUSH = 0;
+    Draw::pop(1);
+    Draw::pop(1);
+    Draw::push();
     int headY = length;
     int headZ = 0x3000;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_TRANSLATE = headY;
-    GXFIFO_MATRIX_TRANSLATE = headZ;
-    GXFIFO_MATRIX_SCALE = 0xc00;
-    GXFIFO_MATRIX_SCALE = -0xc00;
-    GXFIFO_MATRIX_SCALE = 0x1000;
+    Draw::translate(0, headY, headZ);
+    Draw::scale(0xc00, -0xc00, 0x1000);
     ((SPRSprite*)(&arrowSprites->unknown_0_[2].rotatedSprite_0_))->DrawAnimatedWithRotation(1);
-    GXFIFO_MATRIX_POP = 1;
-    GXFIFO_MATRIX_POP = 1;
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_MATRIX_TRANSLATE = -0x4000;
-    GXFIFO_MATRIX_TRANSLATE = -0x4000;
-    GXFIFO_MATRIX_TRANSLATE = 0x2000;
+    Draw::pop(1);
+    Draw::pop(1);
+    Draw::push();
+    Draw::translate(-0x4000, -0x4000, 0x2000);
     ((SPRSprite*)(&arrowSprites->unknown_0_[3].unrotatedSprite_0_))->DrawAnimatedNoRotation(1);
-    GXFIFO_MATRIX_POP = 1;
-    GXFIFO_MATRIX_POP = 1;
+    Draw::pop(1);
+    Draw::pop(1);
 }

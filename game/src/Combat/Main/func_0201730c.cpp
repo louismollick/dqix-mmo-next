@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/Field3b0.h"
 
@@ -6,10 +7,6 @@
 #include "NitroSDK/Graphics3D/RenderConfig.h"
 #include "NitroSDK/Graphics.h"
 #include "Graphics/SPRSprite.h"
-
-
-
-
 
 struct SPRSprite_0201730c;
 struct SPRSprite_0201730c_2;
@@ -105,9 +102,7 @@ extern "C" ARM void func_0201730c(Struct_02016874_3* arg0) {
         var6.unknown_0_.unknown_6_ = 0x1000;
         var6.unknown_0_.unknown_8_ = 0x1000;
         var6.unknown_0_.unknown_a_ = 0x1000;
-        GXFIFO_TEST_BOX = var6.unknown1_0_.unknown_0_;
-        GXFIFO_TEST_BOX = var6.unknown1_0_.unknown_4_;
-        GXFIFO_TEST_BOX = var6.unknown1_0_.unknown_8_;
+        Draw::testBox(var6.unknown1_0_.unknown_0_, var6.unknown1_0_.unknown_4_, var6.unknown1_0_.unknown_8_);
 
         int var7;
         while (func_020c56b0(&var7) != 0) {}

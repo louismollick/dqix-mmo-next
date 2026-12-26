@@ -1,8 +1,6 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "Graphics/SPRSprite.h"
-
-
-
 
 struct GameState;
 struct Struct_ov000_02161e30;
@@ -96,17 +94,15 @@ extern Struct_ov026_021def00 data_ov026_021def00;
 #define IN_RANGE(x) (((x) >= 0 && (x) <= 3) ? 1 : 0)
 
 static inline void inline_ov026_021dddcc() {
-    *(volatile int*)0x04000444 = 0;
+    Draw::push();
 }
 
 static inline void inline_ov026_021dddcc_2(int arg0) {
-    *(volatile int*)0x04000448 = arg0;
+    Draw::pop(arg0);
 }
 
 static inline void inline_ov026_021dddcc_3(int arg0, int arg1, int arg2) {
-    *(volatile int*)0x04000470 = arg0;
-    *(volatile int*)0x04000470 = arg1;
-    *(volatile int*)0x04000470 = arg2;
+    Draw::translate(arg0, arg1, arg2);
 }
 
 // USA: DrawEnemyTargetCursors_ov026_021dddcc
