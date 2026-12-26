@@ -143,9 +143,13 @@ export function modelOf(source: Uint32Array, other: Console): Ghost | undefined 
   let last = 0;
   for (const [from, end] of [...needed].sort(([a], [b]) => a - b)) {
     if (end <= last) continue;
-    const start = Math.max(last, from);
-    textures.push(...select(bindings, start, end));
-    last = end;
+    last = Math.max(last, from);
+    for (const piece of select(bindings, last, end)) {
+      if (piece.start !== last) return;
+      textures.push(piece);
+      last = piece.end;
+    }
+    if (last !== end) return;
   }
   return { drawing, textures };
 }

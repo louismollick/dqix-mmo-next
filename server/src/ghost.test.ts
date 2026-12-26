@@ -212,6 +212,9 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     models++;
   }
   expect(models).toBeGreaterThan(1);
+  other.memory.fill(0, 0x04000244, 0x04000247);
+  expect(other.textures.bindings().some((set) => set.start < PALETTES)).toBe(true);
+  expect(snapshot()).toBeUndefined();
   other.memory.fill(0, 0x04000240, 0x04000247);
   expect(snapshot()).toBeUndefined();
 });
