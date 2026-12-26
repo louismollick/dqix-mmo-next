@@ -29,7 +29,7 @@ extern "C" Object3D* GetHaloObject_ov017_021bdbcc(void* gameResources);
 extern "C" Object3D* GetWingsObject_ov017_021bdbc0(unsigned char* gameResources);
 extern "C" void DrawPartyMemberShadow_ov017_0218dba0(int memberIndex);
 
-extern "C" void BeginHero(Nitro3DRenderContext* body, Model3D* cloth);
+extern "C" void BeginHero();
 extern "C" void EndHero(bool drawn);
 
 // USA: DrawPartyMember_ov017_0218eafc
@@ -75,7 +75,7 @@ extern "C" ARM void DrawPartyMember_ov017_0218eafc(Struct_ov017_0218eafc* gameRe
     }
 
     bool hero = memberIndex == gameState->protagonistObjectIndex_;
-    if (hero) BeginHero(renderContext, firstPartObject ? firstPartObject->pModel_ : NULL);
+    if (hero) BeginHero();
     member->obj3D_.EnableFlag(0x20000);
     Vector3i drawnPosition;
     if (DrawGameObject_02032fdc(member, isClippingApplied, &drawnPosition)) {

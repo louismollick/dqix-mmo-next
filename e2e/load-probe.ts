@@ -17,7 +17,7 @@ const initial = {
 
 type Frame = { hero: string; frame: number };
 
-// Use the successful outer transaction return, including a common timestamp
+// Use the successful transaction return, including a common timestamp
 // for all seats in a Visit. Don't count warmup or the initial drain as a gap.
 export class Commits {
   readonly players = new Map<string, { frame: number; last: number; gaps: number[]; count: number }>();

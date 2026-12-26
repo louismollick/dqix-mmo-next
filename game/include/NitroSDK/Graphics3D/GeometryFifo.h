@@ -125,7 +125,6 @@ enum GXFifoCommand
 
 };
 
-void Nitro3Di_SendRawDataToFifo(const uint32_t* data, unsigned int numBytes);
 
 
 struct Nitro3DRenderContext;

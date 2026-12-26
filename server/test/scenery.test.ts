@@ -8,7 +8,7 @@ import { DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { BUTTONS, Console, loadProgram } from "../src/console.ts";
 import { inlineMesh, inlineScenery, normalizeSetup } from "./scenery.ts";
-import { comparePictures } from "./story.ts";
+import { comparePictures, withoutTrackingReads } from "./story.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
 
@@ -115,16 +115,17 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     const viewers = comparePictures(program);
     const local = new Geometry();
     const original = new Geometry();
-    const digest = (drawing: Uint32Array) => createHash("sha256").update(drawing).digest("hex");
+    const digest = (picture: ReturnType<typeof inlineScenery>) =>
+      createHash("sha256").update(withoutTrackingReads(picture).drawing).digest("hex");
     const kept = new Map<number, Uint8Array>();
     let frame = 0;
-    // From 7be468c7 via normalizeSetup, after checking the original
-    // hashes. The game must no longer send any intermediate terms.
+    // Rechecked the previous four digests on the frozen server, then
+    // removed only complete tracking reads from that same output.
     for (const [tick, boxes, shortCount, expected] of [
-      [0, 26, 79, "346904fa46ac3a6511c8fb338cb1182fd25dfec7d0e4400f6b311424777dd7c3"],
-      [30, 26, 79, "45ab261b20ac2de7d94d3b3629b3e673d7e8d569a7a8e3d9fd826d7f969ce546"],
-      [72, 26, 82, "9fb01b6a58d4edca0ab1d3424275f4ce8e7c67f873707946ae8b60bc1b1079f5"],
-      [210, 29, 22, "f573fa98db012ecf4692a767710c6982df0cb469c64cf5a1feb0db311f483d5a"],
+      [0, 26, 79, "024cd3363dc3e9d14831388471e5b8077d1c3119190f63568e918e0a7eb014ed"],
+      [30, 26, 79, "a45706093bfef37eff7083e0eea5a688f63f6d3ea6673c03f3fd9422501ae2cb"],
+      [72, 26, 82, "52a2ef5f3afa1af1bd8db3347e82555d98e51dec5eac63061a9039e6dca6ec2f"],
+      [210, 29, 22, "496f57352a504cb7195c7223886e948bfc46cbebec1e02208479e33db7775959"],
     ] as const) {
       while (frame < tick) {
         frame++;
@@ -142,7 +143,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       expect(short).toHaveLength(shortCount);
       const full = inlineScenery(picture, kept);
       expect(normalizeSetup(full)).toBe(full);
-      expect(digest(full.drawing)).toBe(expected);
+      expect(digest(full)).toBe(expected);
       const spans = new Map<number, number>();
       for (const at of short) {
         const bytes = lists.get(drawing[at + 1] ?? 0);
@@ -164,9 +165,9 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       const reversed = drawing.slice();
       reversed.set(drawing.subarray(next, next + 3), at);
       reversed.set(drawing.subarray(at, at + 3), next);
-      expect(digest(inlineScenery({ ...picture, drawing: reversed }).drawing)).not.toBe(expected);
+      expect(digest(inlineScenery({ ...picture, drawing: reversed }))).not.toBe(expected);
       const missing = Uint32Array.from([...drawing.subarray(0, at), ...drawing.subarray(at + 3)]);
-      expect(digest(inlineScenery({ ...picture, drawing: missing }).drawing)).not.toBe(expected);
+      expect(digest(inlineScenery({ ...picture, drawing: missing }))).not.toBe(expected);
     }
     expect(viewers.misses).toBe(0);
   },

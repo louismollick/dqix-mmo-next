@@ -1,5 +1,4 @@
 import { latin1 } from "@dqix/rom/rom";
-import type { ArtIndex } from "@dqix/wire/art";
 import { DRAW_FROM_MEMORY, type Movie, type Picture, REGIONS, type Scene } from "@dqix/wire/picture";
 import type { Shown } from "@dqix/wire/stream";
 import type { Console } from "./console.ts";
@@ -74,7 +73,7 @@ function textAt(memory: Uint8Array, at: number, most: number): string {
 }
 
 /** What the encoder compares with what a client has. `frame` counts the game's frames. */
-export function shownBy(game: Console, frame: number, art?: ArtIndex, fields = new FieldModels()): Shown {
+export function shownBy(game: Console, frame: number, fields = new FieldModels()): Shown {
   const { memory, view } = game;
   const at = view.getUint32(game.game.gDrawn.value, true);
   const field = fields.get(game);
@@ -83,7 +82,6 @@ export function shownBy(game: Console, frame: number, art?: ArtIndex, fields = n
   if (hero) scene.hero = [hero.begin, hero.end];
   return {
     frame,
-    ...(hero && art && { pose: () => field.pose(art) }),
     ...(game.video && { video: game.video }),
     guestModels: game.guestModels,
     origins: game.origins.ranges,

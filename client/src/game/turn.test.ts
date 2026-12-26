@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
+import { Rom } from "@dqix/rom/rom";
+import { ArtReader } from "@dqix/wire/art";
 import type { Update } from "@dqix/wire/stream";
 import { FieldTurn } from "./turn.ts";
 
+const art = new ArtReader(new Rom(() => new Uint8Array(512)));
 const identity = [4096, 0, 0, 0, 4096, 0, 0, 0, 4096];
 const right = [0, 0, -4096, 0, 4096, 0, 4096, 0, 0];
 
@@ -31,6 +34,7 @@ function field(facing = identity): Update {
     frame: 1,
     input: 0,
     drawing: Uint32Array.of(17, ...body, 21),
+    heroModel: Uint32Array.from(body),
     lists: new Map(),
     scene: { place: 1, map: "", overlays: [], hero: [1, 1 + body.length] },
     ghosts: [],
@@ -41,8 +45,8 @@ function field(facing = identity): Update {
   };
 }
 
-test("turns body, gear and camera-space bones at the feet while the server catches up", () => {
-  const turn = new FieldTurn();
+test("turns body and gear at the feet before computing the bones while the server catches up", () => {
+  const turn = new FieldTurn(art);
   const idle = field();
   const original = idle.drawing.slice();
   turn.show(idle, 0);
@@ -55,7 +59,7 @@ test("turns body, gear and camera-space bones at the feet while the server catch
   expect([...words.subarray(60, 69)]).toEqual(right);
   expect([...words.subarray(86, 95)]).toEqual(right);
   expect([...words.subarray(69, 72)]).toEqual([2000, 100, -500]);
-  expect([...words.subarray(-4)]).toEqual([2000, 100, -1500, 21]);
+  expect([...words.subarray(-4)]).toEqual([3000, 100, -500, 21]);
   expect(preview.drawing.subarray(0, 60)).toEqual(original.subarray(0, 60));
   expect(idle.drawing).toEqual(original);
   expect(turn.show({ ...field(right), frame: 7, input: 2 }, 220)).toBeUndefined();
@@ -63,7 +67,7 @@ test("turns body, gear and camera-space bones at the feet while the server catch
 });
 
 test("rapid reversals start from the displayed pose and expire on disagreement", () => {
-  const turn = new FieldTurn();
+  const turn = new FieldTurn(art);
   const idle = field();
   turn.show(idle, 0);
   turn.input(16, 1, 0);
@@ -75,7 +79,7 @@ test("rapid reversals start from the displayed pose and expire on disagreement",
 });
 
 test("pure movement only, dropping the preview on menus, transitions and unfamiliar models", () => {
-  const turn = new FieldTurn();
+  const turn = new FieldTurn(art);
   const idle = field();
   turn.show(idle, 0);
   for (const buttons of [0, 128, 48, 192, 16 | 1, 32 | 1024])
@@ -97,7 +101,7 @@ test("pure movement only, dropping the preview on menus, transitions and unfamil
 });
 
 test("an early receipt on a reversal does not uncover the older turn", () => {
-  const turn = new FieldTurn();
+  const turn = new FieldTurn(art);
   const idle = field();
   turn.show(idle, 0);
   turn.input(16, 1, 0);
@@ -111,7 +115,7 @@ test("an early receipt on a reversal does not uncover the older turn", () => {
 });
 
 test("the server chooses the arc on ambiguous half turns", () => {
-  const turn = new FieldTurn();
+  const turn = new FieldTurn(art);
   const north = field([-4096, 0, 0, 0, 4096, 0, 0, 0, -4096]);
   turn.show(north, 0);
   expect(turn.input(128, 1, 1)).toBeUndefined();
@@ -121,7 +125,7 @@ test("the server chooses the arc on ambiguous half turns", () => {
 });
 
 test("camera changes, tilted poses and a rejected turn restore the actual drawing", () => {
-  const turn = new FieldTurn();
+  const turn = new FieldTurn(art);
   const idle = field();
   for (const index of [29, 61]) {
     turn.show(idle, 0);
