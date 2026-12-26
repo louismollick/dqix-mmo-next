@@ -108,7 +108,7 @@ type Exports = {
   gDrawn: WebAssembly.Global<"i32">;
   gDrawnCount: WebAssembly.Global<"i32">;
   gMovie: WebAssembly.Global<"i32">;
-  DisplayPages?(): number;
+  DisplayPages(): number;
   DrawnHero(): number;
   party_field_ready(): number;
   write_portable(): number;
@@ -119,11 +119,11 @@ type Exports = {
   party_ready(joining: number): number;
   party_join(slot: number, mask: number, joining: number): number;
   party_pending(players: number): bigint;
-  party_recap?(advance: number): number;
+  party_recap(advance: number): number;
   party_suspend(pending: number, owner: number): void;
   party_record(): number;
   party_progress(): number;
-  party_progress_current?(): number;
+  party_progress_current(): number;
   party_progress_size(): number;
   party_return(): void;
   run_context(context: number): void;
@@ -229,7 +229,7 @@ export class Halted extends Error {
 export class Console {
   receiveParty?: (to: number) => number;
   readonly memory: Uint8Array;
-  readonly video?: VideoWrites;
+  readonly video: VideoWrites;
   readonly view: DataView;
   readonly #program: Program;
   readonly game: Exports;
@@ -275,7 +275,7 @@ export class Console {
         host_read_rom: (offset: number, to: number, length: number) => {
           this.memory.set(program.rom.read(offset, length), to);
           // ROM reads bypass the compiled memory instructions.
-          if (length && this.video) this.video.pages.fill(1, to >>> 16, ((to + length - 1) >>> 16) + 1);
+          if (length) this.video.pages.fill(1, to >>> 16, ((to + length - 1) >>> 16) + 1);
           this.origins.read(to, length, offset);
         },
         host_unpack: (offset: number, to: number, length: number) => this.origins.read(to, length, 0, offset),
@@ -404,10 +404,8 @@ export class Console {
     });
     this.game = instance.exports as Exports;
     this.memory = new Uint8Array(this.game.memory.buffer);
-    if (this.game.DisplayPages) {
-      const start = this.game.DisplayPages();
-      this.video = { pages: this.memory.subarray(start, start + (this.memory.length >>> 16)) };
-    }
+    const start = this.game.DisplayPages();
+    this.video = { pages: this.memory.subarray(start, start + (this.memory.length >>> 16)) };
     this.view = new DataView(this.game.memory.buffer);
     this.view.setBigUint64(this.game.gInput.value, BigInt(options.bootTime), true);
     this.view.setUint32(this.game.gInput.value + 28, options.language ?? 1, true);
@@ -468,7 +466,7 @@ export class Console {
     const view = new DataView(state.buffer, state.byteOffset, state.byteLength);
     if (Buffer.from(state.subarray(16, 48)).toString("hex") !== this.#program.version)
       throw new Error("a state of another build of the game");
-    if (this.video) delete this.video.reader;
+    delete this.video.reader;
     for (const at of this.#pieces()) this.memory.fill(0, at, at + PIECE);
     const count = view.getUint32(8, true);
     const metadataAt = STATE_HEADER + count * (4 + PIECE);

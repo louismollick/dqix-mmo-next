@@ -44,7 +44,7 @@ type Extras = {
 };
 
 /** A console accumulates writes until a picture is encoded. Only the last
- * reader can rely on a clean page. Older builds have no page table. */
+ * reader can rely on a clean page. Tests can omit tracking to compare all bytes. */
 export type VideoWrites = { pages: Uint8Array; reader?: symbol };
 
 /** What the game shows now. The memory is the game's own, whole. */
