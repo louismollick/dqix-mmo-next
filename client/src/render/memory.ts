@@ -40,6 +40,14 @@ export class Region {
     for (let i = offset >> PIECE; i << PIECE < end; i++) last = Math.max(last, this.changed[i] ?? 0);
     return last;
   }
+
+  // Empty tiles carry no visible ink. They may ride in a merged transfer
+  // between two changed tiles, or be absent altogether on a fresh connection.
+  emptyTile(at: number) {
+    const first = (at & ~31) >> 2;
+    for (let i = first; i < first + 8; i++) if (this.words[i]) return false;
+    return true;
+  }
 }
 
 /** Where each extended palette bank (E to I) starts in `Memory.banks`. */
@@ -100,17 +108,19 @@ export class Memory {
 
   private paint(region: Region, piece: Paint, offset: number) {
     if ("sheet" in piece) {
-      for (let i = -offset & 31; i + 32 <= piece.length; i += 32)
+      for (let i = -offset & 31; i + 32 <= piece.length; i += 32) {
+        if (region.emptyTile(offset + i)) continue;
         region.art.set(offset + i, {
           sheet: piece.sheet,
           offset: piece.offset + i,
           ...(piece.base && { base: piece.base }),
         });
+      }
       return;
     }
     const { writers } = piece;
     if (writers.length === 64 && !(offset & 31)) {
-      region.tiles.set(offset, writers);
+      if (!region.emptyTile(offset)) region.tiles.set(offset, writers);
       return;
     }
     // Clipped uploads can split one tile into several ordered pieces.
@@ -119,6 +129,7 @@ export class Memory {
       const at = (dot >> 6) * 32;
       let tile = region.tiles.get(at);
       if (!tile) {
+        if (region.emptyTile(at)) continue;
         tile = new Uint32Array(64);
         region.tiles.set(at, tile);
       }

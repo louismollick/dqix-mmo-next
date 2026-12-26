@@ -379,7 +379,10 @@ export class Console {
     this.game = instance.exports as Exports;
     this.memory = new Uint8Array(this.game.memory.buffer);
     const start = this.game.DisplayPages();
-    this.video = { pages: this.memory.subarray(start, start + (this.memory.length >>> 16)) };
+    this.video = {
+      repainted: this.origins.repainted,
+      pages: this.memory.subarray(start, start + (this.memory.length >>> 16)),
+    };
     this.view = new DataView(this.game.memory.buffer);
     this.view.setBigUint64(this.game.gInput.value, BigInt(options.bootTime), true);
     this.view.setUint32(this.game.gInput.value + 28, options.language ?? 1, true);

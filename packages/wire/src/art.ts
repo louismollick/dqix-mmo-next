@@ -54,6 +54,52 @@ export type Origin = {
   tile?: Tile & { base?: { archive: number; offset: number } };
 };
 
+/** Only stamps and sheets contribute names to the browser's 2D layers.
+ * Map rows, tints and fills contribute pixels alone. */
+function samePaint(a: Origin, b: Origin) {
+  if (a === b) return true;
+  if (a.map) return !!b.map;
+  if (b.map || a.start !== b.start || a.end !== b.end || a.archive !== b.archive || a.offset !== b.offset)
+    return false;
+  const x = a.tile,
+    y = b.tile;
+  if (x === y) return true;
+  if (
+    !x ||
+    !y ||
+    x.fill !== y.fill ||
+    x.base?.archive !== y.base?.archive ||
+    x.base?.offset !== y.base?.offset ||
+    x.stamps.length !== y.stamps.length
+  )
+    return false;
+  for (let i = 0; i < x.stamps.length; i++) if (x.stamps[i] !== y.stamps[i]) return false;
+  return true;
+}
+
+/** Origin objects are immutable. Recheck only inserted, removed or split
+ * spans, even after a restore or a change of viewer. */
+export function markRepainted(
+  tiles: Set<number>,
+  before: Origin[],
+  after: Origin[],
+  i = 0,
+  end = before.length,
+) {
+  let j = 0;
+  while (i < end || j < after.length) {
+    const a = i < end ? before[i] : undefined,
+      b = after[j];
+    if (a && b && a.start === b.start && samePaint(a, b)) {
+      i++;
+      j++;
+      continue;
+    }
+    const o = !b || (a && a.start <= b.start) ? before[i++] : after[j++];
+    if (o && !o.map) for (let at = o.start & ~31; at < o.end; at += 32) tiles.add(at);
+  }
+}
+
 /** Private source key for a BIOS stream in a file or in a GPC member.
  * Cartridge positions fit in 28 bits and member offsets in 24. */
 export function lzOrigin(archive: number, offset: number) {

@@ -12,7 +12,15 @@
  *            the Extras that changed, as JSON; or nothing
  */
 import type { SoundMessage } from "@dqix/sound/messages";
-import { type ArtIndex, type ArtReader, type Paint, UnclassifiedArt } from "./art.ts";
+import {
+  type ArtIndex,
+  type ArtReader,
+  firstEndingAfter,
+  markRepainted,
+  type Origin,
+  type Paint,
+  UnclassifiedArt,
+} from "./art.ts";
 import { Reader, Writer } from "./bytes.ts";
 import {
   COMMANDS,
@@ -50,7 +58,7 @@ type Extras = {
 
 /** A console accumulates writes until a picture is encoded. Only the last
  * reader can rely on a clean page. Tests can omit tracking to compare all bytes. */
-export type VideoWrites = { pages: Uint8Array; reader?: symbol };
+export type VideoWrites = { pages: Uint8Array; repainted?: Set<number>; reader?: symbol };
 
 /** What the game shows now. The memory is the game's own, whole. */
 export type Shown = {
@@ -114,6 +122,23 @@ export function writeModel(out: Writer, { drawing, textures }: Ghost, old?: Ghos
 // joining, changing visibility, swapping slots or missing a picture.
 export type ModelDeltas = Map<Ghost, Map<Ghost | undefined, Uint8Array>>;
 
+// A sheet can join neighbouring tiles into a printed label. A stamp can
+// change the owner of only a few dots. Compare the source at this tile,
+// independent of how a later upload split the surrounding ranges.
+function paintAt(origins: readonly Origin[], at: number) {
+  let key = "";
+  for (let i = firstEndingAfter(origins, at); ; i++) {
+    const o = origins[i];
+    if (!o || o.start >= at + 32) return key;
+    if (o.map) continue;
+    if (o.tile) {
+      const start = Math.max(at, o.start);
+      const { fill, base, stamps } = o.tile;
+      key += `/${start - at}:${Math.min(at + 32, o.end) - at}:${o.offset + start - o.start}:${fill}:${base?.archive}:${base?.offset}:${stamps}`;
+    } else if (o.start <= at && o.end >= at + 32) return `${o.archive}:${o.offset + at - o.start}`;
+  }
+}
+
 /** The server's side: one for each client. */
 export class Encoder {
   readonly #art: ArtIndex;
@@ -129,6 +154,8 @@ export class Encoder {
 
   readonly #reader = Symbol();
   #video: VideoWrites | undefined;
+  #origins?: Origin[];
+  #retry: number[] = [];
 
   constructor(
     art: ArtIndex,
@@ -167,8 +194,29 @@ export class Encoder {
     // A restore, a menu background, another reader or a failed upload
     // invalidates this shortcut. Compare against our own baseline in full.
     const tracked = video && video === this.#video && video.reader === this.#reader;
+    const dirty = tracked ? video.repainted : undefined;
+    const origins = shown.origins ?? [];
+    const repaint = this.#retry;
+    this.#retry = [];
+    if (!dirty || dirty.size) {
+      const current = origins.slice(
+        firstEndingAfter(origins, 0x06000000),
+        firstEndingAfter(origins, 0x067fffff),
+      );
+      if (this.#origins) {
+        const candidates = dirty ?? new Set<number>();
+        if (!dirty) markRepainted(candidates, this.#origins, current);
+        for (const at of candidates)
+          if (paintAt(this.#origins, at) !== paintAt(current, at)) repaint.push(at);
+        repaint.sort((a, b) => a - b);
+      }
+      this.#origins = current;
+    }
+    let cursor = 0;
     REGIONS.forEach(([address, size], region) => {
-      if (tracked && address >= 0x06000000 && address < 0x07000000) {
+      while ((repaint[cursor] ?? Infinity) < address) cursor++;
+      const named = (repaint[cursor] ?? Infinity) < address + size;
+      if (tracked && !named && address >= 0x06000000 && address < 0x07000000) {
         let page = address >>> 16;
         const stop = (address + size + 65535) >>> 16;
         while (page < stop && video.pages[page] === 0) page++;
@@ -199,6 +247,9 @@ export class Encoder {
             if (end - from > PIECE) {
               for (let i = from; i < end; i += PIECE) write(i, Math.min(i + PIECE, end));
             } else {
+              // Its name was not sent either. Retry even if the pixels
+              // return to their old values before the next picture.
+              if (address >= 0x06000000 && address < 0x06800000) this.#retry.push(address + from * 4);
               if (!missed) this.onMissingArt();
               missed = true;
             }
@@ -207,12 +258,18 @@ export class Encoder {
         } else out.data(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
         sent.set(chunk, from);
       };
-      for (let from = next(now, sent, 0); from < now.length; ) {
+      const changed = (at: number) => {
+        if (!named) return next(now, sent, at);
+        while ((repaint[cursor] ?? Infinity) < address + at * 4) cursor++;
+        const limit = Math.min(now.length, ((repaint[cursor] ?? Infinity) - address) / 4);
+        return next(now, sent, at, limit);
+      };
+      for (let from = changed(0); from < now.length; ) {
         let end = Math.min(from + PIECE, now.length);
-        let to = next(now, sent, end);
+        let to = changed(end);
         while (to < now.length && to - end <= PIECE) {
           end = Math.min(to + PIECE, now.length);
-          to = next(now, sent, end);
+          to = changed(end);
         }
         write(from, end);
         from = to;
@@ -230,6 +287,7 @@ export class Encoder {
     if (video) {
       video.reader = this.#reader;
       video.pages.fill(0);
+      video.repainted?.clear();
     }
     if (drawingNumber === this.#drawingNumber) out.number(0);
     else {
@@ -456,21 +514,21 @@ export class Decoder {
 }
 
 /** The first piece from `at` on that is different, or the end. */
-function next(now: Uint32Array, sent: Uint32Array, at: number): number {
+function next(now: Uint32Array, sent: Uint32Array, at: number, limit = now.length): number {
   let i = at;
   // Skip large unchanged spans of video memory with a native byte comparison.
   // Stop on the first changed block and locate the first changed word as usual.
   const block = 4096;
-  if (typeof Buffer !== "undefined" && now.length - i >= block && now[i] === sent[i]) {
-    while (i + block <= now.length) {
+  if (typeof Buffer !== "undefined" && limit - i >= block && now[i] === sent[i]) {
+    while (i + block <= limit) {
       const current = new Uint8Array(now.buffer, now.byteOffset + 4 * i, 4 * block);
       const previous = new Uint8Array(sent.buffer, sent.byteOffset + 4 * i, 4 * block);
       if (Buffer.compare(current, previous)) break;
       i += block;
     }
   }
-  while (i < now.length && now[i] === sent[i]) i++;
-  return i < now.length ? Math.max(at, i - (i % PIECE)) : now.length;
+  while (i < limit && now[i] === sent[i]) i++;
+  return i < limit ? Math.max(at, i - (i % PIECE)) : limit;
 }
 
 // Two 3D pictures after another have nearly the same commands. The changes from one to the next are words:

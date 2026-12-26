@@ -50,6 +50,59 @@ export function withoutTrackingReads(picture: ReferencePicture): ReferencePictur
   };
 }
 
+function changedRuns(
+  rows: Update["memory"],
+  base: number,
+  now: Uint8Array<ArrayBuffer>,
+  previous: Uint8Array,
+) {
+  let start = -1,
+    end = -1;
+  const emit = () => {
+    if (start >= 0) rows.push({ address: base + start, data: now.subarray(start, end) });
+  };
+  const a = new Uint32Array(now.buffer, now.byteOffset, now.length / 4),
+    b = new Uint32Array(previous.buffer, previous.byteOffset, previous.length / 4);
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === b[i]) continue;
+    const at = (i * 4) & ~31;
+    if (start < 0 || at > end + 32) {
+      emit();
+      start = at;
+    }
+    end = at + 32;
+    i |= 7;
+  }
+  emit();
+}
+
+// A new letter can own exactly the old dots. The original hashes record
+// pixel changes only. Reconstruct their runs from the decoded bytes,
+// including the unchanged tile between two adjacent runs.
+function pixelChanges() {
+  const tiles = new Map<number, Uint8Array>();
+  return (memory: Update["memory"]) => {
+    const rows: Update["memory"] = [];
+    for (const row of memory) {
+      const { address, data } = row;
+      if (address < 0x06000000 || address >= 0x06800000) {
+        rows.push(row);
+        continue;
+      }
+      const page = address & ~0xfffff;
+      let previous = tiles.get(page);
+      if (!previous) {
+        previous = new Uint8Array(0x80000);
+        tiles.set(page, previous);
+      }
+      const saved = previous.subarray(address - page, address - page + data.length);
+      changedRuns(rows, address, data, saved);
+      saved.set(data);
+    }
+    return rows;
+  };
+}
+
 // The golden hashes include every transfer, even to a bank that no
 // material currently uses. Expand the named sources, then reproduce the
 // original 32-byte runs, coalescing runs one piece apart.
@@ -82,24 +135,7 @@ function bankChanges(program: Program) {
       now.set(bytes.subarray(ref.offset, ref.offset + ref.end - ref.start), ref.start);
     }
     const rows = memory.filter((m) => m.address < base);
-    let start = -1,
-      end = -1;
-    const emit = () => {
-      if (start >= 0) rows.push({ address: base + start, data: now.subarray(start, end) });
-    };
-    const a = new Uint32Array(now.buffer),
-      b = new Uint32Array(previous.buffer);
-    for (let i = 0; i < a.length; i++) {
-      if (a[i] === b[i]) continue;
-      const at = (i * 4) & ~31;
-      if (start < 0 || at > end + 32) {
-        emit();
-        start = at;
-      }
-      end = at + 32;
-      i |= 7;
-    }
-    emit();
+    changedRuns(rows, base, now, previous);
     previous.set(now);
     rows.push(...memory.filter((m) => m.address >= base + previous.length));
     return rows;
@@ -165,6 +201,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   match(digest(save));
   const viewers = comparePictures(program);
   const kept = new Map<number, Uint8Array>();
+  const pixels = pixelChanges();
   const start = c.state();
   function tick(input: Input) {
     frame++;
@@ -176,7 +213,8 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
     const hash = createHash("sha256")
       .update(JSON.stringify([legacy.scene, legacy.movie, legacy.sound]))
       .update(legacy.drawing);
-    for (const { address, data } of legacy.memory) hash.update(`m${address}:${data.length}:`).update(data);
+    for (const { address, data } of pixels(legacy.memory))
+      hash.update(`m${address}:${data.length}:`).update(data);
     for (const [address, data] of legacy.lists) hash.update(`l${address}:${data.length}:`).update(data);
     hash
       .update(c.memory.subarray(state + 0x5cb0, state + 0x5cc0))
