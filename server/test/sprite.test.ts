@@ -101,3 +101,23 @@ test.skipIf(!debug)("sprite placements preserve piece order and every saved matr
   // From the original register writes, including the second Y rotation.
   expect(hash.digest("hex")).toBe("04b2ab8e8a2f32107dbbdd927a76f91c2afffacfa5d6d8a67e92b94265b2f405");
 });
+
+test.skipIf(!debug)("touch arrows distinguish a held tap from an eight-pixel drag", () => {
+  if (!program) throw Error("Missing debug program");
+  const c = new Console(program, { bootTime });
+  const chip = c.game as typeof c.game & {
+    IsTouchDragged_020968d0(arrow: number, distance: number): number;
+  };
+  const arrow = 0x02300000,
+    distance = arrow + 0x240;
+  c.view.setInt32(distance, -1, true);
+  c.memory.set([255, 31, 247, 31, 0], arrow + 0x220);
+  expect(chip.IsTouchDragged_020968d0(arrow, distance)).toBe(0);
+  expect(c.view.getInt32(distance, true)).toBe(-1);
+  c.memory[arrow + 0x224] = 1;
+  expect(chip.IsTouchDragged_020968d0(arrow, distance)).toBe(1);
+  expect(c.view.getInt32(distance, true)).toBe(8 * 4096);
+  c.memory[arrow + 0x222] = 248;
+  expect(chip.IsTouchDragged_020968d0(arrow, distance)).toBe(0);
+  expect(c.view.getInt32(distance, true)).toBe(7 * 4096);
+});
