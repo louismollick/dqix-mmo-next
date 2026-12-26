@@ -10,17 +10,6 @@ Nitro3DRenderCommandHandler* g_nitro3DActiveRenderCommandHandler;
 Nitro3DSkinningEquationBuffer g_nitro3DSkinningEquationBuffer;
 static Nitro3DRenderContext* pending;
 
-// The game stores function indices in its own RAM. Keep the fourteen
-// retired command slots reserved so subsequent function pointers do not
-// change when the browser takes over drawing. None can be called.
-template<int N> static void RetiredCommand() { __builtin_trap(); }
-__attribute__((used)) static void (*const reservedCommands[])() = {
-    RetiredCommand<0>, RetiredCommand<1>, RetiredCommand<2>, RetiredCommand<3>,
-    RetiredCommand<4>, RetiredCommand<5>, RetiredCommand<6>, RetiredCommand<7>,
-    RetiredCommand<8>, RetiredCommand<9>, RetiredCommand<10>, RetiredCommand<11>,
-    RetiredCommand<12>, RetiredCommand<13>
-};
-
 // Tracking hooks and attached objects read joint matrices during gameplay.
 // Use the game's own scales, bind transforms and animation blending.
 static void EvaluateJoint(Nitro3DRenderCommandHandler* handler)

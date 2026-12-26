@@ -13,6 +13,7 @@ const localTables: [string, string, number, number, number][] = [
 ];
 
 const direct: [string, number, number[]][] = [
+  ["g_nitro3DLoadMaterialTextureMatrixProcs", 0x020f1cf8, [0x020ba11c, 0x020ba5ac, 0x020bac74, 0x020bb29c]],
   ["s_materialBindProcs", 0x020f1d18, [0x020b45e0]],
   ["s_meshDrawProcs", 0x020f1d28, [0x020b4b18]],
   ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce0, [0x020b99b0, 0x020b9a6c, 0x020ba264]],

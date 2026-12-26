@@ -102,10 +102,3 @@ void Nitro3Di_BoneMatrixScaleCalculationProcType2(BoneMatrixRenderData* renderDa
         }
     }
 }
-
-// Original function pointers in game memory retain their table indices.
-// Texture matrices are now evaluated exclusively by the browser.
-void Nitro3Di_MaterialTextureMatrixLoadProcType0(MaterialRenderData*) { __builtin_trap(); }
-void Nitro3Di_MaterialTextureMatrixLoadProcType1(MaterialRenderData*) { __builtin_trap(); }
-void Nitro3Di_MaterialTextureMatrixLoadProcType2(MaterialRenderData*) { __builtin_trap(); }
-void Nitro3Di_MaterialTextureMatrixLoadProcType3(MaterialRenderData*) { __builtin_trap(); }
