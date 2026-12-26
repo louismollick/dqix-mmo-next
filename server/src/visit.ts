@@ -51,7 +51,7 @@ export class Visit {
     }
     this.seats.set(slot, guest);
     this.room = crypto.randomUUID();
-    this.host.db.transaction(() => this.save(starting))();
+    this.host.db.transaction(() => this.save(slot))();
     return slot;
   }
 
@@ -62,6 +62,7 @@ export class Visit {
     this.seats.delete(slot);
     this.room = crypto.randomUUID();
     this.host.db.transaction(() => {
+      this.host.db.query("DELETE FROM seats WHERE hero=?").run(guest.hero);
       this.save();
       guest.checkpoint();
     })();
@@ -120,31 +121,30 @@ export class Visit {
       throw new Error("stale Visit");
   }
 
-  private save(starting = false) {
+  private save(joining?: number) {
     const { db, hero } = this.host;
-    const snapshot = this.party.checkpoint();
-    if (!starting) {
-      this.#checkRevision();
-      db.query("DELETE FROM visits WHERE host=?").run(hero);
-    }
-    // SQLite can otherwise reuse the just-deleted rowid. Read its full
-    // 64 bits as text so the revision survives a round trip through JS.
+    const { records, lastGuest } = this.party.linkState();
+    const starting = joining && this.seats.size === 2;
+    // Rotate the revision without deleting seats. A guest's home stays
+    // unchanged until departure and can be much larger than a frame delta.
     const row = db
-      .query<{ revision: string }, [string, Uint8Array, number]>(
-        "INSERT INTO visits(rowid,host,records,departing) VALUES (random(),?,?,?) RETURNING CAST(rowid AS TEXT) AS revision",
+      .query<{ revision: string }, [Uint8Array, number, string, ...string[]]>(
+        (starting
+          ? "INSERT INTO visits(rowid,records,departing,host) VALUES(random(),?,?,?)"
+          : "UPDATE visits SET rowid=random(),records=?,departing=? WHERE host=? AND rowid=?") +
+          " RETURNING CAST(rowid AS TEXT) AS revision",
       )
-      .get(hero, snapshot.records, snapshot.lastGuest);
-    if (!row) throw new Error("Missing Visit revision");
+      .get(records, lastGuest, hero, ...(starting ? [] : [this.#revision]));
+    if (!row) throw new Error("stale Visit");
     this.#revision = row.revision;
-    const seat = db.query("INSERT INTO seats VALUES (?,?,?,?)");
-    seat.run(hero, hero, 0, null);
-    this.host.checkpoint(snapshot.host, hero);
-    for (const { slot, state, home } of snapshot.guests) {
-      const guest = this.seats.get(slot);
+    if (joining) {
+      const guest = this.seats.get(joining);
       if (!guest) throw new Error("Missing guest");
-      seat.run(guest.hero, hero, slot, Bun.zstdCompressSync(home, { level: 1 }));
-      guest.checkpoint(state, hero);
+      const seat = db.query("INSERT INTO seats VALUES (?,?,?,?)");
+      if (starting) seat.run(hero, hero, 0, null);
+      seat.run(guest.hero, hero, joining, Bun.zstdCompressSync(this.party.home(guest.console), { level: 1 }));
     }
+    for (const game of this.seats.values()) game.checkpoint(undefined, hero);
   }
 
   static async open(db: Database, program: Program, host: string) {

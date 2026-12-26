@@ -28,16 +28,25 @@ export class Party {
     return this.#players;
   }
 
+  linkState() {
+    return { records: this.#records.slice(), lastGuest: this.#lastGuest };
+  }
+
+  home(guest: Console) {
+    const home = this.#home.get(guest);
+    if (!home) throw new Error("Missing guest home");
+    return home.slice();
+  }
+
   /** Capture the whole Visit between frames, including a host still ending the session. */
   checkpoint(): PartyCheckpoint {
     const host = this.#players.get(0);
     if (!host) throw new Error("party has ended");
     const guests: PartyCheckpoint["guests"] = [];
     for (const [slot, player] of this.#players) {
-      const home = this.#home.get(player);
-      if (home) guests.push({ slot, state: player.state(), home: home.slice() });
+      if (slot) guests.push({ slot, state: player.state(), home: this.home(player) });
     }
-    return { host: host.state(), guests, records: this.#records.slice(), lastGuest: this.#lastGuest };
+    return { host: host.state(), guests, ...this.linkState() };
   }
 
   static restore(program: Program, checkpoint: PartyCheckpoint) {
