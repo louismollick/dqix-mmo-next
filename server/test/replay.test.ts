@@ -53,8 +53,7 @@ const crossBuild = resolve(DQIX_BUILD ?? normal) === normal && existsSync(join(c
 
 const place = (c: Console) => c.view.getUint16(0x020fb3f0, true);
 
-// Start at power-on, without Game.open's automatic title controls. Consume
-// exactly one movie row per tick, including the first frame after a restore.
+// Start at power-on, without Game.open's automatic title controls.
 async function firstField(program: Program, path: string) {
   const options = { bootTime, language: 1 } as const;
   const c = new Console(program, options);
@@ -66,10 +65,13 @@ async function firstField(program: Program, path: string) {
     const row = await movie.next();
     if (row.done) throw new Error(`Movie ended after frame ${frame}`);
     frame++;
-    c.frame(row.value);
+    return tick(row.value);
+  }
+  function tick(input: Input) {
+    c.frame(input);
     const map = place(c);
     if (map && map !== maps.at(-1)) maps.push(map);
-    return row.value;
+    return input;
   }
   try {
     let created = false;
@@ -85,16 +87,31 @@ async function firstField(program: Program, path: string) {
     expect(Buffer.compare(c.state(), repeat.state())).toBe(0);
     expect(c.portable(null) === undefined).toBe(true);
 
+    // Match the timer seed recorded in DeSmuME at the start of this battle.
+    const word = (at: number) => c.view.getUint32(at, true);
+    const manager = word(word(0x020f33d8) + 0x3718);
+    const scene = word(manager + 0x6ac);
+    c.view.setUint32(word(manager + 0x6b0), 87779082, true);
+    c.view.setUint32(scene + 0x6e40, 87779082, true);
     const replay = c.copy();
     const idle = c.copy();
     let after = false;
+    let rewardTicks = 0;
     for (let i = 1; i <= 2400; i++) {
-      replay.frame(await next());
+      // The DS camera reads leftover stack words for displacement. Zeroing
+      // them in DeSmuME reproduces our later results prompt and extra drop.
+      // Pause the movie for that prompt and the two extra confirmations.
+      const status = word(word(0x0210781c) + 0x9a0);
+      if (frame === 11840 && status !== 3) replay.frame(tick({ buttons: 0 }));
+      else if (frame === 12055 && word(scene + 0xeac) === 13) {
+        replay.frame(tick({ buttons: rewardTicks++ % 8 < 3 ? BUTTONS.a : 0 }));
+      } else replay.frame(await next());
       idle.frame({ buttons: 0 });
       after ||= opening(c) === "after";
       if (i % 120 === 0)
         expect(Buffer.compare(c.state(), replay.state()), `Replay at frame ${frame}`).toBe(0);
     }
+    expect(rewardTicks).toBeGreaterThan(0);
     expect(after).toBe(true);
     expect(readVitals(idle, true)?.battle).toBe(true);
     expect(Buffer.compare(c.state(), idle.state())).not.toBe(0);
