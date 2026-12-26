@@ -11,10 +11,9 @@ struct ItemTable_0201099c_10;
 struct ItemData_0201099c_9 {
     char unknown_0_[8];
     unsigned int category_8_0_ : 4;
-    char unknown_9_[0x18 - 0xc];
-    short unknown_16_;
 };
 
+extern "C" int GetItemDataId_020de56c(void* itemData);
 extern "C" struct ItemData_0201099c_9* FindItemData_020dedd0(struct ItemTable_0201099c_10* itemTable, int itemId);
 extern "C" void* GetParty_02010828(GameState* gameState);
 extern "C" void InitItemTable_020de824(void* itemTable);
@@ -42,9 +41,9 @@ extern "C" ARM int func_ov003_02175cb0(char* arg0, int arg1) {
     *(void**)(var1 + 0x2c) = arg0 + Enum_ov003_02175cb0_2164;
     int var2 = var0->category_8_0_ <= 7;
     if (var2) {
-        AddItemToEquipmentBag_0207d134(var1, var0->unknown_16_, *(signed char*)(arg0 + Enum_ov003_02175cb0_4156));
+        AddItemToEquipmentBag_0207d134(var1, GetItemDataId_020de56c(var0), *(signed char*)(arg0 + Enum_ov003_02175cb0_4156));
     } else {
-        AddItemToBagThenHeldItems_0207cf30(var1, var0->unknown_16_, *(unsigned char*)(arg0 + Enum_ov003_02175cb0_4156), arg1);
+        AddItemToBagThenHeldItems_0207cf30(var1, GetItemDataId_020de56c(var0), *(unsigned char*)(arg0 + Enum_ov003_02175cb0_4156), arg1);
     }
     DestroyItemContext_0207cc0c(var1);
     return 0;

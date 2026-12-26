@@ -185,6 +185,31 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
         if (!row?.[2]) throw Error(route);
         const [, place, , fighting, , , , progress, x, y, z, , , gold] = row;
         const resources = word(state);
+        if (route === "menu" && (i === 409 || i === 509)) {
+          // The cartridge shows the equipped weapon and its attack in both cursor modes.
+          const menu = word(word(resources + 0x3708) + 0x1c);
+          const ui = word(menu);
+          const panel = ui + 0x1244;
+          const layout = panel + 0xcc;
+          const game = c.game as typeof c.game & {
+            GetItemDataId_020de56c(item: number): number;
+            FindLayoutGroup_ov023_021db4e4(layout: number, id: number): number;
+            FindLayoutGroupFirstElement_ov023_021e2418(layout: number, id: number): number;
+          };
+          expect(c.memory[ui + 0x3db8]).toBe(i === 409 ? 0 : 3);
+          expect(c.memory[ui + 0x3dbb]).toBe(0);
+          expect(game.GetItemDataId_020de56c(word(panel + 0x4c))).toBe(c.view.getInt16(ui + 0x2d90, true));
+          for (const id of [0x2d, 0x2e]) {
+            const group = game.FindLayoutGroup_ov023_021db4e4(layout, id);
+            expect(group).toBeTruthy();
+            expect(c.view.getUint8(group + 0x16) & 1).toBe(id === 0x2d ? 1 : 0);
+          }
+          const attack = game.FindLayoutGroupFirstElement_ov023_021e2418(
+            layout,
+            c.view.getInt16(0x021fd5f6, true),
+          );
+          expect(word(attack + 0xc)).toBe(16);
+        }
         const task = word(resources + 0x3734);
         const manager = word(resources + 0x3718);
         const event = task && c.memory[task + 3] ? c.view.getUint16(task + 8, true) : 0;
