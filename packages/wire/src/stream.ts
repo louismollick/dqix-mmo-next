@@ -203,7 +203,6 @@ export class Encoder {
   #extras = "";
   #movie = "";
 
-  #misses = 0;
   readonly #reader = Symbol();
   #video: VideoWrites | undefined;
 
@@ -243,7 +242,7 @@ export class Encoder {
     const video = "video" in shown ? shown.video : undefined;
     // A restore, a menu background, another reader or a failed upload
     // invalidates this shortcut. Compare against our own baseline in full.
-    const tracked = video && video === this.#video && video.reader === this.#reader && !this.#misses;
+    const tracked = video && video === this.#video && video.reader === this.#reader;
     REGIONS.forEach(([address, size], region) => {
       if (tracked && address >= 0x06000000 && address < 0x07000000) {
         let page = address >>> 16;
@@ -259,13 +258,7 @@ export class Encoder {
         size / 4,
       );
       const sent = this.#sent[region] as Uint32Array;
-      for (let from = next(now, sent, 0); from < now.length; ) {
-        let end = Math.min(from + PIECE, now.length);
-        let to = next(now, sent, end);
-        while (to < now.length && to - end <= PIECE) {
-          end = Math.min(to + PIECE, now.length);
-          to = next(now, sent, end);
-        }
+      const write = (from: number, end: number) => {
         const start = out.length;
         out.number(region + 1);
         out.number(from);
@@ -275,28 +268,39 @@ export class Encoder {
           try {
             this.#art.upload(out, chunk, address + from * 4, shown.origins ?? []);
           } catch (error) {
-            // A transient upload can be overwritten next tick. Keep the last
-            // verified pixels on both ends and retry from the unchanged delta.
-            if (!(error instanceof UnclassifiedArt) || !this.onMissingArt || this.#misses >= 2) throw error;
+            if (!(error instanceof UnclassifiedArt) || !this.onMissingArt) throw error;
             out.cut(start);
-            if (!missed) this.onMissingArt();
-            missed = true;
-            from = to;
-            continue;
+            // A merged run may span several unrelated tiles. Keep just the
+            // unverified tiles at their previous values on both ends.
+            if (end - from > PIECE) {
+              for (let i = from; i < end; i += PIECE) write(i, Math.min(i + PIECE, end));
+            } else {
+              if (!missed) this.onMissingArt();
+              missed = true;
+            }
+            return;
           }
         } else out.data(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-        sent.set(now.subarray(from, end), from);
+        sent.set(chunk, from);
+      };
+      for (let from = next(now, sent, 0); from < now.length; ) {
+        let end = Math.min(from + PIECE, now.length);
+        let to = next(now, sent, end);
+        while (to < now.length && to - end <= PIECE) {
+          end = Math.min(to + PIECE, now.length);
+          to = next(now, sent, end);
+        }
+        write(from, end);
         from = to;
       }
     });
     out.number(0);
 
-    this.#video = video;
+    this.#video = missed ? undefined : video;
     if (video) {
       video.reader = this.#reader;
       video.pages.fill(0);
     }
-    this.#misses = missed ? this.#misses + 1 : 0;
     if (drawingNumber === this.#drawingNumber) out.number(0);
     else {
       this.#drawingNumber = drawingNumber;

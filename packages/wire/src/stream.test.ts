@@ -381,3 +381,40 @@ test("NPC pieces mirror inside the whole frame and preserve the next operation",
     expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
   }
 });
+
+test("an unknown tile holds only that tile through repeated frames and catches up when named", () => {
+  const rom = new Rom(() => new Uint8Array(512));
+  const memory = REGIONS.map(([, size]) => new Uint8Array(size));
+  const picture: Picture = {
+    memory,
+    drawing: new Uint32Array(),
+    lists: new Map(),
+    scene: { place: 1, map: "", overlays: [] },
+    movie: null,
+  };
+  const address = 0x06000000;
+  const tiles = memory[REGIONS.findIndex(([start]) => start === address)];
+  if (!tiles) throw Error("No background");
+  let missed = 0;
+  const encoder = new Encoder(new ArtIndex(rom), () => missed++);
+  const decoder = new Decoder(new ArtReader(rom));
+  const shown = new Uint8Array(96);
+  const draw = () => {
+    for (const change of decoder.decode(encoder.background(picture)).memory)
+      shown.set(change.data, change.address - address);
+  };
+  tiles.fill(1, 0, 96);
+  draw();
+  tiles[35] = 77;
+  for (let i = 2; i < 7; i++) {
+    tiles.fill(i, 0, 32);
+    tiles.fill(i + 1, 64, 96);
+    draw();
+    expect([shown[0], shown[35], shown[64]]).toEqual([i, 1, i + 1]);
+  }
+  expect(missed).toBe(5);
+  tiles.fill(9, 32, 64);
+  draw();
+  expect(shown).toEqual(tiles.slice(0, 96));
+  expect(missed).toBe(5);
+});
