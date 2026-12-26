@@ -1,6 +1,7 @@
 import { type Rom, view } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
 import { MODEL_CONFIG } from "./commands.ts";
+import { get, joint, jointClip, Pose, ROTATION, SCALE, TRANSLATION } from "./model/joints.ts";
 
 /** One or two authoritative animation clocks, in 1/4096 frames. */
 export type PoseState = readonly [
@@ -15,146 +16,7 @@ export type PoseState = readonly [
 function check(ok: unknown, what: string): asserts ok {
   if (!ok) throw new Error(`Unsupported field animation: ${what}`);
 }
-function get<T>(a: ArrayLike<T>, i: number): T {
-  const value = a[i];
-  if (value === undefined) throw new Error("Missing field animation value");
-  return value;
-}
 const identity = [4096, 0, 0, 0, 4096, 0, 0, 0, 4096];
-const zero = [0, 0, 0];
-function normalize(a: number[]) {
-  const sum = a.reduce((s, x) => s + x * x, 0);
-  check(sum > 0, "zero axis");
-  // The half-unit step matters even when every input is an integer.
-  const scale = (2048 * Math.floor(2 * Math.sqrt(sum))) / sum;
-  return a.map((x) => Math.round(x * scale));
-}
-function cross(a: number[], b: number[], round = false) {
-  return [0, 1, 2].map((i) => {
-    const j = (i + 1) % 3,
-      k = (i + 2) % 3;
-    return Math.floor((get(a, j) * get(b, k) - get(a, k) * get(b, j)) / 4096 + (round ? 0.5 : 0));
-  });
-}
-function blend(a: number[], b: number[], weight: number) {
-  return a.map((v, i) => Math.floor((v * (4096 - weight)) / 4096) + Math.floor((get(b, i) * weight) / 4096));
-}
-function mixRotation(a: number[] | undefined, b: number[] | undefined, weight: number) {
-  if (!a && !b) return;
-  const v = blend(a ?? identity, b ?? identity, weight);
-  const x = normalize(v.slice(0, 3));
-  const z = normalize(cross(v.slice(0, 3), v.slice(3, 6), true));
-  return [...x, ...cross(z, x, true), ...z];
-}
-
-/** The uniform, unscaled 14-joint clips used by the field Hero. */
-function clip(data: Uint8Array) {
-  const d = view(data),
-    u = (i: number) => d.getUint16(i, true),
-    h = (i: number) => d.getInt16(i, true),
-    w = (i: number) => d.getInt32(i, true);
-  const count = u(4),
-    piv = w(12),
-    full = w(16);
-  check(
-    w(0) === 0x4341004a &&
-      u(6) === 14 &&
-      w(8) === 3 &&
-      count > 0 &&
-      count <= 256 &&
-      piv >= 48 &&
-      piv <= full &&
-      full <= data.length,
-    "clip",
-  );
-  function rotation(index: number) {
-    if (index & 32768) {
-      const off = piv + (index & 32767) * 6;
-      const flag = u(off),
-        a = h(off + 2),
-        b = h(off + 4);
-      check(off + 6 <= full, "pivot index");
-      if (flag === 36) return [a, 0, b, 0, 4096, 0, -b, 0, a];
-      check(flag === 0 || flag === 32, "pivot");
-      return [4096, 0, 0, 0, a, b, 0, flag === 32 ? -b : b, a];
-    }
-    // Five signed 13-bit components. The remaining low bits hold the sixth.
-    const at = full + index * 10;
-    const a = h(at),
-      b = h(at + 2),
-      c = h(at + 4),
-      e = h(at + 6),
-      f = h(at + 8);
-    const last = ((f & 1) << 12) | ((a & 7) << 9) | ((b & 7) << 6) | ((c & 7) << 3) | (e & 7);
-    const x = [a >> 3, b >> 3, c >> 3],
-      y = [e >> 3, f >> 3, (last << 19) >> 19];
-    return [...x, ...y, ...cross(x, y)];
-  }
-  function axis(flag: number, read: () => number) {
-    if (flag) {
-      const value = read();
-      return () => value;
-    }
-    const format = read(),
-      start = read();
-    check(format === count * 65536 || format === count * 65536 + 0x20000000, "translation spacing");
-    const sample = (j: number) => (format & 0x20000000 ? h(start + j * 2) : w(start + j * 4));
-    return (t: number) => {
-      const i = t >> 12,
-        left = sample(i);
-      return left + Math.floor(((sample((i + 1) % count) - left) * (t & 4095)) / 4096);
-    };
-  }
-  function turns(flag: number, read: () => number) {
-    if (flag & 64) return;
-    if (flag & 256) {
-      const r = rotation(read());
-      return () => r;
-    }
-    check(read() === count * 65536, "rotation spacing");
-    const start = read();
-    const keys = Array.from({ length: count }, (_, i) => rotation(u(start + 2 * i)));
-    return (t: number) => {
-      const i = t >> 12,
-        j = (i + 1) % count,
-        f = t & 4095,
-        a = get(keys, i);
-      // Exact keys keep both stored rows. Only a sampled pivot needs
-      // its third row normalized. Constant pivots stay untouched.
-      if (!f) return u(start + 2 * i) & 0x8000 ? [...a.slice(0, 6), ...normalize(a.slice(6))] : a;
-      const b = get(keys, j);
-      const v = a.map((x, k) => x + Math.floor(((get(b, k) - x) * f) / 4096));
-      const x = normalize(v.slice(0, 3)),
-        y = normalize(v.slice(3, 6));
-      const pivots = u(start + 2 * i) & u(start + 2 * j) & 0x8000;
-      return [...x, ...y, ...(pivots ? normalize(v.slice(6, 9)) : cross(x, y))];
-    };
-  }
-  const tracks = Array.from({ length: 14 }, (_, i) => {
-    let at = u(20 + i * 2);
-    check(at >= 48 && at + 4 <= piv, "track offset");
-    const read = () => {
-      const v = w(at);
-      at += 4;
-      return v;
-    };
-    const tag = read(),
-      flag = tag & 0xffffff;
-    check(
-      tag >>> 24 === i && [0x3b7b, 0x3b28, 0x3a00, 0x3a3a, 0x3b38, 0x3a38, 0x3b78].includes(flag),
-      "track",
-    );
-    const position = flag & 2 ? undefined : [8, 16, 32].map((bit) => axis(flag & bit, read));
-    const turn = turns(flag, read);
-    check(at <= piv, "track bounds");
-    return (t: number) => ({ r: turn?.(t), p: position?.map((f) => f(t)) });
-  });
-  return (t: number) => {
-    check(Number.isInteger(t) && t >= 0 && t < count * 4096, "time");
-    return tracks.map((f) => f(t));
-  };
-}
-
 /** Only hierarchy and envelope commands matter for the animated matrices. */
 function skeleton(data: Uint8Array) {
   const d = view(data),
@@ -228,7 +90,7 @@ const clipArchive = "data/pack_lv5/chara_mp.gp2";
 
 export class PlayerModel {
   readonly #files = new Map<number, ReturnType<typeof unfold>>();
-  readonly #clips = new Map<string, ReturnType<typeof clip>>();
+  readonly #clips = new Map<string, ReturnType<typeof jointClip>>();
   readonly #models = new Map<string, ReturnType<typeof skeleton>>();
   constructor(private readonly rom: Rom) {}
 
@@ -268,7 +130,7 @@ export class PlayerModel {
     return this.#read(id, modelArchive, skeleton, this.#models);
   }
   #clip(id: string) {
-    return this.#read(id, clipArchive, clip, this.#clips);
+    return this.#read(id, clipArchive, jointClip, this.#clips);
   }
 
   checkGarment(id: string, cloth: string) {
@@ -283,16 +145,26 @@ export class PlayerModel {
   pose([id, clipId, t, second, u, weight]: PoseState, cloth: string) {
     this.checkGarment(id, cloth);
     check(Number.isInteger(weight) && weight >= 0 && weight < 4096 && (second || (!weight && !u)), "weight");
-    const first = this.#clip(clipId)(t),
-      other = second ? this.#clip(second)(u) : undefined;
+    const layer = (id: string, time: number, weight: number) => {
+      const clip = this.#clip(id);
+      check(
+        clip.tracks.length === 14 && Number.isInteger(time) && time >= 0 && time < clip.frames * 4096,
+        "clip",
+      );
+      return { clip, time, weight };
+    };
+    const layers = [layer(clipId, t, 4096 - weight)];
+    if (second) layers.push(layer(second, u, weight));
+    const pose = new Pose(),
+      base = joint();
     const parts: number[][] = [];
-    first.forEach((a, i) => {
-      const b = other && get(other, i);
-      const r = b ? mixRotation(a.r, weight ? b.r : undefined, weight) : a.r;
-      const p = b && (a.p || (weight && b.p)) ? blend(a.p ?? zero, b.p ?? zero, weight) : a.p;
-      check(i < 2 ? !r && !p : i === 3 ? !p : !!p, "bone layout");
-      if (r || p) parts.push([...(r ?? []), ...(p ?? [])]);
-    });
+    for (let i = 0; i < 14; i++) {
+      const { channels, values } = pose.evaluate(i, base, layers);
+      const r = channels & ROTATION,
+        p = channels & TRANSLATION;
+      check(!(channels & SCALE) && (i < 2 ? !r && !p : i === 3 ? !p : !!p), "bone layout");
+      if (r || p) parts.push(Array.from(values.subarray(r ? 0 : 9, p ? 12 : 9)));
+    }
     return parts;
   }
 
