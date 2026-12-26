@@ -1,11 +1,12 @@
 #!/bin/bash
-# [--local|--large] solo|crowd|split|party|field PLAYERS DURATION [--ticks] [--mixed] [--plain] [--validate]
+# [--local|--large] [--disk] solo|crowd|split|party|field PLAYERS DURATION [--ticks] [--mixed] [--plain] [--validate]
 # split needs t0.sav and 0.sav on different encounter-free maps.
 # --ticks interprets the duration as exact ticks per player (7200 includes two
 # periodic checkpoints). --local is an uncapped smoke test, not a capacity run.
 # Add --validate to a fixed crowd/split run to decode two viewers per map
 # through the same inputs, then hide, reconnect and reveal one. No timing claims.
 # --large keeps one CPU but gives the container 6 GiB including temporary files.
+# --disk keeps the disposable database on the host filesystem instead of tmpfs.
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
@@ -16,6 +17,8 @@ case ${1:-} in
   --local) local_run=true; shift ;;
   --large) memory=6144; shift ;;
 esac
+disk=false
+if [[ ${1:-} == --disk ]]; then disk=true; shift; fi
 stage=$(mktemp -d "${TMPDIR:-/tmp}/dqix-load.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 stage=$(cd "$stage" && pwd -P)
@@ -99,8 +102,10 @@ if $local_run; then
   exit
 fi
 # A hundred distinct snapshots plus saves, WAL and checkpoint writes can fill 256 MiB.
+storage=(--tmpfs /tmp:rw,noexec,nosuid,size=512m -e DQIX_LOAD_STORAGE=tmpfs)
+if $disk; then storage=(-v "$stage/tmp:/tmp:rw" -e DQIX_LOAD_STORAGE=host); fi
 docker run --rm --cpus=1 --memory="${memory}m" --memory-swap="${memory}m" --network=none --read-only \
-  --tmpfs /tmp:rw,noexec,nosuid,size=512m --cap-drop=ALL --security-opt=no-new-privileges \
+  "${storage[@]}" --cap-drop=ALL --security-opt=no-new-privileges \
   --pids-limit=100 --user "$(id -u):$(id -g)" -v "$stage:/app:ro" -w /app \
   -e DQIX_LOAD_MIB="$memory" -e DQIX_ROM=/app/fixtures/game.nds -e DQIX_PARTY_SAVES=/app/fixtures \
   oven/bun:1.4.5-slim bun e2e/load.ts "$@"

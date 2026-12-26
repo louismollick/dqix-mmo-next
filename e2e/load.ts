@@ -35,7 +35,7 @@ if (
   new Set(flags).size !== flags.length
 )
   throw Error(
-    "scripts/bench-load.sh [--local|--large] solo|crowd|split|party|field 1-100 duration [--ticks] [--mixed] [--plain] [--validate] (even for split, multiples of 4 for party)",
+    "scripts/bench-load.sh [--local|--large] [--disk] solo|crowd|split|party|field 1-100 duration [--ticks] [--mixed] [--plain] [--validate] (even for split, multiples of 4 for party)",
   );
 const groupSize = mode === "split" ? players / 2 : players;
 const town = mode === "crowd" || mode === "split";
@@ -400,6 +400,7 @@ async function measure({ host, origin, port }: URL) {
     JSON.stringify({
       mode,
       local: process.env.DQIX_LOAD_LOCAL === "1",
+      storage: process.env.DQIX_LOAD_STORAGE ?? "host",
       memoryLimitMiB: Number(process.env.DQIX_LOAD_MIB) || null,
       players,
       mixed,
