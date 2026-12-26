@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import { treasureTables } from "@dqix/rom/treasure";
 import { FRAME_MS, STALE_CLIENT } from "@dqix/wire/messages";
 import { Encoder, type ModelDeltas } from "@dqix/wire/stream";
@@ -314,6 +315,24 @@ export function start(
       },
     },
   });
+  // Sync committed pages off the frame loop. Under continuous writes the
+  // worker can keep copying pages without ever catching the last commit.
+  // Let the writer finish and recycle the WAL at about 32 MiB (4 KiB pages).
+  const { db } = accounts;
+  const wal =
+    db.filename && db.filename !== ":memory:"
+      ? new Worker(new URL("./wal.ts", import.meta.url), { workerData: db.filename })
+      : undefined;
+  const stoppedWal =
+    wal &&
+    new Promise<void>((resolve) => {
+      db.exec("PRAGMA wal_autocheckpoint=8192");
+      wal.on("error", console.error);
+      wal.once("exit", () => {
+        db.exec("PRAGMA wal_autocheckpoint=1000");
+        resolve();
+      });
+    });
   let next = performance.now();
   let timer: ReturnType<typeof setTimeout>;
   let refresh = 0;
@@ -457,6 +476,8 @@ export function start(
     async stop() {
       clearTimeout(timer);
       await server.stop(true);
+      wal?.postMessage("stop");
+      await stoppedWal;
     },
   };
 }

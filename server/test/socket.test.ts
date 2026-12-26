@@ -126,3 +126,34 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
   },
   20000,
 );
+
+test.skipIf(!DQIX_ROM)(
+  "the server drains a small WAL during play and releases the database on stop",
+  async () => {
+    const site = mkdtempSync(join(tmpdir(), "wal-"));
+    const path = join(site, "play.sqlite");
+    mkdirSync(join(site, "assets"));
+    const db = openDatabase(path);
+    const accounts = new Accounts(db);
+    const threshold = () =>
+      db.query<{ wal_autocheckpoint: number }, []>("PRAGMA wal_autocheckpoint").get()?.wal_autocheckpoint;
+    const original = threshold();
+    try {
+      const server = start(loadProgram(DQIX_ROM), accounts, { port: 0, site });
+      try {
+        expect(threshold()).toBeGreaterThan(0);
+        const { id } = accounts.provision();
+        // With the writer still open, a single account is below the automatic
+        // threshold. Only the worker should copy it into the main file.
+        for (let i = 0; i < 100 && !readFileSync(path).includes(id); i++) await Bun.sleep(50);
+        expect(readFileSync(path).includes(id)).toBe(true);
+      } finally {
+        await server.stop();
+      }
+      expect(threshold()).toBe(original);
+    } finally {
+      db.close();
+      rmSync(site, { recursive: true, force: true });
+    }
+  },
+);

@@ -131,7 +131,14 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       expect(b.game.console.portable(b.save)).toBeUndefined();
       expect(ac.remove(b.id, guest)).toBe(0);
       await expect(Game.open(db, p, guest, b.save)).rejects.toThrow("Visit");
+      // Force a periodic checkpoint with no guest input. Neither the host
+      // nor the guest may lose its seat while the Visit revision changes.
+      db.exec(
+        "CREATE TEMP TRIGGER keep_seats BEFORE DELETE ON seats BEGIN SELECT RAISE(ABORT,'seat removed'); END",
+      );
+      Object.defineProperty(a.game, "phase", { value: a.game.frame + 20 });
       for (let i = 0; i < 38; i++) visit.advance([]);
+      expect(db.query("SELECT count(*) AS n FROM games WHERE frame-checkpoint=18").get()).toEqual({ n: 2 });
       const initial = () =>
         Array.from(visit.seats, ([slot, player]) => ({
           slot,
@@ -226,7 +233,8 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       for (let i = 0; i < 700 && !group.canSuspend([0]); i++) confirmGuest(i);
       expect(group.canSuspend([0])).toBe(true);
       const resume = () => Visit.open(db, p, host.game.hero);
-      db.exec("CREATE TEMP TRIGGER fail BEFORE INSERT ON seats BEGIN SELECT RAISE(ABORT,'disk error'); END");
+      db.exec(`CREATE TEMP TRIGGER fail BEFORE UPDATE OF checkpoint ON games WHEN OLD.hero='${guest.game.hero}'
+        BEGIN SELECT RAISE(ABORT,'disk error'); END`);
       expect(() => group.suspend([0])).toThrow("disk error");
       db.exec("DROP TRIGGER fail");
       group = await resume();
