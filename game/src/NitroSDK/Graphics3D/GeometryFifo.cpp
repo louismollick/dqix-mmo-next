@@ -10,16 +10,6 @@ extern "C"
     void func_020c51dc();
 }
 
-// All writes complete synchronously. Retain the game's inline path for
-// short non-map lists, which can include matrix changes the game reads.
-void Nitro3Di_SendRawDataToFifo(const uint32_t* data, unsigned int numBytes)
-{
-    if (numBytes < 256 || data_020f2270 == -1)
-        SubmitDrawList(data, numBytes);
-    else
-        DrawFromMemory(data, numBytes);
-}
-
 bool Nitro3D_GetBonePosDirMatrices(Nitro3DRenderContext *context,
     Matrix4x3* outPos, Matrix3x3* outDir, unsigned int boneIndex)
 {
@@ -30,10 +20,8 @@ bool Nitro3D_GetBonePosDirMatrices(Nitro3DRenderContext *context,
     unsigned int stackPos = ((unsigned int)boneMatrix->flags & 0xf800) >> 11;
     if (stackPos != 31)
     {
-#ifdef MODEL_ONLY
         extern void EvaluateBones(Nitro3DRenderContext*);
         EvaluateBones(context);
-#endif
         uint32_t arg = stackPos;
         SubmitModelCommand(GXFifoCommand_GetMatrix, &arg);
         if (outPos != NULL || outDir != NULL)

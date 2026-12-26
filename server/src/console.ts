@@ -106,7 +106,6 @@ type Exports = {
   gMovie: WebAssembly.Global<"i32">;
   DisplayPages?(): number;
   DrawnHero(): number;
-  DrawnHeroState?(): number;
   party_field_ready(): number;
   write_portable(): number;
   inn_book(): number;
@@ -255,8 +254,6 @@ export class Console {
     const instance = new WebAssembly.Instance(program.code, {
       env: {
         host_model: this.models.begin.bind(this.models),
-        host_model_end: this.models.end.bind(this.models),
-        host_track: this.models.track.bind(this.models),
         host_switch: (from: number, to: number, isNew: number) =>
           this.#leave({ slot: this.#slotOf(to), isNew: isNew !== 0 }, from),
         host_frame: () => this.#leave("frame"),

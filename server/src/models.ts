@@ -2,20 +2,8 @@ import { firstEndingAfter } from "@dqix/wire/art";
 import { MODEL, type ModelResource, readModel } from "@dqix/wire/model";
 import type { Console, Program } from "./console.ts";
 
-export type Capture = (
-  record: Uint32Array,
-  state: Int32Array,
-  words: Uint32Array,
-  resources: Map<number, ModelResource>,
-) => void;
-
 export class Models {
-  capture?: Capture;
   sources = new Map<number, number[]>();
-  #at = 0;
-  #state = new Int32Array(1093);
-  #reads: number[] = [];
-
   constructor(
     readonly c: Console,
     readonly program: Program,
@@ -28,13 +16,11 @@ export class Models {
     mesh: number,
     bind: number,
     config: number,
-    state: number,
     axis: number,
     refresh: number,
     dma: number,
     at: number,
     left: number,
-    includeResources: number,
   ) {
     const { view } = this.c;
     const word = (p: number) => view.getUint32(p, true);
@@ -97,18 +83,14 @@ export class Models {
     if (record.length > left) throw Error("Full drawing");
     const out = new Uint32Array(this.c.memory.buffer, at, left);
     out.set(record);
-    if (includeResources) {
-      let i = record.length;
-      for (const [handle, ref] of this.resources(out.subarray(0, i))) {
-        out.set([handle, ref.file, ref.member, ref.part, ref.offset, ref.length, ref.changes.length], i);
-        i += 7;
-        out.set(ref.changes, i);
-        i += ref.changes.length;
-      }
-      out[0] = MODEL | ((i - 1) << 8);
+    let i = record.length;
+    for (const [handle, ref] of this.resources(out.subarray(0, i))) {
+      out.set([handle, ref.file, ref.member, ref.part, ref.offset, ref.length, ref.changes.length], i);
+      i += 7;
+      out.set(ref.changes, i);
+      i += ref.changes.length;
     }
-    this.#at = at;
-    if (this.capture) this.#state.set(new Int32Array(this.c.memory.buffer, state, 1093));
+    out[0] = MODEL | ((i - 1) << 8);
   }
 
   resources(raw: Uint32Array) {
@@ -151,31 +133,5 @@ export class Models {
       if (clip.texture) add(clip.texture, view.getUint32(clip.texture + 20, true));
     }
     return resources;
-  }
-
-  track(end: number, count: number) {
-    this.#reads.push(end - count * 32, end);
-  }
-
-  end(start: number, count: number) {
-    const reads = this.#reads;
-    this.#reads = [];
-    if (!this.capture) return;
-    const { memory } = this.c;
-    const raw = new Uint32Array(memory.buffer, this.#at, (start - this.#at) / 4);
-    const resources = this.resources(raw);
-    const words = new Uint32Array(memory.buffer, start, count);
-    // Each tracking-only read saves and immediately restores the projection.
-    let normalized = words;
-    if (reads.length) {
-      normalized = words.slice();
-      for (let j = reads.length - 2; j >= 0; j -= 2) {
-        const a = ((reads[j] ?? 0) - start) / 4,
-          b = ((reads[j + 1] ?? 0) - start) / 4;
-        normalized.copyWithin(a, b);
-        normalized = normalized.subarray(0, normalized.length - (b - a));
-      }
-    }
-    this.capture(raw, this.#state, normalized, resources);
   }
 }

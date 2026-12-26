@@ -16,40 +16,15 @@ extern "C" { DrawList* gDrawing = &gDrawLists[0]; DrawList* gDrawn = &gDrawLists
 struct HeroSpan
 {
     unsigned int begin, end;
-    const Nitro3DModel *body, *cloth;
-    const void *clip, *second;
-    int time, otherTime, weight;
-    unsigned int transformCount, transforms[32];
 };
 static HeroSpan heroSpans[2];
 static HeroSpan* hero;
-// Points into the current frame only. Every exported Hero is self-contained.
 static const unsigned* lighting;
-static const Nitro3DRenderContext* bodyContext;
 
-extern "C" void BeginHero(Nitro3DRenderContext* body, Model3D* cloth)
+extern "C" void BeginHero()
 {
     hero = &heroSpans[gDrawing - gDrawLists];
     *hero = {gDrawing->length};
-    bodyContext = body;
-    hero->cloth = cloth ? cloth->renderContext_.model : nullptr;
-}
-
-// Object3D::Draw applies animations just before submitting its transform.
-// Reading the tracks at BeginHero would capture the previous clock.
-static void captureMotion()
-{
-    const auto* first = bodyContext->jointAnimations;
-    if (!first || (first->pNext && first->pNext->pNext)) return;
-    hero->body = bodyContext->model;
-    hero->clip = first->pRawData;
-    hero->time = first->time;
-    if (const auto* second = first->pNext)
-    {
-        hero->second = second->pRawData;
-        hero->otherTime = second->time;
-        hero->weight = second->weight;
-    }
 }
 
 extern "C" void EndHero(bool drawn)
@@ -59,7 +34,6 @@ extern "C" void EndHero(bool drawn)
 }
 
 extern "C" const HeroSpan* DrawnHero() { return &heroSpans[gDrawn - gDrawLists]; }
-extern "C" const HeroSpan* DrawnHeroState() { return DrawnHero(); }
 
 /** Parameter count, or -1 for an unknown command. */
 static int wordsOf(int command)
@@ -241,20 +215,6 @@ extern "C" void runMatrixCommand(int command, const int* words)
 extern "C" void func_020ca568(const void*, void*);
 extern "C" void func_020ca528(const void*, void*);
 
-// A skinning term only reads a saved bone. The projection is identity for
-// this calculation and SubmitSkin replaces both live matrices before use.
-extern "C" void ResolveBone(unsigned slot, const Nitro3DInvBindMatrix* bind, Nitro3DSSkinningInvBindMatrix* result)
-{
-    Matrix position = geometry.savedPosition[slot & 31];
-    Matrix direction = geometry.savedDirection[slot & 31];
-    multiply(position, matrixOf(0x19, bind->mat4x3.entries));
-    multiply(direction, matrixOf(0x1a, bind->mat3x3.entries));
-    func_020ca568(&position, &result->mat4x4);
-    int normal[9];
-    for (int i = 0; i < 9; ++i) normal[i] = direction.m[i + i / 3];
-    func_020ca528(normal, &result->mat3x3);
-}
-
 extern "C" int func_020c54fc(void* destination)
 {
     Matrix clip = clipMatrix();
@@ -272,40 +232,24 @@ extern "C" int func_020c552c(void* destination)
 
 // ---- what the game writes
 
-#ifdef MODEL_ONLY
-extern bool evaluatingBones;
-#endif
 static void write(unsigned int word)
 {
-#ifdef MODEL_ONLY
-    if (evaluatingBones) return;
-#endif
     if (gDrawing->length == sizeof gDrawing->words / 4) host_halt(5);
     gDrawing->words[gDrawing->length++] = word;
 }
 
 static void copyWords(const void* src, unsigned int count)
 {
-#ifdef MODEL_ONLY
-    if (evaluatingBones) return;
-#endif
     if (gDrawing->length + count > sizeof gDrawing->words / 4) host_halt(5);
     __builtin_memcpy(gDrawing->words + gDrawing->length, src, count * 4);
     gDrawing->length += count;
 }
 
-// Keep the field Hero's joint offsets for matching against the local ROM.
-// All models update the same live matrices, whether or not a pose is captured.
-static void transform(unsigned int op, const int* data, bool capture = false)
+static void transform(unsigned int op, const int* data)
 {
     const int count = wordsOf(op);
     if (count < 0) host_halt(6);
     write(op | count << 8);
-    if (capture)
-    {
-        if (hero->transformCount < 32) hero->transforms[hero->transformCount] = gDrawing->length - hero->begin;
-        hero->transformCount++;
-    }
     if (count) copyWords(data, count);
     if (op < 0x20) runMatrixCommand(op, data);
 }
@@ -327,29 +271,6 @@ void SubmitModelCommand(unsigned command, const void* parameters)
     }
 }
 
-// Short lists embedded in a model can change matrices. Each group starts
-// with up to four packed operations followed by their parameters in order.
-extern "C" void SubmitDrawList(const unsigned* data, unsigned bytes)
-{
-    if (bytes & 3) host_halt(6);
-    unsigned left = bytes / 4;
-    while (left)
-    {
-        unsigned commands = *data++;
-        --left;
-        for (; commands; commands >>= 8)
-        {
-            const unsigned op = commands & 255;
-            if (!op) continue;
-            const unsigned count = wordsOf(op);
-            if (count > left) host_halt(6);
-            SubmitModelCommand(op, data);
-            data += count;
-            left -= count;
-        }
-    }
-}
-
 // The projection stack has one slot. Both position reads and billboards
 // used to push, load identity, read the clip matrix, pop and select mode 2.
 static void saveProjection()
@@ -359,51 +280,16 @@ static void saveProjection()
     geometry.mode = 2;
 }
 
-extern "C" void ReadModelView(Matrix4x4* view, unsigned nextMode)
-{
-    saveProjection();
-    geometry.mode = nextMode;
-    const unsigned commands[] = {0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, nextMode};
-    copyWords(commands, 8);
-    __builtin_memcpy(view, &geometry.position, sizeof(*view));
-}
-
 void Nitro3D_GetCurrentPosDirMatrices(Matrix4x3* position, Matrix3x3* direction)
 {
-    Matrix4x4 view;
-    ReadModelView(&view, 2);
-    if (position) Mat4x4_ConvertTo4x3(&view, position);
+    saveProjection();
+    if (position) Mat4x4_ConvertTo4x3((const Matrix4x4*)&geometry.position, position);
     if (direction) func_020c552c(direction);
-}
-
-static bool heroModel(const Nitro3DModel* model)
-{
-    return hero && geometry.mode == 2 && (model == hero->body || model == hero->cloth);
-}
-
-extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position, unsigned slot)
-{
-    // ResolveBone only reads saved bones. The temporary projection is
-    // unobservable except for its saved slot and the browser command order.
-    geometry.savedProjection = geometry.projection;
-    geometry.mode = 2;
-    const unsigned begin[] = {0x110, 0, 0x113, 1, 0x15, 0x110, 2};
-    copyWords(begin, 7);
-    const bool capture = heroModel(model);
-    transform(0x17, normal, capture);
-    write(0x110);
-    write(1);
-    geometry.mode = 1;
-    transform(0x17, position, capture);
-    const unsigned end[] = {0x110, 0, 0x114, 1, 0x110, 2};
-    copyWords(end, 6);
-    geometry.mode = 2;
-    transform(0x13, (const int*)&slot);
 }
 
 // Child bones can compensate for the parent's scale. The model format
 // specifies whether to scale the translation or submit it independently.
-extern "C" void SubmitJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint, unsigned mode)
+extern "C" void ApplyJoint(const BoneMatrixRenderData* joint, unsigned mode)
 {
     const unsigned flags = joint->flags;
     const bool rotate = !(flags & 2);
@@ -411,27 +297,26 @@ extern "C" void SubmitJoint(const Nitro3DModel* model, const BoneMatrixRenderDat
     const bool compensate = mode == 2 && !(flags & 0x18);
     if (compensate)
     {
-        transform(0x1b, joint->scale_v2.array);
+        runMatrixCommand(0x1b, joint->scale_v2.array);
         if (translate)
         {
             int offset[3];
             const int* xyz = (const int*)&joint->translate;
             for (int i = 0; i < 3; i++) offset[i] = ((long long)xyz[i] * joint->scale_v1.array[i]) >> 12;
-            transform(0x1c, offset);
+            runMatrixCommand(0x1c, offset);
             translate = false;
         }
     }
     else if (mode == 1 && (flags & 0x28) == 0x20)
     {
-        if (translate) transform(0x1c, (const int*)&joint->translate);
-        transform(0x1b, joint->scale_v1.array);
+        if (translate) runMatrixCommand(0x1c, (const int*)&joint->translate);
+        runMatrixCommand(0x1b, joint->scale_v1.array);
         translate = false;
     }
-    const bool capture = (flags & 0x19) == 0x19 && heroModel(model);
-    if (rotate) transform(translate ? 0x19 : 0x1a, joint->rotationMatrix.entries, capture);
-    else if (translate) transform(0x1c, (const int*)&joint->translate, capture);
-    if (compensate) transform(0x1b, joint->scale_v1.array);
-    if (!(flags & 1)) transform(0x1b, joint->scale_v0.array);
+    if (rotate) runMatrixCommand(translate ? 0x19 : 0x1a, joint->rotationMatrix.entries);
+    else if (translate) runMatrixCommand(0x1c, (const int*)&joint->translate);
+    if (compensate) runMatrixCommand(0x1b, joint->scale_v1.array);
+    if (!(flags & 1)) runMatrixCommand(0x1b, joint->scale_v0.array);
 }
 
 // A material or effect may change any active register between two models.
@@ -451,7 +336,6 @@ static bool sameSetup(const Nitro3DRenderConfig* config)
 // Group parameters in chunks of at most 32 for sparse drawing deltas.
 extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
 {
-    if (hero && hero->begin == gDrawing->length) captureMotion();
     if (sameSetup(config)) write(0xfe);
     else
     {
@@ -498,41 +382,6 @@ int Model3D::TestVisible()
     // Only the saved slot and the empty primitive affect later draws.
     write(0xf7);
     return geometry.visible ? 2 : 0;
-}
-
-// These five material commands have no matrix or visibility side effects.
-// Record them directly, in the same order as the packed FIFO submission.
-void DrawMaterial(unsigned int diffuse, unsigned int specular, unsigned int polygon,
-    unsigned int texture, unsigned int palette)
-{
-    const unsigned int words[] = { 0x130, diffuse, 0x131, specular, 0x129, polygon, 0x12a, texture, 0x12b, palette };
-    copyWords(words, 10);
-}
-
-// The browser builds the texture matrix. Omitted animation components
-// can contain stale data from a previous material, so send only active values.
-extern "C" void SubmitTextureTransform(const MaterialRenderData* material, unsigned type)
-{
-    const unsigned flags = material->flags & 15;
-    write(0x9f8);
-    write(type << 4 | flags);
-    write(material->materialWidth | (unsigned)material->materialHeight << 16);
-    write(material->materialScaleX);
-    write(material->materialScaleY);
-    write(flags & 1 ? 4096 : material->extensionScaleX);
-    write(flags & 1 ? 4096 : material->extensionScaleY);
-    write(type == 1 || (flags & 2) ? 4096 << 16 :
-        (unsigned short)material->rotationSine | (unsigned)material->rotationCosine << 16);
-    write(flags & 4 ? 0 : material->translateX);
-    write(flags & 4 ? 0 : material->translateY);
-    geometry.mode = 2;
-}
-
-/** A list of commands that is drawn as it is: the client has it from the ROM. */
-void DrawFromMemory(const void* list, unsigned int length)
-{
-    const unsigned int words[] = { DRAW_FROM_MEMORY | 2 << 8, (unsigned int)list, length };
-    copyWords(words, 3);
 }
 
 // Leave the three saved slots exactly as a message draw would. A later
@@ -856,99 +705,33 @@ extern "C" void DrawFadeQuad_ov023_021dacd4(void*, int colour, int alpha)
     drawFade(MenuFade, colour, alpha);
 }
 
-// A free billboard faces the camera directly. Scenery keeps its upright
-// axis, shared across every billboard until the game requests a new one.
-extern char gOffsetBoneName_020ee9b8[];
+// The first upright billboard sets the shared axis for later models.
 extern int data_020ef0e8;
 static Vector3fix upright = {0, 4096, 0};
 
-static void billboard(Nitro3DRenderCommandHandler* handler, bool free)
+extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler*)
 {
-    handler->flags |= 0x40; // skip the SDK's default billboard
-    if (handler->flags & 0x100) return;
     saveProjection();
-    Matrix4x4 view;
-    __builtin_memcpy(&view, &geometry.position, sizeof(view));
-    Vector3fix origin = view.rows[3].xyz;
-    Vector3fix basis;
-    if (free)
+    auto* y = (Vector3fix*)&geometry.position.m[4];
+    if (y->y || y->z)
     {
-        basis = {Vector3fix_Length(&view.rows[0].xyz), Vector3fix_Length(&view.rows[1].xyz),
-                 Vector3fix_Length(&view.rows[2].xyz)};
-        auto& bones = handler->context->model->boneList;
-        int index = Nitro3D_GetNameListIndex(&bones, gOffsetBoneName_020ee9b8);
-        if (index >= 0 && fix32abs(origin.z) >= 4)
-        {
-            const auto* bone = bones.GetEntryFromu32Offset<Nitro3DBoneMatrix>(index);
-            const auto* offset = (const Nitro3DBoneMatrix::Translation*)(bone + 1);
-            int depth = (bone->flags & 1) ? 0 : FIX32_MULTIPLY(basis.z, offset->z);
-            int slope = fix32_Divide(origin.x, origin.z);
-            origin.x += FIX32_MULTIPLY(depth, slope);
-        }
+        Vector3fix_Normalize(y, &upright);
+        data_020ef0e8 = 0;
     }
-    else
-    {
-        if (data_020ef0e8 && (view.rows[1].y || view.rows[1].z))
-        {
-            Vector3fix_Normalize(&view.rows[1].xyz, &upright);
-            data_020ef0e8 = 0;
-        }
-        basis = upright;
-    }
-    write(0xfa | 7 << 8);
-    write(free);
-    copyWords(&basis, 3);
-    copyWords(&origin, 3);
-    // Keep the resulting matrix for future game-side reads.
-    Matrix m = IDENTITY;
-    if (free)
-    {
-        m.m[0] = basis.x;
-        m.m[5] = basis.y;
-        m.m[10] = basis.z;
-    }
-    else
-    {
-        m.m[4] = basis.x;
-        m.m[5] = m.m[10] = basis.y;
-        m.m[6] = basis.z;
-        m.m[9] = -basis.z;
-    }
-    __builtin_memcpy(m.m + 12, &origin, sizeof(origin));
-    load(m);
 }
 
-extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler* handler) { billboard(handler, false); }
-extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler* handler) { billboard(handler, true); }
+// The free billboard hook identifies the mode. Its transform runs in the browser.
+extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler*) {}
 
-#if defined(DUAL) || defined(MODEL_ONLY)
 extern int data_020f2270;
-extern "C" __attribute__((import_module("env"), import_name("host_track"))) void host_track(unsigned, unsigned);
-unsigned DrawingLength() { return gDrawing->length; }
-void TrackReads(unsigned bone, unsigned count)
-{
-    if (count) host_track((unsigned)(gDrawing->words + gDrawing->length), count);
-}
-extern "C" __attribute__((import_module("env"), import_name("host_model"))) void host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
-    const Nitro3DRenderConfig*, const void*, const Vector3fix*, int, int, unsigned*, unsigned, bool);
-extern "C" __attribute__((import_module("env"), import_name("host_model_end"))) void host_model_end(const unsigned*, unsigned);
-extern "C" unsigned BeginModel(Nitro3DModel* model, Nitro3DRenderContext* context, int material, int mesh, int bind)
+extern "C" __attribute__((import_module("env"), import_name("host_model")))
+void host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
+    const Nitro3DRenderConfig*, const Vector3fix*, int, int, unsigned*, unsigned);
+
+extern "C" void BeginModel(Nitro3DModel* model, Nitro3DRenderContext* context, int material, int mesh, int bind)
 {
     auto* out = gDrawing->words + gDrawing->length;
-#ifdef DUAL
-    const bool resources = false;
-#else
-    const bool resources = true;
-#endif
-    host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &geometry, &upright,
-        data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length, resources);
+    host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &upright,
+        data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length);
     gDrawing->length += 1 + (*out >> 8);
-    return gDrawing->length;
 }
-
-extern "C" void EndModel(unsigned start)
-{
-    host_model_end(gDrawing->words + start, gDrawing->length - start);
-    write(0xf2);
-}
-#endif

@@ -33,7 +33,6 @@ if (!existsSync(join(LLVM, "wasm-ld")))
  * DQIX_BUILD=game/build/checked.
  */
 const CHECKED = process.argv.includes("--checked");
-const MODEL_FLAGS = process.argv.includes("--dual") ? ["-DDUAL"] : ["-DMODEL_ONLY"];
 /** Debug: readable stacks, and every function exported. */
 const DEBUG = process.argv.includes("--debug");
 const OUT = join(GAME, CHECKED ? "build/checked" : "build");
@@ -125,7 +124,6 @@ async function compile(): Promise<Map<string, string>> {
   const common = hash(
     LLVM,
     FLAGS.join(" "),
-    ...MODEL_FLAGS,
     text("tools/shifts.ts"),
     text("host/compat.h"),
     ...filesUnder("include", /\.h$/).map(text),
@@ -147,7 +145,7 @@ async function compile(): Promise<Map<string, string>> {
       const std = s.endsWith(".c") ? "-std=gnu99" : "-std=gnu++11";
       const clang = join(LLVM, "clang");
       const unoptimized = ["-Xclang", "-disable-llvm-passes", "-emit-llvm", "-S", "-o", "-"];
-      let r = await run(clang, [...FLAGS, ...MODEL_FLAGS, std, join(GAME, s), ...unoptimized]);
+      let r = await run(clang, [...FLAGS, std, join(GAME, s), ...unoptimized]);
       if (r.ok) r = await run(clang, [...IR_FLAGS, "-", "-o", `${o}.tmp`], armShifts(r.out));
       if (r.ok) renameSync(`${o}.tmp`, o);
       else {
@@ -379,7 +377,6 @@ function link(objects: Map<string, string>, config: ModuleConfig[]) {
       "--export=gDrawn",
       "--export=gDrawnCount",
       "--export=DrawnHero",
-      "--export=DrawnHeroState",
       "--export=gMovie",
       "--export=DisplayPages",
       "--export=write_portable",

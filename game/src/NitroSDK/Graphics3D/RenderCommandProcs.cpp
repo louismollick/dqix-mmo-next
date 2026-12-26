@@ -103,40 +103,9 @@ void Nitro3Di_BoneMatrixScaleCalculationProcType2(BoneMatrixRenderData* renderDa
     }
 }
 
-extern "C" void SubmitTextureTransform(const MaterialRenderData* material, unsigned type);
-
-static void SubmitRotatableTexture(MaterialRenderData* material, unsigned type)
-{
-    // A later read can still see the last aspect ratio.
-    if (!(material->flags & 2))
-        fix32_QueueComputeQuotient(material->materialWidth << 12, material->materialHeight << 12);
-    SubmitTextureTransform(material, type);
-}
-
-void Nitro3Di_MaterialTextureMatrixLoadProcType0(MaterialRenderData* material)
-{
-    SubmitRotatableTexture(material, 0);
-}
-
-void Nitro3Di_MaterialTextureMatrixLoadProcType1(MaterialRenderData* material)
-{
-    SubmitTextureTransform(material, 1);
-}
-
-void Nitro3Di_MaterialTextureMatrixLoadProcType2(MaterialRenderData* material)
-{
-    SubmitRotatableTexture(material, 2);
-}
-
-void Nitro3Di_MaterialTextureMatrixLoadProcType3(MaterialRenderData* material)
-{
-    // This convention also fills absent components in the bound material.
-    if (material->flags & 1) material->extensionScaleX = material->extensionScaleY = 4096;
-    if (material->flags & 2)
-    {
-        material->rotationCosine = 4096;
-        material->rotationSine = 0;
-    }
-    if (material->flags & 4) material->translateX = material->translateY = 0;
-    SubmitRotatableTexture(material, 3);
-}
+// Original function pointers in game memory retain their table indices.
+// Texture matrices are now evaluated exclusively by the browser.
+void Nitro3Di_MaterialTextureMatrixLoadProcType0(MaterialRenderData*) { __builtin_trap(); }
+void Nitro3Di_MaterialTextureMatrixLoadProcType1(MaterialRenderData*) { __builtin_trap(); }
+void Nitro3Di_MaterialTextureMatrixLoadProcType2(MaterialRenderData*) { __builtin_trap(); }
+void Nitro3Di_MaterialTextureMatrixLoadProcType3(MaterialRenderData*) { __builtin_trap(); }
