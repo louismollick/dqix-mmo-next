@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Filesystem/BackgroundLoader.h"
@@ -89,7 +88,6 @@ extern "C" ARM void UpdateArrivalEffectTask_ov017_021a6648(Struct_ov017_021a6648
         SaveTextureImageAllocationState((unsigned int*)(task->savedTextureImageState_24_));
         SaveTexturePaletteAllocationState((unsigned int*)(task->savedTexturePaletteState_4c_));
         void* fileData = task->allocator_10_.Allocate(fileSize);
-        host_copy(loadedFile, fileData, fileSize);
         memcpy(fileData, loadedFile, fileSize);
         CleanInvalidateCacheRange((const void*)(fileData), fileSize);
         AddEffectResource_02057e6c(effectManager, 0xc, &task->allocator_10_, fileData, fileSize, textureVRAMArea);

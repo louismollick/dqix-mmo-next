@@ -1154,7 +1154,6 @@ bool Object3D::LoadFromCCHROrCMOTArchive(ObjectArchiveLoadInfo *loadInfo, int (*
             allocation = allocator->Allocate(allocSize);
             if (allocation == NULL)
                 return false;
-            host_copy(source, allocation, fileLength);
             memcpy(allocation, source, fileLength);
             fileBytes = allocation;
         }

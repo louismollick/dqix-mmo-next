@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include <std_library_functions.h>
 #include "Filesystem/BackgroundLoader.h"
@@ -46,7 +45,6 @@ extern "C" ARM void UpdateEffectLoader_020dbdc0(EffectLoader_020dbd9c* effectLoa
                 func_020dbf70((struct Struct_020dbdc0*)effectLoader);
                 return;
             }
-            host_copy(loadedFileData, fileData, fileSize);
             memcpy(fileData, loadedFileData, fileSize);
             ((TextureArena*)(effectLoader->unknown_4_))->Restore();
             LoadEffectResource_02057de0(effectManager, effectLoader->effectId_8_, effectLoader->unknown_0_, (int)fileData, (int)fileSize);
