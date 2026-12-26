@@ -153,9 +153,12 @@ export function jointClip(data: Uint8Array) {
           }
           const b = u(start + next * 2);
           rotation(b, other);
+          // A midpoint uses the sum of two keys. Doubling both weights
+          // changes the rounding of the integer square root below.
+          const span = fraction === 2048 && !(time & 4095) ? 2 : step;
           for (let k = 0; k < 9; k++) {
             const v = get(out, k);
-            out[k] = v * step + Math.floor(((get(other, k) - v) * fraction * step) / 4096);
+            out[k] = v * span + Math.floor(((get(other, k) - v) * fraction * span) / 4096);
           }
           normalize(out, 0);
           normalize(out, 3);
