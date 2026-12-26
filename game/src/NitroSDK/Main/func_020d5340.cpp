@@ -1,7 +1,7 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 #include "NitroSDK/Memory.h"
 
-extern "C" int CheckWirelessState_020d424c(int stateCount, int arg1, int arg2, int arg3);
 extern "C" void SetWirelessCommandCallback_020d404c(int command, int callback);
 extern "C" int SendWirelessRequest_020d4168(void* request, unsigned int requestSize);
 

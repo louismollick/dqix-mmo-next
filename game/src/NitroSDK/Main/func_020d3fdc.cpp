@@ -1,9 +1,9 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
 unsigned int DisableIRQInterrupts(void);
 unsigned int SetIRQInterruptState(int mask);
 extern "C" int CheckWirelessDriverStarted_020d41e8(void);
-extern "C" int CheckWirelessState_020d424c(int stateCount, int arg1);
 #include "NitroSDK/IPC.h"
 
 extern "C" void func_020d468c(void);

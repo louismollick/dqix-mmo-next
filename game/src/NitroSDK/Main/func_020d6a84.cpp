@@ -1,6 +1,6 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
-extern "C" int SendWirelessCommand_020d40bc(int, int, int);
 extern "C" int func_020d4204(void);
 extern "C" void SetWirelessCommandCallback_020d404c(int command, int callback);
 

@@ -1,9 +1,6 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
-extern "C" int CheckWirelessState_020d424c(int stateCount, int arg1, int arg2);
-extern "C" int SendWirelessCommand_020d40bc(int command, int paramCount, const void* arg2, unsigned int arg3,
-                             unsigned short arg4, unsigned short arg5, unsigned short arg6,
-                             int arg7, int arg8);
 extern "C" void* GetWirelessDriver_020d41d8(void);
 extern "C" void InvalidateDataCacheRange(const void* addr, unsigned int size);
 void CleanCacheRange(const void* addr, unsigned int size);
