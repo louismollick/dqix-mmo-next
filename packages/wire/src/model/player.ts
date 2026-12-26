@@ -1,6 +1,6 @@
 import { DRAW_BILLBOARD, MODEL_CONFIG, REUSE_LIGHTING, TEXTURE_TRANSFORM } from "../commands.ts";
 import type { ModelRecord } from "../model.ts";
-import { DRAW_FROM_MEMORY, MAX_DRAWING, MODEL_BOUNDS } from "../picture.ts";
+import { COMMAND_WORDS, DRAW_FROM_MEMORY, MAX_DRAWING, MODEL_BOUNDS } from "../picture.ts";
 import {
   get,
   type Joint,
@@ -92,7 +92,27 @@ export class ModelPlayer {
     try {
       this.draw(
         record,
-        (mesh) => out.emit(0x200 | DRAW_FROM_MEMORY, record.model + mesh.offset, mesh.size),
+        (mesh) => {
+          if (!(mesh.flags & 8) || (!record.inline && mesh.size >= 256)) {
+            out.emit(0x200 | DRAW_FROM_MEMORY, record.model + mesh.offset, mesh.size);
+            return;
+          }
+          // Short matrix-bearing meshes used packed FIFO commands. The mesh
+          // consumer handles these directly. Only the word stream unpacks them.
+          const words = new Uint32Array(mesh.data.buffer, mesh.data.byteOffset, mesh.size / 4);
+          for (let i = 0; i < words.length; ) {
+            for (let packed = get(words, i++); packed; packed >>>= 8) {
+              const op = packed & 255;
+              if (!op) continue;
+              const n = COMMAND_WORDS[op];
+              if (n === undefined || i + n > words.length) throw Error("Invalid inline mesh");
+              const at = out.at;
+              out.emit(op | (n << 8), ...words.subarray(i, i + n));
+              this.command(out.data, at);
+              i += n;
+            }
+          }
+        },
         (m) => {
           out.emit(0x130, m.diffuse, 0x131, m.specular, 0x129, m.polygon, 0x12a, m.texture, 0x12b, m.palette);
           if (m.transform) out.matrix(0x900 | TEXTURE_TRANSFORM, m.uv);
@@ -113,14 +133,21 @@ export class ModelPlayer {
     // With hierarchical scale compensation, the local draw uses the
     // blended scale. Children inherit the last contributing layer's scale.
     const prev = index !== parent && rule === 2 ? this.#scales[parent] : undefined;
-    const value = this.#pose.evaluate(index, base, layers, prev?.[6] ? prev : undefined);
+    this.#scales[index] ??= new Int32Array(7);
+    const scale = this.#scales[index];
+    const root = index === parent && rule === 2 && layers.length > 1;
+    const value = this.#pose.evaluate(
+      index,
+      base,
+      layers,
+      prev?.[6] ? prev : undefined,
+      root ? scale : undefined,
+    );
     const last = this.#pose.last;
     const { channels, values: m } = value;
     const p = this.#pose.inherited;
     const inherited = !!p;
     const local = channels & SCALE;
-    this.#scales[index] ??= new Int32Array(7);
-    const scale = this.#scales[index];
     scale[6] = inherited ? 1 : last.channels & SCALE;
     if (inherited) {
       this.#scale(get(p, 3), get(p, 4), get(p, 5));
@@ -137,7 +164,7 @@ export class ModelPlayer {
     this.matrices.multiply(m, t && !inherited, r);
     if (inherited) this.#scale(get(p, 0), get(p, 1), get(p, 2));
     if (local) this.#scale(get(m, 12), get(m, 13), get(m, 14));
-    if (scale[6])
+    if (scale[6] && !(root && inherited))
       for (let i = 0; i < 6; i++)
         scale[i] = Math.floor(((inherited && prev ? get(prev, i) : 4096) * get(last.values, 12 + i)) / 4096);
   }
