@@ -227,6 +227,15 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       await b.wait((e) => e.type === "roster");
       if (local?.type !== "roster") throw new Error("Missing map");
       await Promise.all([a.expectGhosts(1), c.expectGhosts(1), b.expectGhosts(0)]);
+      const peer = local.nearby.find((m) => m.id === other.hero);
+      if (!peer) throw Error("Missing peer");
+      const level = peer.level === 99 ? 98 : peer.level + 1;
+      const update = db.query("UPDATE profiles SET level=? WHERE hero=?");
+      update.run(level, other.hero);
+      const refreshed = await a.wait((e) => e.type === "roster" && e.nearby.some((m) => m.level === level));
+      if (refreshed?.type !== "roster") throw Error("Missing roster");
+      expect(refreshed.nearby).toEqual([{ ...peer, level }]);
+      update.run(peer.level, other.hero);
       c.send({ type: "inspect", id: host.hero });
       const card = await c.wait((e) => e.type === "card");
       if (card?.type !== "card" || !card.collection) throw new Error("Missing Hero card");

@@ -216,19 +216,26 @@ export class Online {
   refresh() {
     for (const [id, ask] of this.#asks)
       if (ask.expires <= Date.now() || !this.#allowed(ask.from, ask.to, ask.kind)) this.#dismiss(id, ask);
+    // A profile is the same for every viewer in this refresh. Visibility
+    // and which fields to disclose still depend on the viewer.
+    const profiles = new Map<Game, Game["profile"]>();
+    const read = (game: Game) => {
+      if (!profiles.has(game)) profiles.set(game, game.profile);
+      return profiles.get(game);
+    };
     for (const { data } of this.sockets.values()) {
       if (!data.online || !data.game) continue;
       const self = this.sockets.get(data.hero);
       const account = this.#friends.owner(data.hero);
       if (!self || !account) continue;
-      const player = data.game.player;
-      const code = player ? this.#friends.card(player) : "";
+      const player = read(data.game);
+      const code = player ? this.#friends.card({ id: data.hero, name: player.name }) : "";
       const settings = this.#friends.list(account, data.hero, (id) => {
         const friend = this.sockets.get(id);
-        return !!friend?.data.game?.player && this.canSee(self, friend);
+        return !!friend?.data.game && this.canSee(self, friend) && !!read(friend.data.game);
       });
       const nearby = this.#nearby(self).flatMap(({ data: { game } }) => {
-        const profile = game?.profile;
+        const profile = game && read(game);
         return game && profile
           ? [{ id: game.hero, name: profile.name, level: profile.level, title: game.title }]
           : [];
@@ -236,7 +243,8 @@ export class Online {
       const visit = Array.from(data.visit?.seats.values() ?? [])
         .filter((g) => this.#visible(data.hero, g.hero))
         .map((g) => ({
-          ...(g.player ?? { id: g.hero, name: "Hero" }),
+          id: g.hero,
+          name: read(g)?.name ?? "Hero",
           connected: this.sockets.get(g.hero)?.data.game === g,
         }));
       const host = data.visit?.host.hero;
