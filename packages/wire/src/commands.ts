@@ -11,9 +11,7 @@ export const MODEL_CONFIG = 0x10f4;
 export const MODEL_LIGHTS = 0xcf4;
 export const DRAW_SPRITE = 0xf5;
 export const DRAW_FADE = 0xf6;
-export const TEXTURE_TRANSFORM = 0xf8;
 export const DRAW_WINDOW = 0x16f9;
-export const DRAW_BILLBOARD = 0xfa;
 export const DRAW_MESSAGE = 0x2fb;
 export const DRAW_SKY = 0xfc;
 export const DRAW_NPC_PIECE = 0xfd;
@@ -22,19 +20,9 @@ export const REUSE_LIGHTING = 0xfe;
 // SubmitModelConfig uses several ordinary headers so that a delta
 // can change the camera without resending the lights or object transform.
 const config: Kind = { args: 61, size: () => 77, draw: model };
-const texture: Kind = {
-  args: 9,
-  size: (raw, at) => {
-    const type = (raw[at + 1] ?? 0) >>> 4;
-    if (type !== 3) throw Error("Invalid texture transform");
-    return 21;
-  },
-  draw: textureMatrix,
-};
 export const COMMANDS: Record<number, Kind> = {
   [DRAW_NPC_PIECE]: { args: 7, size: () => 38, draw: npcPiece },
   [DRAW_SKY]: { args: 3, size: () => 44, draw: sky },
-  [DRAW_BILLBOARD]: { args: 7, size: () => 25, draw: billboard },
   [DRAW_WINDOW & 255]: { args: DRAW_WINDOW >>> 8, size: windowSize, draw: drawWindow },
   [DRAW_GLYPH]: { args: 8, size: () => 64, draw: drawGlyph },
   [DRAW_MESSAGE & 255]: { args: 2, size: () => 64, draw: drawMessage },
@@ -49,7 +37,6 @@ export const COMMANDS: Record<number, Kind> = {
       out.copyWithin(to, setup, setup + 58);
     },
   },
-  [TEXTURE_TRANSFORM]: texture,
   [DRAW_SPRITE]: { args: 7, size: () => 42, draw: (r, i, out, to) => out.set(sprite(r, i), to) },
   [DRAW_FADE]: { args: 3, size: fadeSize, draw: (r, i, out, to) => out.set(fade(r, i), to) },
 };
@@ -103,20 +90,6 @@ function sky(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
   ], to);
 }
 
-// Axis-aligned scenery shares a camera-facing up vector. Freely
-// facing sprites have independent scales on the three axes.
-function billboard(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
-  const free = raw[at + 1];
-  if (free !== 0 && free !== 1) throw Error("Invalid billboard");
-  const x = raw[at + 2] ?? 0,
-    y = raw[at + 3] ?? 0,
-    z = raw[at + 4] ?? 0;
-  out.set([0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2, 0xc17], to);
-  out.set(free ? [x, 0, 0, 0, y, 0, 0, 0, z] : [4096, 0, 0, x, y, z, 0, -z, y], to + 9);
-  out.set(raw.subarray(at + 5, at + 8), to + 18);
-  out.set([0x31b, 4096, 4096, 4096], to + 21);
-}
-
 const LIGHTS = [0x132, 0x132, 0x132, 0x132, 0x130, 0x131, 0x129, 0x160, 0x133, 0x133, 0x133, 0x133];
 function model(raw: Uint32Array, i: number, out: Uint32Array, to: number) {
   out.set([0x110, 0, 0x1016], to);
@@ -129,58 +102,6 @@ function model(raw: Uint32Array, i: number, out: Uint32Array, to: number) {
     out[to++] = raw[i + 31 + j] ?? 0;
   }
   out.set(raw.subarray(i + 43, i + 62), to);
-}
-
-// Fixed-point products round down before wrapping to a signed register.
-// Large scale factors can exceed the exact integer range of a JS number.
-function product(a: number, b: number) {
-  const x = a * b;
-  if (Math.abs(x) <= Number.MAX_SAFE_INTEGER) return Math.floor(x / 4096) | 0;
-  return Number(BigInt.asIntN(32, (BigInt(a) * BigInt(b)) >> 12n));
-}
-
-function textureMatrix(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
-  out[to] = 0x110;
-  out[to + 1] = 3;
-  out[to + 2] = (raw[at + 1] ?? 0) & 8 ? 0x1016 : 0x1018;
-  writeTextureMatrix(raw, at + 1, out, to + 3);
-  out[to + 19] = 0x110;
-  out[to + 20] = 2;
-}
-
-export function writeTextureMatrix(raw: Uint32Array, at: number, out: Uint32Array | Int32Array, to: number) {
-  const flags = raw[at] ?? 0;
-  const size = raw[at + 1] ?? 0;
-  const w = size & 65535,
-    h = size >>> 16;
-  const u = (raw[at + 2] ?? 0) | 0,
-    v = (raw[at + 3] ?? 0) | 0;
-  const sx = (raw[at + 4] ?? 0) | 0,
-    sy = (raw[at + 5] ?? 0) | 0;
-  const rotation = raw[at + 6] ?? 0;
-  const sin = (rotation << 16) >> 16,
-    cos = rotation >> 16;
-  const x = (raw[at + 7] ?? 0) | 0,
-    y = (raw[at + 8] ?? 0) | 0;
-
-  out[to + 15] = 4096;
-  const a = product(sx, cos),
-    b = product(sy, sin);
-  const c = product(sx, sin),
-    d = product(sy, cos);
-  // Lower-left pivot. Round the rotated offset before applying scale.
-  const dx = Math.floor((x * cos + y * sin) / 4096);
-  const dy = flags & 2 ? -y | 0 : Math.floor((x * sin - y * cos) / 4096);
-  const tx = Math.imul(w * 16, c - product(sx, dx));
-  const ty = Math.imul(h * 16, 4096 - d - product(sy, dy));
-
-  // Aspect correction uses a rounded ratio and a 32-bit product.
-  out[to] = product(a, u);
-  out[to + 1] = product(Math.imul(b, Math.round((h * 4096) / w)) >> 12, u);
-  out[to + 4] = product(Math.imul(-c, Math.round((w * 4096) / h)) >> 12, v);
-  out[to + 5] = product(d, v);
-  out[to + 12] = product(tx, u);
-  out[to + 13] = product(ty, v);
 }
 
 export type Command = { at: number; kind: Kind; size: number };
@@ -196,8 +117,7 @@ export function expandedScene(scene: Scene, commands: readonly Command[]): Scene
     const after = at + 1 + kind.args;
     const shift = size - (1 + kind.args);
     if (after <= begin) start += shift;
-    else if (at < begin || after > end || (kind !== config && kind !== texture))
-      throw Error("Invalid command inside Hero");
+    else if (at < begin || after > end || kind !== config) throw Error("Invalid command inside Hero");
     stop += shift;
   }
   return stop === end ? scene : { ...scene, hero: [start, stop] };

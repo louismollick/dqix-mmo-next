@@ -1,4 +1,3 @@
-import { DRAW_BILLBOARD } from "../commands.ts";
 import type { ModelRecord } from "../model.ts";
 import { MODEL_BOUNDS } from "../picture.ts";
 import {
@@ -170,23 +169,12 @@ export class ModelPlayer {
         m[4] = y;
         m[8] = z;
       }
-      this.trace?.emit(
-        0x700 | DRAW_BILLBOARD,
-        +free,
-        free ? x : get(axis, 0),
-        free ? y : a,
-        free ? z : b,
-        get(m, 9),
-        get(m, 10),
-        get(m, 11),
-      );
-      normal.set(m);
-    } else {
-      this.trace?.emit(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2);
-      this.trace?.matrix(0xc17, m);
-      normal.set(m);
-      this.#scale(x, y, z);
     }
+    this.trace?.emit(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2);
+    this.trace?.matrix(0xc17, m);
+    normal.set(m);
+    if (r.hook === kind) this.trace?.emit(0x31b, 4096, 4096, 4096);
+    else this.#scale(x, y, z);
     return !free && upright;
   }
   #bind(r: ModelRecord, index: number, bind?: Bind) {

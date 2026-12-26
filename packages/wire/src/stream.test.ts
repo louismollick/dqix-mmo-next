@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "./art.ts";
 import { Writer } from "./bytes.ts";
-import { MODEL_CONFIG, MODEL_LIGHTS } from "./commands.ts";
 import { PALETTES } from "./ghost.ts";
 import { type Picture, REGIONS } from "./picture.ts";
 import { Decoder, decodeDrawing, Encoder } from "./stream.ts";
@@ -276,82 +275,12 @@ test("reject oversized browser drawings before sending, including fade and borde
   expect(() => encoder.background(view)).toThrow("Oversized drawing");
 });
 
-test("a lower-left texture transform survives inside a Hero and a Ghost", () => {
-  const rom = new Rom(() => new Uint8Array(512));
-  const art = new ArtIndex(rom);
-  // A 4x2 texture shifted a quarter across and an eighth down.
-  const transform = (type: number, load: number) => [
-    0x9f8,
-    (type << 4) | load,
-    0x20004,
-    4096,
-    4096,
-    4096,
-    4096,
-    4096,
-    1024,
-    512,
-  ];
-  const matrix = [0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 229376, 98304, 0, 4096];
-  const camera = [
-    MODEL_CONFIG,
-    ...new Uint32Array(16),
-    0xc17,
-    ...new Uint32Array(12),
-    MODEL_LIGHTS,
-    ...new Uint32Array(12),
-    0xc19,
-    ...new Uint32Array(12),
-    0x31b,
-    0,
-    0,
-    0,
-    0x12a,
-    0,
-  ];
-  const setup = decodeDrawing(Uint32Array.from(camera)).drawing;
-  const memory = REGIONS.map(([, size]) => new Uint8Array(size));
-  const encoder = new Encoder(art);
-  const decoder = new Decoder(new ArtReader(rom));
-
-  const drawing = Uint32Array.of(...camera, ...transform(3, 8), ...transform(3, 0));
-  const scene: Picture["scene"] = { map: "", place: 1, overlays: [], hero: [0, drawing.length] };
-  const model = {
-    drawing,
-    lists: new Map<number, Uint8Array>(),
-    textures: new Map<number, Uint8Array>(),
-  };
-  encoder.invalidateDrawing();
-  const packet = encoder.encode(
-    { ...model, scene, movie: null, memory, frame: 0, drawingNumber: -2 },
-    [],
-    0,
-    [model],
-  );
-
-  const frame = decoder.decode(packet);
-  const op = 0x1016;
-  // biome-ignore format: load, then multiply
-  const expected = Uint32Array.of(...setup,
-        0x110, 3, op, ...matrix, 0x110, 2,
-        0x110, 3, op + 2, ...matrix, 0x110, 2,
-      );
-  expect(frame.scene.hero).toEqual([0, expected.length]);
-  expect(frame.drawing).toEqual(expected);
-  expect(frame.ghosts[0]?.drawing).toEqual(expected);
-  expect(decodeDrawing(expected).drawing).toBe(expected);
-  for (const type of [0, 1, 2, 4])
-    expect(() => decodeDrawing(Uint32Array.from(transform(type, 8)))).toThrow("Invalid texture transform");
-  expect(() => decodeDrawing(Uint32Array.from(transform(3, 8).slice(0, -1)))).toThrow(
-    "Invalid drawing command",
-  );
-});
-
-test("texture scale rounds down before wrapping even beyond double precision", () => {
-  const max = 0x7fffffff;
-  const raw = Uint32Array.of(0x9f8, 0x3e, 0x20004, max, 4096, -max, 4096, 4096 << 16, 0, 0);
-  // -(2^31 - 1)^2 is one below a multiple of 4096.
-  expect(decodeDrawing(raw).drawing[3]).toBe(0xfffff);
+test("obsolete billboard and texture commands cannot enter the drawing", () => {
+  for (const header of [0x7fa, 0x9f8]) {
+    const raw = new Uint32Array((header >>> 8) + 1);
+    raw[0] = header;
+    expect(() => decodeDrawing(raw)).toThrow("Invalid drawing command");
+  }
 });
 
 test("NPC pieces mirror inside the whole frame and preserve the next operation", () => {

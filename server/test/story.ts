@@ -4,9 +4,8 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
-import { expandedScene } from "@dqix/wire/commands";
 import { ModelDrawing } from "@dqix/wire/model/reference";
-import { Decoder, decodeDrawing, Encoder, type Update } from "@dqix/wire/stream";
+import { Decoder, Encoder, type Update } from "@dqix/wire/stream";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";
 import { hasQuickSave, summarize } from "../src/save.ts";
@@ -78,15 +77,7 @@ export function comparePictures(program: Program) {
         const legacy = normal.decode(raw);
         const current = browser.decode(packet);
         if (!Bun.deepEquals(legacy, current)) throw Error(`Decoded pictures differ at tick ${frame}`);
-        const words = reference.expand(legacy);
-        const { drawing, commands } = decodeDrawing(words.drawing);
-        return {
-          ...legacy,
-          drawing,
-          lists: words.lists,
-          models: new Map(),
-          scene: expandedScene(words.scene, commands),
-        };
+        return { ...legacy, ...reference.expand(legacy), models: new Map() };
       } catch (error) {
         throw new Error(`Picture at server tick ${frame}`, { cause: error });
       }
