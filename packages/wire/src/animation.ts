@@ -1,5 +1,6 @@
 import { type Rom, view } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
+import { HERO_CONFIG } from "./hero.ts";
 
 /** One or two authoritative animation clocks, in 1/4096 frames. */
 export type PoseState = readonly [
@@ -284,11 +285,18 @@ export class PlayerModel {
       gear = this.#model(cloth);
     check(parts.length === 11 || parts.length === 12, "joint layout");
     const transforms = [...body.blends, ...gear.blends];
-    check(words[21] === 0xc17 && words[58] === 0xc19 && words[71] === 0x31b && words.length >= 77, "root");
+    check(
+      words[0] === HERO_CONFIG &&
+        words[17] === 0xc17 &&
+        words[43] === 0xc19 &&
+        words[56] === 0x31b &&
+        words.length >= 62,
+      "root",
+    );
     const signed = new Int32Array(words.buffer, words.byteOffset, words.length);
-    const orientation = multiply(signed.subarray(59, 71), signed.subarray(22, 34));
+    const orientation = multiply(signed.subarray(44, 56), signed.subarray(18, 30));
     const root = multiply(
-      [get(signed, 72), 0, 0, 0, get(signed, 73), 0, 0, 0, get(signed, 74), 0, 0, 0],
+      [get(signed, 57), 0, 0, 0, get(signed, 58), 0, 0, 0, get(signed, 59), 0, 0, 0],
       orientation,
     );
     type MatrixPair = { normal: number[]; position: number[] };
@@ -309,13 +317,8 @@ export class PlayerModel {
       layers.set(i, result);
       return result;
     };
-    const slots: { at: number; v: number[] }[] = [];
-    for (let i = 0; i < words.length; i += 1 + (get(words, i) >>> 8)) {
-      check(i + (get(words, i) >>> 8) < words.length, "truncated drawing");
-      if (words[i] !== 0xc17 || words[i + 13] !== 0x110 || words[i + 14] !== 1 || words[i + 15] !== 0xc17)
-        continue;
-      check(i + 28 <= words.length, "skin length");
-      const weights = get(transforms, slots.length / 2);
+    const matrices: number[][] = [];
+    for (const weights of transforms) {
       const normal = Array<number>(12).fill(0),
         position = Array<number>(12).fill(0);
       for (const p of weights) {
@@ -327,48 +330,8 @@ export class PlayerModel {
           position[k] = get(position, k) + Math.floor((get(m, k) * p.weight) / 256);
         }
       }
-      slots.push({ at: i + 1, v: normal }, { at: i + 16, v: position });
+      matrices.push(normal, position);
     }
-    check(slots.length === transforms.length * 2, "skin sequence");
-    return slots;
+    return matrices;
   }
-}
-
-/** Parameter offsets for the body, then clothing. The encoder must compare
- * each value against the authoritative drawing before omitting it. */
-export function bind(words: Uint32Array, parts: number[][]) {
-  check(parts.length === 11 || parts.length === 12, "joint layout");
-  const offsets: number[] = [];
-  let mode = 0,
-    n = 0,
-    draws = 0;
-  for (let i = 0; i < words.length; ) {
-    const header = get(words, i),
-      count = header >>> 8;
-    check(i + count < words.length, "truncated drawing");
-    if (header === 0x110) mode = get(words, i + 1);
-    if (
-      mode === 2 &&
-      header === 0xc19 &&
-      words[i + 13] === 0x31b &&
-      words[i + 10] === words[68] &&
-      words[i + 12] === words[70]
-    ) {
-      draws++;
-      n = 0;
-    } else if (
-      mode === 2 &&
-      draws &&
-      n < parts.length &&
-      [0xc19, 0x91a, 0x31c].includes(header) &&
-      words[i - 2] !== 0x110
-    ) {
-      check(get(parts, n).length === count, "joint size");
-      offsets.push(i + 1);
-      n++;
-    }
-    i += 1 + count;
-  }
-  check(draws === 2 && offsets.length === parts.length * 2, "joint count");
-  return offsets;
 }

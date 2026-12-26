@@ -128,3 +128,59 @@ test.skipIf(!debug)("non-map geometry preserves immediate matrix reads and the D
   const words = new Uint32Array(c.memory.buffer, drawing + 4 + 4 * begin, length() - begin);
   expect([...words]).toEqual([0x31c, 1, 2, 3, 0x2f0, address, 256]);
 });
+
+test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the next buffer", () => {
+  if (!program) throw Error("Missing debug program");
+  const c = new Console(program, { bootTime });
+  const chip = c.game as typeof c.game & {
+    BeginHero(body: number, cloth: number): void;
+    EndHero(drawn: number): void;
+    SubmitHeroConfig(config: number): number;
+    SubmitHeroJoint(model: number, joint: number): number;
+    SubmitHeroSkin(model: number, normal: number, position: number): number;
+    WriteGeometry(port: number, value: number, offset: number): void;
+    func_020c54fc(out: number): number;
+    func_020c552c(out: number): number;
+  };
+  const at = 0x02300000;
+  const config = new Int32Array(c.memory.buffer, at, 63);
+  const model = at + 256,
+    body = at + 512,
+    joint = at + 768;
+  const one = 4096,
+    identity = [one, 0, 0, 0, one, 0, 0, 0, one];
+  config.fill(0);
+  config.set([one, 0, 0, 0, 0, one, 0, 0, 0, 0, one, 0, 0, 0, 0, one], 2);
+  config.set([...identity, 2, 3, 4], 19);
+  config.set([...identity, 5, 6, 7], 47);
+  config.set([2 * one, one, one], 59);
+  c.memory.fill(0, body, body + 128);
+  c.view.setUint32(body + 4, model, true);
+  c.view.setUint32(body + 16, body + 32, true);
+  c.view.setUint32(joint, 0x19, true);
+  new Int32Array(c.memory.buffer, joint + 40, 12).set([...identity, 9, 10, 11]);
+  const read = () => {
+    chip.func_020c54fc(at + 1024);
+    chip.func_020c552c(at + 1088);
+    return new Int32Array(c.memory.buffer, at + 1024, 25);
+  };
+  const swap = () => chip.WriteGeometry(0x04000540, 0, 0);
+  expect(chip.SubmitHeroConfig(at)).toBe(0);
+  chip.BeginHero(body, 0);
+  expect(chip.SubmitHeroConfig(at)).toBe(1);
+  expect(chip.SubmitHeroJoint(model + 1, joint)).toBe(0);
+  expect(chip.SubmitHeroJoint(model, joint)).toBe(1);
+  expect([...read().slice(12)]).toEqual([25, 19, 22, one, ...identity]);
+  expect(chip.SubmitHeroSkin(model, at + 19 * 4, at + 47 * 4)).toBe(1);
+  expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
+  chip.EndHero(1);
+  expect(chip.SubmitHeroJoint(model, joint)).toBe(0);
+  chip.BeginHero(body, 0);
+  expect(chip.SubmitHeroConfig(at)).toBe(1);
+  chip.EndHero(1);
+  swap();
+  // First pass consists of a 77-word setup, 13-word joint and 28-word skin.
+  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([118, 195]);
+  swap();
+  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
+});

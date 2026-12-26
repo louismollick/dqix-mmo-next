@@ -15,6 +15,7 @@ import { type ArtIndex, type ArtReader, UnclassifiedArt } from "./art.ts";
 import { Reader, Writer } from "./bytes.ts";
 import { type Ghost, PALETTES, type ProjectedGhost, reproject } from "./ghost.ts";
 import { DRAW_GLYPH, expandGlyphs, GLYPH_WORDS, glyphScene } from "./glyph.ts";
+import { expandConfigs, HERO_CONFIG, HERO_LIGHTS } from "./hero.ts";
 import type { MovieCue } from "./movies.ts";
 import { COMMAND_WORDS, DRAW_FROM_MEMORY, type Movie, type Picture, REGIONS, type Scene } from "./picture.ts";
 import { expand, posed } from "./pose.ts";
@@ -60,6 +61,8 @@ export type Shown = {
   /** The 3D commands, and a number that changes with every new 3D picture. */
   drawing: Uint32Array;
   drawingNumber: number;
+  /** End in the source buffer. scene.hero always describes the decoded drawing. */
+  poseEnd?: number;
   pose?: () => Uint32Array | undefined;
   scene: Scene;
   movie: Movie | null;
@@ -105,6 +108,14 @@ function* drawn(
     const header = drawing[i++] ?? 0;
     const op = header & 255;
     const count = header >>> 8;
+    if (
+      letters === true &&
+      (header === HERO_CONFIG || header === HERO_LIGHTS) &&
+      i + count <= drawing.length
+    ) {
+      i += count;
+      continue;
+    }
     const expected =
       op === DRAW_FROM_MEMORY ? 2 : op === DRAW_GLYPH && letters ? GLYPH_WORDS : COMMAND_WORDS[op];
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
@@ -118,6 +129,7 @@ function* drawn(
 
 /** Live updates and offline pictures share the same command expansion. */
 export function decodeDrawing(raw: Uint32Array, begin = 0, end = 0) {
+  raw = expandConfigs(raw);
   const letters: number[] = [];
   const lists = new Set<number>();
   for (const [address] of drawn(raw, begin, end, letters)) lists.add(address);
@@ -133,7 +145,7 @@ export function writeModel(
   old?: Ghost,
   compact = false,
 ) {
-  for (const [id, size] of drawn(full)) {
+  for (const [id, size] of drawn(full, 0, 0, true)) {
     if (!size || lists.get(id)?.length !== size) throw new Error("Invalid Ghost mesh");
   }
   const previous = old?.pose ?? old?.drawing;
@@ -302,7 +314,10 @@ export class Encoder {
       this.#drawingNumber = drawingNumber;
       const span = scene.hero;
       const pose = this.local && span && "pose" in shown ? shown.pose?.() : undefined;
-      const raw = pose && span ? replace(drawing, span[0], span[1], pose) : drawing;
+      const raw =
+        pose && span
+          ? replace(drawing, span[0], ("poseEnd" in shown && shown.poseEnd) || span[1], pose)
+          : drawing;
       const patch = this.#sparse?.encode(this.#drawing, raw);
       const format = patch ? SPARSE : this.compact ? SIGNED : PLANES;
       out.number(format | (pose ? LOCAL : 0));
@@ -408,6 +423,9 @@ export type Update = {
   sound: SoundMessage[];
 };
 
+// Even a plain model can have a compact configuration in its delta history.
+type ModelState = { raw: Uint32Array; model: Ghost };
+
 /** The client's side: one for each connection. Every message must go through it, in order. */
 export class Decoder {
   readonly #art: ArtReader;
@@ -417,7 +435,7 @@ export class Decoder {
   #raw = new Uint32Array(0);
   #letters: number[] = [];
   #drawing: Uint32Array = new Uint32Array(0);
-  #ghosts: Ghost[] = [];
+  #ghosts: ModelState[] = [];
   #projected: Ghost[] = [];
   #camera?: Uint32Array;
   #guests: Ghost[] = [];
@@ -483,7 +501,7 @@ export class Decoder {
     if (count > MAX_GHOSTS) throw Error("Too many field actors");
     this.#ghosts = Array.from({ length: count }, (_, i) => {
       const old = previous[i];
-      if (compact && from.number() !== (old?.pose ? 2 : old ? 1 : 0)) throw Error("Lost pose history");
+      if (compact && from.number() !== (old?.model.pose ? 2 : old ? 1 : 0)) throw Error("Lost pose history");
       return this.#model(from, old, compact);
     });
     const extras: Extras = from.isDone ? {} : JSON.parse(from.text());
@@ -498,13 +516,14 @@ export class Decoder {
     const hero = scene.hero;
     if (hero && this.#ghosts.length) {
       const camera = this.#drawing.subarray(...hero);
-      this.#projected = this.#ghosts.map((model, i) => {
+      this.#projected = this.#ghosts.map((state, i) => {
+        const { model } = state;
         const cached = this.#projected[i];
-        if (cached && previous[i] === model && this.#camera === this.#drawing) return cached;
+        if (cached && previous[i] === state && this.#camera === this.#drawing) return cached;
         return { ...model, drawing: reproject(camera, model.drawing) };
       });
       this.#camera = this.#drawing;
-    } else this.#projected = this.#ghosts;
+    } else this.#projected = this.#ghosts.map((s) => s.model);
     return {
       frame,
       input,
@@ -527,24 +546,25 @@ export class Decoder {
       if (packet === null && old) return old;
       if (typeof packet !== "string") throw new Error("Missing inn guest model");
       const reader = new Reader(Uint8Array.from(atob(packet), (c) => c.charCodeAt(0)));
-      const model = this.#model(reader);
+      const { model } = this.#model(reader);
       if (!reader.isDone) throw new Error("Invalid inn guest model");
       return model;
     });
   }
 
-  #model(from: Reader, old?: Ghost, allowPose = false): Ghost {
+  #model(from: Reader, state?: ModelState, allowPose = false): ModelState {
+    const old = state?.model;
     const size = from.number();
-    const previous = old?.pose ?? old?.drawing ?? new Uint32Array();
+    const previous = state?.raw ?? new Uint32Array();
     const raw = size ? apply(previous, readChanges(from, size, allowPose)) : previous;
     const lists = this.#assets(from, old?.lists, true);
     const textures = this.#assets(from, old?.textures, false);
-    if (old && !size && lists === old.lists && textures === old.textures) return old;
+    if (state && !size && lists === old?.lists && textures === old.textures) return state;
     const pose = allowPose && posed(raw) ? raw : undefined;
-    const drawing = pose ? expand(this.#art.rom, pose) : raw;
+    const drawing = pose ? expand(this.#art.rom, pose) : expandConfigs(raw);
     for (const [id, bytes] of drawn(drawing))
       if (!bytes || lists.get(id)?.length !== bytes) throw new Error("Missing model mesh");
-    return { drawing, lists, textures, ...(pose && { pose }) };
+    return { raw, model: { drawing, lists, textures, ...(pose && { pose }) } };
   }
 
   // Older pictures may still be waiting to be drawn. Never edit their maps.

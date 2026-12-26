@@ -10,6 +10,7 @@ import {
   textureSlots,
   widthOf,
 } from "../packages/wire/src/ghost.ts";
+import { expandConfigs } from "../packages/wire/src/hero.ts";
 import { type ClientMessage, DISPLAY_VERSION } from "../packages/wire/src/messages.ts";
 import { DRAW_FROM_MEMORY } from "../packages/wire/src/picture.ts";
 import { Decoder } from "../packages/wire/src/stream.ts";
@@ -69,7 +70,7 @@ export function localLook({ console: c, frame }: Game, picture = shownBy(c, fram
   const dots = textureSlots(control),
     colours = texturePaletteSlots(control);
   const read = (at: number, size: number) => c.memory.subarray(at, at + size);
-  return appearance(drawing.subarray(...scene.hero), read, (key, size) => {
+  return appearance(expandConfigs(drawing).subarray(...scene.hero), read, (key, size) => {
     const palette = key >= PALETTES;
     const span = palette ? 0x4000 : 0x20000;
     const offset = palette ? key - PALETTES : key;

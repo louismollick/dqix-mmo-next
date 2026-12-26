@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
+import { expandConfigs, HERO_CONFIG } from "@dqix/wire/hero";
 import { Decoder, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
@@ -101,7 +102,9 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const native = new Geometry().run(original, source.lists);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
-  expect(native.vertexCount).not.toBe(new Geometry().run(reverse.drawing, reverse.lists).vertexCount);
+  expect(native.vertexCount).not.toBe(
+    new Geometry().run(expandConfigs(reverse.drawing), reverse.lists).vertexCount,
+  );
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
@@ -130,26 +133,34 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     { hero: "regular", console: open() },
     { hero: "changed", console: open(true) },
   ] as const;
-  const connection = (compact = false) => ({
+  const connection = (compact: boolean | "local" = false) => ({
     encoder: new Encoder(program.art, undefined, compact),
     decoder: new Decoder(new ArtReader(program.rom)),
   });
-  let compact = connection(true),
+  let compact = connection("local"),
     plain = connection();
-  const missing = connection();
+  const missing = connection("local");
   let eligible = 0,
     compactModels = 0;
   let previous: Uint32Array | undefined;
   const fallbacks: [number, number][] = [];
   for (let i = 0; i < 145; i++) {
     if (i === 51) {
-      compact = connection(true);
+      compact = connection("local");
       plain = connection();
     }
     for (const peer of peers)
       peer.console.frame({ buttons: i < 35 ? BUTTONS.left : i < 72 ? BUTTONS.right : 0 });
     viewer.frame({ buttons: i < 20 ? BUTTONS.r : i === 93 ? BUTTONS.x : i === 125 ? BUTTONS.b : 0 });
-    const shown = shownBy(viewer, i + 1);
+    const shown = shownBy(viewer, i + 1, program.art);
+    if (i === 133) {
+      // A fresh encoder cannot rely on its last pose from before the menu.
+      compact = connection("local");
+      const resumed = viewer.copy();
+      const restored = shownBy(resumed, i + 1, program.art);
+      expect(restored.pose?.()).toBeDefined();
+      expect(restored.pose?.()).toEqual(shown.pose?.());
+    }
     const active = i === 36 ? [] : peers;
     if (i === 110) expect(shown.scene.overlays).toContain(2);
     if (i === 140) expect(shown.scene.overlays).not.toContain(2);
@@ -181,23 +192,18 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     if (i === 20) {
       // Two viewers with different cameras share the very same source model.
       expect(vanilla[0]).toBe(basic.visible(peers[1].console, active)[0]);
-      expect(vanilla[0]?.drawing[22]).toBe(models[0]?.drawing[22]);
-      expect(regular?.drawing[22]).not.toBe(models[0]?.drawing[22]);
-      expect(regular?.drawing[22]).toBe(shown.drawing[(shown.scene.hero?.[0] ?? 0) + 22]);
+      // The viewer turned, the source camera did not.
+      expect(regular?.drawing[22]).not.toBe(models[0] && expandConfigs(models[0].drawing)[22]);
+      expect(regular?.drawing[22]).toBe(actual.drawing[(shown.scene.hero?.[0] ?? 0) + 22]);
     }
     // A one-tick delay must fail even after the viewer stops turning.
     if (i === 30) expect(previous).not.toEqual(expected.ghosts[0]?.drawing);
     previous = regular?.drawing;
   }
-  // Both actors briefly need full commands when we resume sampling after hiding or a menu.
-  expect(fallbacks).toEqual([
-    [28, 0],
-    [37, 0],
-    [37, 1],
-    [133, 0],
-    [133, 1],
-  ]);
-  expect(compactModels).toBe(eligible - 5);
+  // Hiding, a new stream or a menu return must never use the live clock
+  // of the next frame. Only the deliberately disabled pose falls back.
+  expect(fallbacks).toEqual([[28, 0]]);
+  expect(compactModels).toBe(eligible - 1);
 });
 
 withSaves(
@@ -239,10 +245,18 @@ withSaves(
       const others = [{ console: peer, hero: "other" }];
       const sources = new FieldModels().visible(viewer, others);
       const models = new FieldModels(program.art).visible(viewer, others);
+      const range = shown.scene.hero;
+      if (!range) throw Error("Missing field Hero");
+      expect(shown.drawing[range[0]]).toBe(HERO_CONFIG);
+      // The body, clothes and shadow use three compact configurations.
+      expect(shown.poseEnd).toBe(range[1] - 45);
       const sample = shown.pose;
       shown.pose = () => {
         samples++;
-        return i >= 44 && i < 50 ? undefined : sample?.();
+        if (i >= 44 && i < 50) return;
+        const pose = sample?.();
+        if (!pose) throw Error(`Unexpected local fallback at tick ${i}`);
+        return pose;
       };
       const before = samples;
       const expected = plain.decoder.decode(plain.encoder.encode(shown, [], 0, sources));
@@ -251,7 +265,7 @@ withSaves(
       expect(samples).toBe(before);
       const packet = local.encoder.encode(shown, [], 0, models);
       const current = local.decoder.decode(packet);
-      expect(current.drawing).toEqual(shown.drawing);
+      expect(current.drawing).toEqual(expandConfigs(shown.drawing));
       expect(current.drawing).toEqual(expected.drawing);
       expect(current.lists).toEqual(expected.lists);
       expect(current.ghosts[0]?.drawing).toEqual(expected.ghosts[0]?.drawing);
@@ -262,7 +276,7 @@ withSaves(
         local.encoder.invalidateDrawing();
         const again = local.encoder.encode(shown, [], 0, models);
         expect(again[3]).toBe(i === 44 ? 4 : 12);
-        expect(local.decoder.decode(again).drawing).toEqual(shown.drawing);
+        expect(local.decoder.decode(again).drawing).toEqual(expandConfigs(shown.drawing));
       }
       if (i !== 0 && i !== 63) {
         localBytes += packet.length;

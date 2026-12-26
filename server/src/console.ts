@@ -105,6 +105,7 @@ type Exports = {
   gMovie: WebAssembly.Global<"i32">;
   DisplayPages?(): number;
   DrawnHero(): number;
+  DrawnHeroState?(): number;
   party_field_ready(): number;
   write_portable(): number;
   inn_book(): number;

@@ -1,5 +1,6 @@
 import type { Rom } from "@dqix/rom/rom";
-import { bind, PlayerModel } from "./animation.ts";
+import { PlayerModel } from "./animation.ts";
+import { expandConfigs } from "./hero.ts";
 
 // Represent a source pose as normal drawing commands with references to
 // verified joints. Compare these against the previous compact drawing just
@@ -31,6 +32,10 @@ function joint(index: number, count: number) {
   return JOINT + index + (count === 11 && index > 0 ? 3 : 2);
 }
 
+function jointHeader(size: number) {
+  return size === 12 ? 0xc19 : size === 9 ? 0x91a : 0x31c;
+}
+
 function asset(id: string) {
   return id ? id.split(".").map(Number) : [0, 0, 0, 0];
 }
@@ -41,7 +46,11 @@ function asset(id: string) {
 type Sample = Motion & { parts: number[][]; full: Uint32Array; pose: Uint32Array };
 const samples = new WeakMap<Rom, Sample[]>();
 
-export function pack(rom: Rom, full: Uint32Array, { body, cloth, clip, second, t, u, weight }: Motion) {
+export function pack(
+  rom: Rom,
+  full: Uint32Array,
+  { body, cloth, clip, second, t, u, weight, transforms }: Motion & { transforms: Uint32Array },
+) {
   const actor = reader(rom);
   const recent = samples.get(rom) ?? [];
   const known = recent.find(
@@ -60,39 +69,33 @@ export function pack(rom: Rom, full: Uint32Array, { body, cloth, clip, second, t
     if (i === full.length) return known.pose.slice();
   }
   const parts = known?.parts ?? actor.pose([body, clip, t, second || 0, u, weight], cloth);
-  const offsets = bind(full, parts);
   const skin = actor.skin(full, parts, body, cloth);
+  if (transforms.length !== 2 * parts.length + skin.length) throw Error("Unexpected transform count");
   const result = new Uint32Array(20 + full.length);
   result.set([POSE, ...asset(body), ...asset(cloth), ...asset(clip), ...asset(second), t, u, weight]);
-  // Both lists are in drawing order. Verify each replacement and copy
-  // the literal runs between them without indexing every command.
+  // The host names every submitted matrix, in order. Never infer joint
+  // locations from a matching position or camera in the drawing.
   let start = 0,
     n = 20,
-    nextSkin = 0;
-  function replace(at: number, values: number[], token: number) {
+    nextSkin = 0,
+    nextJoint = 0;
+  for (const at of transforms) {
+    const header = full[at - 1];
+    const blend = header === 0xc17;
+    const index = nextJoint % parts.length;
+    const values = blend ? skin[nextSkin++] : parts[index];
+    if (!values || at <= start || (!blend && header !== jointHeader(values.length)))
+      throw Error("Invalid pose location");
+    if (!blend) nextJoint++;
     for (let i = 0; i < values.length; i++) {
       const value = values[i];
       if (value === undefined || full[at + i] !== value >>> 0) throw Error("Pose mismatch");
     }
     while (start < at - 1) result[n++] = full[start++] ?? 0;
-    result[n++] = token;
+    result[n++] = blend ? SKIN : joint(index, parts.length);
     start = at + values.length;
   }
-  for (const [i, at] of offsets.entries()) {
-    let matrix = skin[nextSkin];
-    while (matrix && matrix.at < at) {
-      replace(matrix.at, matrix.v, SKIN);
-      matrix = skin[++nextSkin];
-    }
-    const index = i % parts.length;
-    const values = parts[index];
-    if (!values) throw Error("Missing joint");
-    replace(at, values, joint(index, parts.length));
-  }
-  for (; nextSkin < skin.length; nextSkin++) {
-    const matrix = skin[nextSkin];
-    if (matrix) replace(matrix.at, matrix.v, SKIN);
-  }
+  if (nextSkin !== skin.length) throw Error("Missing skin matrix");
   while (start < full.length) result[n++] = full[start++] ?? 0;
   const pose = result.subarray(0, n);
   // Keep private copies, bounded to about 256 KiB of command words per ROM.
@@ -133,7 +136,7 @@ export function expand(rom: Rom, words: Uint32Array) {
       const values = parts[index];
       if (joints > 2 * parts.length || !values || h !== joint(index, parts.length))
         throw Error("Invalid pose joint");
-      out[n++] = values.length === 12 ? 0xc19 : values.length === 9 ? 0x91a : 0x31c;
+      out[n++] = jointHeader(values.length);
       out.set(values, n);
       n += values.length;
     } else {
@@ -146,9 +149,14 @@ export function expand(rom: Rom, words: Uint32Array) {
   const drawing = out.subarray(0, n);
   const matrices = actor.skin(drawing, parts, body, cloth);
   if (matrices.length !== skin.length) throw Error("Missing skin matrix");
-  for (const [i, { at, v }] of matrices.entries()) {
-    if (skin[i] !== at) throw Error("Invalid skin position");
-    drawing.set(v, at);
+  for (const [i, values] of matrices.entries()) {
+    const at = skin[i];
+    if (
+      at === undefined ||
+      (i % 2 === 0 && (skin[i + 1] !== at + 15 || drawing[at + 12] !== 0x110 || drawing[at + 13] !== 1))
+    )
+      throw Error("Invalid skin position");
+    drawing.set(values, at);
   }
-  return drawing;
+  return expandConfigs(drawing);
 }

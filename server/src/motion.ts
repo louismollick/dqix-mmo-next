@@ -2,7 +2,7 @@ import type { ArtIndex } from "@dqix/wire/art";
 import { pack } from "@dqix/wire/pose";
 import type { Console } from "./console.ts";
 
-// Only sample a visible field drawing. A delayed or unsupported draw
+// Only sample a visible field drawing. An unsupported draw
 // falls back to the exact commands when any joint fails verification.
 const recent = new WeakMap<Console, { full: Uint8Array; pose: Uint32Array }>();
 export function motion(c: Console, art: ArtIndex, full: Uint32Array) {
@@ -33,28 +33,23 @@ function sample(c: Console, art: ArtIndex, full: Uint32Array) {
     }
     throw Error("Missing asset");
   };
-  const model = (row: number) => {
-    const data = word(word(row) + 8);
-    const p = word(data + 4);
-    return ref(p, word(p));
-  };
-  const clip = (track: number) => {
-    const p = word(track + 8);
-    return ref(p, word(p - 60) - 68);
-  };
-  const table = 0x020f33d8;
-  const hero = word(table + 0x3ac);
-  const row = table + 8 + 4 * hero;
-  const current = word(word(word(row) + 8) + 16);
-  const other = word(current + 16);
-  if (other && word(other + 16)) return;
+  // Older runtimes have only the range. Send their full drawing instead
+  // of guessing which of the live animation clocks produced that buffer.
+  const state = c.game.DrawnHeroState?.();
+  if (!state) return;
+  const field = (offset: number) => c.view.getUint32(state + offset, true);
+  const model = (p: number) => ref(p, word(p));
+  const clip = (p: number) => ref(p, word(p - 60) - 68);
+  const count = field(44);
+  if (count < 22 || count > 32) return;
   return pack(art.rom, full, {
-    body: model(row),
-    cloth: model(table + 8 + 4 * (12 * hero + 19)),
-    clip: clip(current),
-    t: word(current),
-    second: other ? clip(other) : "",
-    u: other ? word(other) : 0,
-    weight: other ? word(other + 4) : 0,
+    transforms: new Uint32Array(c.memory.buffer, state + 48, count),
+    body: model(field(16)),
+    cloth: model(field(20)),
+    clip: clip(field(24)),
+    second: field(28) ? clip(field(28)) : "",
+    t: field(32),
+    u: field(36),
+    weight: field(40),
   });
 }

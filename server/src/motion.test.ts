@@ -2,7 +2,8 @@ import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Rom } from "@dqix/rom/rom";
-import { bind, PlayerModel } from "@dqix/wire/animation";
+import { PlayerModel } from "@dqix/wire/animation";
+import { expandConfigs } from "@dqix/wire/hero";
 import { expand, pack } from "@dqix/wire/pose";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
 import { fieldHero, modelOf } from "./ghost.ts";
@@ -28,7 +29,11 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
   model.drawing.fill(0);
   original.fill(0);
   const name = (i: number) => pose.subarray(i, i + 4).join(".");
+  const at = c.game.DrawnHeroState?.();
+  if (!at) throw Error("Missing Hero state");
+  const transforms = new Uint32Array(c.memory.buffer, at + 48, c.view.getUint32(at + 44, true));
   const state = {
+    transforms,
     body: name(1),
     cloth: name(5),
     clip: name(9),
@@ -39,9 +44,8 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
   };
   const actor = new PlayerModel(rom);
   const parts = actor.pose([state.body, state.clip, state.t, 0, 0, 0], state.cloth);
-  const joints = bind(full, parts);
   const skin = actor.skin(full, parts, state.body, state.cloth);
-  expect(joints.length).toBeGreaterThan(20);
+  expect(transforms.length).toBe(2 * parts.length + skin.length);
   expect(skin.length).toBeGreaterThan(0);
 
   const changed = (at: number, mask = 1) => {
@@ -65,10 +69,10 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
     const packed = pack(rom, projection, state);
     expect(sample).not.toHaveBeenCalled();
     expect(matrices).toHaveBeenCalledTimes(1);
-    expect(expand(rom, packed)).toEqual(projection);
-    expect(() => pack(rom, changed(31, 4096), state)).toThrow("Pose mismatch");
+    expect(expand(rom, packed)).toEqual(expandConfigs(projection));
+    expect(() => pack(rom, changed(27, 4096), state)).toThrow("Pose mismatch");
 
-    for (const at of [...joints, ...skin.map((s) => s.at)]) {
+    for (const at of transforms) {
       expect(() => pack(rom, changed(at), state)).toThrow("Pose mismatch");
     }
     expect(() => pack(rom, full.subarray(0, 76), state)).toThrow();
@@ -86,7 +90,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
     ]) {
       expect(() => pack(rom, full, { ...state, ...change })).toThrow();
     }
-    expect(expand(rom, pack(rom, full, state))).toEqual(full);
+    expect(expand(rom, pack(rom, full, state))).toEqual(expandConfigs(full));
   } finally {
     sample.mockRestore();
     matrices.mockRestore();
@@ -111,9 +115,9 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     pose.fill(0);
     const verified = motion(c, program.art, words);
     if (!verified) throw Error("Missing cached pose");
-    expect(expand(program.rom, verified)).toEqual(words);
+    expect(expand(program.rom, verified)).toEqual(expandConfigs(words));
     // Perturb the camera without updating its dependent skin transforms.
-    words[31] = (words[31] ?? 0) ^ 4096;
+    words[27] = (words[27] ?? 0) ^ 4096;
     expect(motion(c, program.art, words)).toBeUndefined();
     expect(() => expand(program.rom, verified.subarray(0, 21))).toThrow("Truncated pose command");
     const invalid = verified.slice();

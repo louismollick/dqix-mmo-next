@@ -483,6 +483,8 @@ static void RenderCommand_5(Nitro3DRenderCommandHandler* handler, int)
         Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
 }
 
+extern "C" bool SubmitHeroJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint);
+
 // multiply current matrix by bone matrix (on the left)
 // parameters: 
 // 1) index of bone matrix
@@ -665,7 +667,8 @@ static void RenderCommand_6(Nitro3DRenderCommandHandler* handler, int modifier)
     
     if (flagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
     {
-        handler->pfnBoneMatrixRenderDataSubmit(handler->pBoneMatrixRenderData);
+        if (!SubmitHeroJoint(handler->context->model, handler->pBoneMatrixRenderData))
+            handler->pfnBoneMatrixRenderDataSubmit(handler->pBoneMatrixRenderData);
     }
 
     handler->pBoneMatrixRenderData = NULL;
@@ -975,6 +978,8 @@ static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier)
     handler->instructionPointer += numBytesConsumed;
 }
 
+extern "C" bool SubmitHeroSkin(const Nitro3DModel* model, const int* normal, const int* position);
+
 static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int modifier)
 {
     int64_t weight = 0;
@@ -1063,9 +1068,12 @@ static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int modifier)
     // Zero it explicitly so neither the display nor a Ghost reads past the matrix.
     Matrix4x3 direction = {};
     __builtin_memcpy(direction.entries, localCopy.mat3x3.entries, sizeof(localCopy.mat3x3.entries));
-    func_020c5188(direction.entries);
-    GXFIFO_MATRIX_MODE = 1;
-    func_020c5188(localCopy.mat4x3.entries);
+    if (!SubmitHeroSkin(model, direction.entries, localCopy.mat4x3.entries))
+    {
+        func_020c5188(direction.entries);
+        GXFIFO_MATRIX_MODE = 1;
+        func_020c5188(localCopy.mat4x3.entries);
+    }
     GXFIFO_MATRIX_MODE = 0;
     GXFIFO_MATRIX_GET = 1;
     GXFIFO_MATRIX_MODE = 2;

@@ -96,12 +96,14 @@ void Nitro3DRenderConfig::Reset()
     g_nitro3DRenderConfig.targetVector.z = -1 << 12;
 }
 
+extern "C" bool SubmitHeroConfig(const Nitro3DRenderConfig* config);
+
 void Nitro3DRenderConfig::SubmitToFifo()
 {
     Nitro3DRenderConfig* instance = &g_nitro3DRenderConfig;
     uint32_t* commands = 
     (uint32_t*)0x0210a010; // i hate this
-    Nitro3Di_SendFifoCommand(instance->magicCommands_0, commands + 1, 0x3e);
+    if (!SubmitHeroConfig(instance)) Nitro3Di_SendFifoCommand(instance->magicCommands_0, commands + 1, 0x3e);
 
     instance->flags &= ~(1 << RENDER_CONFIG_FLAG_0);
     instance->flags &= ~(1 << RENDER_CONFIG_FLAG_1);

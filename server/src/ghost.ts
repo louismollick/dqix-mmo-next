@@ -26,22 +26,27 @@ export function fieldHero(c: Console, vitals = readVitals(c)) {
   const place = view.getUint16(0x020fb3f0, true);
   if (!place || memory[0x02109da4] !== 1 || !game.party_field_ready() || vitals?.battle !== false) return;
   const at = view.getUint32(game.gDrawn.value, true);
-  const span = game.DrawnHero();
+  const state = game.DrawnHeroState?.();
+  const span = state ?? game.DrawnHero();
   const begin = view.getUint32(span, true);
   const end = view.getUint32(span + 4, true);
-  if (end <= begin || end > view.getUint32(at, true) || end > 0x20000) return;
-  const words = new Uint32Array(memory.buffer, at + 4 + 4 * begin, end - begin);
+  const rawBegin = state ? view.getUint32(span + 8, true) : begin;
+  const rawEnd = state ? view.getUint32(span + 12, true) : end;
+  if (rawEnd <= rawBegin || rawEnd > view.getUint32(at, true) || end > 0x20000) return;
+  const words = new Uint32Array(memory.buffer, at + 4 + 4 * rawBegin, rawEnd - rawBegin);
+  // Retained runtimes marked a range without identifying its camera.
   if (
-    words[0] !== 0x110 ||
-    words[1] !== 0 ||
-    words[2] !== 0x1016 ||
-    words[19] !== 0x110 ||
-    words[20] !== 2 ||
-    words[21] !== 0xc17 ||
-    words.length < VIEW + 12
+    !state &&
+    (words[0] !== 0x110 ||
+      words[1] !== 0 ||
+      words[2] !== 0x1016 ||
+      words[19] !== 0x110 ||
+      words[20] !== 2 ||
+      words[21] !== 0xc17 ||
+      words.length < VIEW + 12)
   )
     return;
-  return { place, words, begin, end };
+  return { place, words, begin, end, rawBegin, rawEnd };
 }
 
 // Keep at most one set of immutable assets per console. Motion changes

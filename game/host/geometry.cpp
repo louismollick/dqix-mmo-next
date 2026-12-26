@@ -3,23 +3,66 @@
 // game reads those back. The build sends every write to the chip's ports here
 // (tools/rewrite.ts).
 #include "host.h"
+#include "Graphics/Model3D.h"
+#include "NitroSDK/Graphics3D/RenderConfig.h"
 
 DrawList gDrawLists[2];
 extern "C" { DrawList* gDrawing = &gDrawLists[0]; DrawList* gDrawn = &gDrawLists[1]; unsigned int gDrawnCount; }
 
 // Only the field Hero's commands, including attached equipment and the shadow.
 // A frame may have no Hero at all. Keep the range with its own draw buffer.
-struct HeroSpan { unsigned int begin, end; };
-static HeroSpan heroSpans[2];
-
-extern "C" void MarkHero(bool end)
+struct HeroSpan
 {
-    HeroSpan& span = heroSpans[gDrawing - gDrawLists];
-    if (end) span.end = gDrawing->length;
-    else span = {gDrawing->length, 0};
+    unsigned int begin, end, rawBegin, rawEnd;
+    const Nitro3DModel *body, *cloth;
+    const void *clip, *second;
+    int time, otherTime, weight;
+    unsigned int transformCount, transforms[32], configs;
+};
+static HeroSpan heroSpans[2];
+static HeroSpan* hero;
+static const Nitro3DRenderContext* bodyContext;
+
+extern "C" void BeginHero(Nitro3DRenderContext* body, Model3D* cloth)
+{
+    hero = &heroSpans[gDrawing - gDrawLists];
+    // A capture can draw the actor more than once into one buffer. Each
+    // earlier configuration expands from 62 words to 77 in the browser.
+    unsigned int extra = hero->begin - hero->rawBegin + 15 * hero->configs;
+    *hero = {gDrawing->length + extra, 0, gDrawing->length};
+    bodyContext = body;
+    hero->cloth = cloth ? cloth->renderContext_.model : nullptr;
+}
+
+// Object3D::Draw applies animations just before submitting its transform.
+// Reading the tracks at BeginHero would capture the previous clock.
+static void captureMotion()
+{
+    const auto* first = bodyContext->jointAnimations;
+    if (!first || (first->pNext && first->pNext->pNext)) return;
+    hero->body = bodyContext->model;
+    hero->clip = first->pRawData;
+    hero->time = first->time;
+    if (const auto* second = first->pNext)
+    {
+        hero->second = second->pRawData;
+        hero->otherTime = second->time;
+        hero->weight = second->weight;
+    }
+}
+
+extern "C" void EndHero(bool drawn)
+{
+    if (drawn && hero->configs)
+    {
+        hero->rawEnd = gDrawing->length;
+        hero->end = hero->begin + (hero->rawEnd - hero->rawBegin) + 15 * hero->configs;
+    }
+    hero = nullptr;
 }
 
 extern "C" const HeroSpan* DrawnHero() { return &heroSpans[gDrawn - gDrawLists]; }
+extern "C" const HeroSpan* DrawnHeroState() { return DrawnHero(); }
 
 /** How many words each command takes, by its number. */
 static int wordsOf(int command)
@@ -220,6 +263,86 @@ static void write(unsigned int word)
 {
     if (gDrawing->length == sizeof gDrawing->words / 4) host_halt(5);
     gDrawing->words[gDrawing->length++] = word;
+}
+
+static void copyWords(const void* src, unsigned int count)
+{
+    if (gDrawing->length + count > sizeof gDrawing->words / 4) host_halt(5);
+    __builtin_memcpy(gDrawing->words + gDrawing->length, src, count * 4);
+    gDrawing->length += count;
+}
+
+// Two skeletons with up to 12 joints and four skin matrices each. An
+// unfamiliar layout still draws, but the encoder won't offer a ROM pose.
+static void transform(unsigned int op, const int* data)
+{
+    const int count = wordsOf(op);
+    write(op | count << 8);
+    if (hero->transformCount < 32) hero->transforms[hero->transformCount] = gDrawing->length - hero->rawBegin;
+    hero->transformCount++;
+    copyWords(data, count);
+    runMatrixCommand(op, data);
+}
+
+static bool heroModel(const Nitro3DModel* model)
+{
+    return hero && geometry.mode == 2 && (model == hero->body || model == hero->cloth);
+}
+
+extern "C" bool SubmitHeroSkin(const Nitro3DModel* model, const int* normal, const int* position)
+{
+    if (!heroModel(model)) return false;
+    transform(0x17, normal);
+    write(0x110);
+    write(1);
+    geometry.mode = 1;
+    transform(0x17, position);
+    return true;
+}
+
+// For unscaled field joints the three submission procs agree. Apply the
+// transform once for readbacks and keep its location for pose verification.
+// The plain stream still needs the actual values.
+extern "C" bool SubmitHeroJoint(const Nitro3DModel* model, const BoneMatrixRenderData* joint)
+{
+    if (!heroModel(model) || (joint->flags & 0x19) != 0x19) return false;
+    bool rotate = !(joint->flags & 2), translate = !(joint->flags & 4);
+    if (!rotate && !translate) return true;
+    unsigned int op = !rotate ? 0x1c : translate ? 0x19 : 0x1a;
+    const int* data = rotate ? (const int*)&joint->rotationMatrix : (const int*)&joint->translate;
+    transform(op, data);
+    return true;
+}
+
+// Keep the game-visible matrix state, including direction before scale.
+// The browser supplies the fixed mode changes and light register commands.
+// Group parameters in chunks of at most 32 for sparse drawing deltas.
+extern "C" bool SubmitHeroConfig(const Nitro3DRenderConfig* config)
+{
+    if (!hero || (!hero->configs && hero->rawBegin != gDrawing->length)) return false;
+    if (!hero->configs) captureMotion();
+    hero->configs++;
+    write(0x10f4);
+    copyWords(&config->projectionMatrix, 16);
+    write(0xc17);
+    copyWords(&config->viewMatrix, 12);
+    write(0xcf4);
+    copyWords(config->lightVectors, 4);
+    copyWords(&config->diffuseAmbientArg, 4);
+    copyWords(config->lightColors, 4);
+    write(0xc19);
+    copyWords(&config->objectRotationPosition, 12);
+    write(0x31b);
+    copyWords(&config->objectScale, 3);
+    write(0x12a);
+    write(config->texImageParams);
+
+    geometry.projection = matrixOf(0x16, (const int*)&config->projectionMatrix);
+    geometry.mode = 2;
+    load(matrixOf(0x17, (const int*)&config->viewMatrix));
+    apply(matrixOf(0x19, (const int*)&config->objectRotationPosition));
+    runMatrixCommand(0x1b, (const int*)&config->objectScale);
+    return true;
 }
 
 /** The chip ignores other numbers; the game never sends any, so it means that words got lost. */
