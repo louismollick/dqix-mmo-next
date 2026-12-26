@@ -117,6 +117,19 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     worst = Math.max(worst, Math.abs((128 * error) / (native.positions[i + 3] ?? 0)));
   }
   expect(worst).toBeLessThan(0.1);
+
+  // The commands and bank mapping can stay identical while a texture changes.
+  const snapshot = () => new FieldModels().visible(viewer, [player(other)], program.art)[0];
+  const before = snapshot();
+  const texture = before?.source?.addresses.entries().next().value;
+  if (!texture) throw Error("Missing texture");
+  const [key, address] = texture;
+  const byte = other.view.getUint8(address);
+  other.view.setUint8(address, byte ^ 1);
+  const after = snapshot();
+  expect(after?.drawing).toEqual(before?.drawing);
+  expect(before?.textures.get(key)?.[0]).toBe(byte);
+  expect(after?.textures.get(key)?.[0]).toBe(byte ^ 1);
 });
 
 withSaves("verified local poses match ordinary frames across motion, fallback and fresh streams", () => {
@@ -152,7 +165,8 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     for (const peer of peers)
       peer.console.frame({ buttons: i < 35 ? BUTTONS.left : i < 72 ? BUTTONS.right : 0 });
     viewer.frame({ buttons: i < 20 ? BUTTONS.r : i === 93 ? BUTTONS.x : i === 125 ? BUTTONS.b : 0 });
-    const shown = shownBy(viewer, i + 1, program.art);
+    const fields = new FieldModels();
+    const shown = shownBy(viewer, i + 1, program.art, fields);
     if (i === 133) {
       // A fresh encoder cannot rely on its last pose from before the menu.
       compact = connection("local");
@@ -161,14 +175,19 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
       expect(restored.pose?.()).toBeDefined();
       expect(restored.pose?.()).toEqual(shown.pose?.());
     }
-    const active = i === 36 ? [] : peers;
+    let active = i === 36 ? [] : [...peers];
+    if (i === 28) {
+      // A fresh console without animation origins must fall back for both views.
+      const copy = peers[0].console.copy();
+      copy.origins.ranges = [];
+      active = [{ ...peers[0], console: copy }, peers[1]];
+      expect(shownBy(copy, i + 1, program.art, fields).pose?.()).toBeUndefined();
+    }
     if (i === 110) expect(shown.scene.overlays).toContain(2);
     if (i === 140) expect(shown.scene.overlays).not.toContain(2);
-    const models = new FieldModels(program.art).visible(viewer, active);
-    const basic = new FieldModels();
-    const vanilla = basic.visible(viewer, active);
-    // Force a conventional model between two successful poses.
-    if (i === 28 && models[0]) delete models[0].pose;
+    const models = fields.visible(viewer, active, program.art);
+    const vanilla = fields.visible(viewer, active);
+    if (i === 28) expect(models[0]).toBe(vanilla[0]);
     const count = i >= 93 && i < 133 ? 0 : active.length;
     expect(models.map((m) => m.hero)).toEqual(peers.slice(0, count).map((m) => m.hero));
     eligible += count;
@@ -190,8 +209,18 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     const [regular, changed] = actual.ghosts;
     if (i === 0) expect(regular?.lists).not.toEqual(changed?.lists);
     if (i === 20) {
-      // Two viewers with different cameras share the very same source model.
-      expect(vanilla[0]).toBe(basic.visible(peers[1].console, active)[0]);
+      // Each viewer gets its own projection. Only the public pose remaps mesh addresses.
+      const [second] = fields.visible(peers[1].console, active);
+      expect(second).toBe(vanilla[0]);
+      expect(second?.pose).toBeUndefined();
+      expect(second?.drawing).toBe(models[0]?.drawing);
+      expect(second?.lists).toBe(models[0]?.lists);
+      expect(second?.textures).toBe(models[0]?.textures);
+      const local = shownBy(peers[0].console, i + 1, program.art, fields);
+      const pose = local.pose?.();
+      expect(pose).toBeDefined();
+      expect(local.pose?.()).toBe(pose);
+      expect(pose).toEqual(shownBy(peers[0].console, i + 1, program.art).pose?.());
       // The viewer turned, the source camera did not.
       expect(regular?.drawing[22]).not.toBe(models[0] && decodeDrawing(models[0].drawing).drawing[22]);
       expect(regular?.drawing[22]).toBe(actual.drawing[(actual.scene.hero?.[0] ?? 0) + 22]);
@@ -201,7 +230,7 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     previous = regular?.drawing;
   }
   // Hiding, a new stream or a menu return must never use the live clock
-  // of the next frame. Only the deliberately disabled pose falls back.
+  // of the next frame. Only the missing animation origins cause a fallback.
   expect(fallbacks).toEqual([[28, 0]]);
   expect(compactModels).toBe(eligible - 1);
 });
@@ -241,10 +270,11 @@ withSaves(
         compact = connection(true);
         local = connection("local");
       }
-      const shown = shownBy(viewer, i + 1, program.art);
+      const fields = new FieldModels();
+      const shown = shownBy(viewer, i + 1, program.art, fields);
       const others = [{ console: peer, hero: "other" }];
-      const sources = new FieldModels().visible(viewer, others);
-      const models = new FieldModels(program.art).visible(viewer, others);
+      const sources = fields.visible(viewer, others);
+      const models = fields.visible(viewer, others, program.art);
       const range = shown.scene.hero;
       if (!range) throw Error("Missing field Hero");
       expect(shown.drawing[range[0]]).toBe(MODEL_CONFIG);

@@ -96,39 +96,70 @@ function materials(memory: Uint8Array, old?: Assets) {
   return { textures, addresses, add };
 }
 
-type VisibleGhost = ProjectedGhost & { hero: string; place: number };
+type VisibleGhost = ProjectedGhost & { hero: string };
 
-/** A single tick's models. The viewer-specific visibility check runs before lookup. */
+/** The local picture and every eligible viewer read the same post-movement drawing. */
+class Field {
+  readonly vitals;
+  readonly hero;
+  private verified?: Uint32Array | null;
+  private full?: VisibleGhost | null;
+  private compact?: VisibleGhost;
+
+  constructor(private readonly c: Console) {
+    this.vitals = readVitals(c);
+    this.hero = fieldHero(c, this.vitals);
+  }
+
+  pose(art: ArtIndex) {
+    if (!this.hero) return;
+    // A failed verification also lasts for this tick.
+    if (this.verified === undefined) this.verified = motion(this.c, art, this.hero.words) ?? null;
+    return this.verified ?? undefined;
+  }
+
+  ghost(hero: string, art?: ArtIndex) {
+    if (!this.hero) return;
+    if (this.full === undefined) {
+      const model = modelOf(this.hero.words, this.c, previous.get(this.c));
+      if (model) previous.set(this.c, { lists: model.lists, textures: model.textures });
+      this.full = model ? { ...model, hero } : null;
+    }
+    if (!this.full || !art) return this.full;
+    if (!this.compact) {
+      // Only the Ghost pose uses sequential mesh IDs. Keep the local addresses intact.
+      const pose = this.pose(art)?.slice();
+      if (!pose) return this.full;
+      let id = 0;
+      for (let i = 0; i < pose.length; i += 1 + ((pose[i] ?? 0) >>> 8))
+        if (pose[i] === (0x200 | DRAW_FROM_MEMORY)) pose[i + 1] = ++id;
+      this.compact = { ...this.full, pose };
+    }
+    return this.compact;
+  }
+}
+
+/** Discard after each tick. Even unchanged commands can point at new mesh or texture bytes. */
 export class FieldModels {
-  constructor(private readonly art?: ArtIndex) {}
-  private models = new Map<Console, VisibleGhost | undefined>();
+  private readonly fields = new Map<Console, Field>();
 
-  visible(viewer: Console, others: Iterable<Pick<Game, "console" | "hero">>) {
-    const target = fieldHero(viewer);
+  get(c: Console) {
+    let field = this.fields.get(c);
+    if (!field) {
+      field = new Field(c);
+      this.fields.set(c, field);
+    }
+    return field;
+  }
+
+  visible(viewer: Console, others: Iterable<Pick<Game, "console" | "hero">>, art?: ArtIndex) {
+    const target = this.get(viewer).hero;
     const ghosts: VisibleGhost[] = [];
     if (!target) return ghosts;
     for (const { console: other, hero } of others) {
-      if (viewer === other) continue;
-      if (!this.models.has(other)) {
-        if (other.view.getUint16(0x020fb3f0, true) !== target.place) continue;
-        const source = fieldHero(other);
-        const model = source && modelOf(source.words, other, previous.get(other));
-        if (source && model) {
-          previous.set(other, { lists: model.lists, textures: model.textures });
-          // Verify once against the local drawing. Only the Ghost copy
-          // replaces mesh addresses with the sequential IDs from modelOf.
-          const pose = this.art && motion(other, this.art, source.words);
-          if (pose) {
-            let id = 0;
-            for (let i = 0; i < pose.length; i += 1 + ((pose[i] ?? 0) >>> 8))
-              if (pose[i] === (0x200 | DRAW_FROM_MEMORY)) pose[i + 1] = ++id;
-            model.pose = pose;
-          }
-        }
-        this.models.set(other, source && model && { ...model, hero, place: source.place });
-      }
-      const model = this.models.get(other);
-      if (model?.place === target.place) ghosts.push(model);
+      if (viewer === other || other.view.getUint16(0x020fb3f0, true) !== target.place) continue;
+      const model = this.get(other).ghost(hero, art);
+      if (model) ghosts.push(model);
     }
     return ghosts;
   }

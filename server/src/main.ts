@@ -399,8 +399,7 @@ export function start(
       if (event) online.announce(first.hero, event);
     }
     // Take all pictures after movement so both sides see the same tick.
-    const basic = new FieldModels();
-    const animated = new FieldModels(art);
+    const models = new FieldModels();
     const deltas: ModelDeltas = new Map();
     for (const socket of ready) {
       const data = socket.data;
@@ -408,11 +407,12 @@ export function start(
       if (!game || sockets.get(data.hero) !== socket) continue;
       try {
         const sound = game.console.sound;
-        const shown = shownBy(game.console, game.frame, data.encoder.local ? art : undefined);
+        const shown = shownBy(game.console, game.frame, data.encoder.local ? art : undefined, models);
         const stage = !data.visit && game.skippable;
         if (stage) shown.scene.skip = stage;
-        const models = data.encoder.compact ? animated : basic;
-        const ghosts = data.online ? models.visible(game.console, otherWorlds(socket)) : [];
+        const ghosts = data.online
+          ? models.visible(game.console, otherWorlds(socket), data.encoder.compact ? art : undefined)
+          : [];
         if (ghosts.length) shown.scene.ghosts = ghosts.map((g) => g.hero);
         const packet = data.encoder.encode(
           shown,
