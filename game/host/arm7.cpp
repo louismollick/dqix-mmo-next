@@ -113,31 +113,34 @@ void ReadInput()
 
 // ---- the save chip
 
-static bool runSaveCommand(CardReadManager* manager, int command)
-{
-    Arm7CardReadData* shared = manager->pSharedData;
-    unsigned int from = shared->unknown_4_.unknown_8_, to = shared->unknown_4_.unknown_c_, length = shared->unknown_4_.unknown_10_;
-    shared->unknown_0 = 0;
-    switch (command)
-    {
-    case 6: // read
-        if (from + length > sizeof gSaveMemory) return false;
-        __builtin_memcpy((void*)to, gSaveMemory + from, length);
-        break;
-    case 7: // write
-    case 8:
-        if (to + length > sizeof gSaveMemory) return false;
-        __builtin_memcpy(gSaveMemory + to, (void*)from, length);
-        gHost.saveWrites++;
-        break;
-    }
-    return true;
-}
-/** Runs a command of the save chip. The original asked the ARM7 and slept until it was done. */
+#include "NitroSDK/Memory.h"
+
+// The host can transfer the whole request in one go. Check it before
+// touching even the first page, and report errors to waiting tasks too.
 extern "C" int func_020d0fc4(CardReadManager* manager, int command, int /*retries*/)
 {
     manager->unknown_4 = command;
-    return runSaveCommand(manager, command);
+    Arm7CardReadData* shared = manager->pSharedData;
+    const auto& request = shared->unknown_4_;
+    const unsigned int from = request.unknown_8_, to = request.unknown_c_, length = request.unknown_10_;
+    const unsigned int offset = command == 6 ? from : to;
+    if ((command == 6 || command == 7 || command == 8) &&
+        (offset > sizeof gSaveMemory || length > sizeof gSaveMemory - offset))
+    {
+        shared->unknown_0 = 2; // invalid parameter
+        return false;
+    }
+
+    shared->unknown_0 = 0;
+    if (command == 6)
+        VectorizedInvertedMemcpy(gSaveMemory + from, (void*)to, length);
+    else if (command == 7 || command == 8)
+    {
+        __builtin_memcpy(gSaveMemory + to, (const void*)from, length);
+        // The SDK issued one write per buffer, even for an empty request.
+        gHost.saveWrites += length ? 1 + (length - 1) / sizeof manager->unknown : 1;
+    }
+    return true;
 }
 
 // ---- requests
