@@ -10,8 +10,6 @@ const localTables: [string, string, number, number, number][] = [
   ["Graphics/BGLayer", "setPriorityLookup$832", 8, 0, 4],
   ["Graphics/AtmosphericEffect", "effectScriptOpcodes", 10, 4, 8],
   ["Graphics/LightingInfo", "s_lightingOpcodes", 7, 4, 8],
-  ["NitroSDK/Graphics3D/RenderCommands", "s_materialBindProcs", 1, 0, 4],
-  ["NitroSDK/Graphics3D/RenderCommands", "s_meshDrawProcs", 1, 0, 4],
   ["NitroSDK/Graphics3D/RenderCommands", "s_renderCommands", 14, 0, 4],
   ["NitroSDK/Graphics3D/RenderCommandProcs", "matrixCompositionProcs$756", 8, 0, 4],
   ["NitroSDK/Graphics3D/RenderCommandProcs", "matrixCompositionProcs$1072", 8, 0, 4],
@@ -31,6 +29,21 @@ export function clearedPointer(
 ): string | undefined {
   if (module !== p.module) return;
   if (module === "main") {
+    // These two single-entry tables were replaced by direct calls.
+    if (
+      p.from === 0x020f1d18 &&
+      p.to === 0x020b45e0 &&
+      !usedData.has("s_materialBindProcs") &&
+      !usedData.has("data_020f1d18")
+    )
+      return "direct material binding";
+    if (
+      p.from === 0x020f1d28 &&
+      p.to === 0x020b4b18 &&
+      !usedData.has("s_meshDrawProcs") &&
+      !usedData.has("data_020f1d28")
+    )
+      return "direct mesh submission";
     for (const [file, table, count, offset, stride] of localTables) {
       const start = symbols.get(table);
       if (start === undefined) continue;

@@ -4,9 +4,6 @@
 // The billboard hook installed only by LoadBMDJModel for zone scenery.
 extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler*);
 
-static void MaterialBindProc(Nitro3DRenderCommandHandler* handler, int modifier, Nitro3DMaterial* material, unsigned int idx);
-static void MeshDrawProc(Nitro3DRenderCommandHandler* handler, int modifier, Nitro3DMesh* mesh, unsigned int meshIdx);
-
 static void RenderCommand_0(Nitro3DRenderCommandHandler* handler, int modifier);
 static void RenderCommand_1(Nitro3DRenderCommandHandler* handler, int modifier);
 static void RenderCommand_2(Nitro3DRenderCommandHandler* handler, int modifier);
@@ -43,16 +40,7 @@ static void (*s_renderCommands[32])(Nitro3DRenderCommandHandler*, int) =
     &RenderCommand_12, &RenderCommand_13
 };
 
-static void (*s_materialBindProcs[])(Nitro3DRenderCommandHandler*, int modifier, Nitro3DMaterial*, unsigned int idx) =
-{
-    &MaterialBindProc, NULL, NULL, NULL
-};
 static MaterialRenderData s_boundMaterialStorage[64];
-
-static void (*s_meshDrawProcs[])(Nitro3DRenderCommandHandler*, int modifier, Nitro3DMesh*, unsigned int idx) =
-{
-    &MeshDrawProc, NULL, NULL, NULL
-};
 
 Nitro3DRenderCommandHandler* g_nitro3DActiveRenderCommandHandler;
 
@@ -117,11 +105,21 @@ static inline void SetBitfieldBit(unsigned int* bitfield, unsigned int idx)
 
 static void ExecuteRenderCommands(Nitro3DRenderCommandHandler* handler)
 {
+    // The game only installs bone and billboard hooks (6, 7 and 8).
+    // Material and mesh commands have no callbacks between them.
+    if (handler->hooks[4] || handler->hooks[5]) host_halt(6);
     do
     {
         handler->flags &= ~(1 << RCH_FLAG_6);
         uint8_t opcode = handler->instructionPointer[0];
-        s_renderCommands[opcode & 0x1f](handler, opcode & 0xe0);
+        if (opcode == 4 && handler->instructionPointer[2] == 5 && handler->hooks[8] == func_020e2fc0)
+        {
+            // Static map batches repeat material + shape in draw order.
+            RenderCommand_4(handler, 0);
+            RenderCommand_5(handler, 0);
+        }
+        else
+            s_renderCommands[opcode & 0x1f](handler, opcode & 0xe0);
     } while (!(handler->flags & (1 << RCH_FLAG_5)));
 }
 
@@ -338,177 +336,136 @@ static void MaterialBindProc(Nitro3DRenderCommandHandler* handler, int modifier,
 {
     handler->boundMaterial = idx;
     handler->flags |= (1 << RCH_FLAG_3);
-    handler->pMaterialRenderData = &handler->scratchMaterialRenderData;
-
-    int callbackStage = (handler->hooks[4] != NULL) ? handler->hookStages[4] : 0;
-
-    unsigned int flagbit6;
-    if (callbackStage == 1)
+    MaterialRenderData* targetData;
+    MaterialRenderData* modelMaterialArray = handler->context->materialRenderDataArray;
+    if (modelMaterialArray != NULL && !(handler->flags & (1 << RCH_FLAG_7)))
+        targetData = &modelMaterialArray[idx];
+    else if ((modifier == 0x20 || modifier == 0x40) && TestBitfieldBit(handler->materialBitfield, idx))
     {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[4](handler);
-        callbackStage = (handler->hooks[4] != NULL) ? handler->hookStages[4] : 0;
-        flagbit6 = handler->flags & (1 << RCH_FLAG_6);
+        if (modelMaterialArray != NULL)
+            targetData = &modelMaterialArray[idx];
+        else
+            targetData = &s_boundMaterialStorage[idx];
     }
     else
-        flagbit6 = 0;
-
-    if (flagbit6 == 0)
     {
-        MaterialRenderData* targetData;
-        MaterialRenderData* modelMaterialArray = handler->context->materialRenderDataArray;
-        if (modelMaterialArray != NULL && !(handler->flags & (1 << RCH_FLAG_7)))
-            targetData = &modelMaterialArray[idx];
-        else if ((modifier == 0x20 || modifier == 0x40) && TestBitfieldBit(handler->materialBitfield, idx))
+        if (modelMaterialArray != NULL)
         {
-            if (modelMaterialArray != NULL)
-                targetData = &modelMaterialArray[idx];
-            else
-                targetData = &s_boundMaterialStorage[idx];
+            SetBitfieldBit(handler->materialBitfield, idx);
+            targetData = &handler->context->materialRenderDataArray[idx];
         }
         else
         {
-            if (modelMaterialArray != NULL)
+            if (modifier == 0x40)
             {
                 SetBitfieldBit(handler->materialBitfield, idx);
-                targetData = &handler->context->materialRenderDataArray[idx];
+                targetData = &s_boundMaterialStorage[idx];
             }
             else
+                targetData = &handler->scratchMaterialRenderData;
+        }
+
+        targetData->flags = material->flags & 0x20;
+
+        static const unsigned int maskLookup[] =
+        {
+            0, 0x7fff, 0x7fff0000, 0x7fff7fff,
+            0x8000, 0xffff, 0x7fff8000, 0x7fffffff
+        };
+
+        int difambMask = maskLookup[(material->flags >> 6) & 7];
+        targetData->paramDIF_AMB = (g_nitro3DRenderConfig.diffuseAmbientArg & ~difambMask) |
+            (material->paramDIF_AMB & difambMask);
+
+        int speemiMask = maskLookup[(material->flags >> 9) & 7];
+        targetData->paramSPE_EMI = (g_nitro3DRenderConfig.specularArg & ~speemiMask) |
+            (material->paramSPE_EMI & speemiMask);
+
+        targetData->paramPOLYGON_ATTR = (g_nitro3DRenderConfig.polygonAttrArg & ~material->maskPOLYGON_ATTR) |
+            (material->paramPOLYGON_ATTR & material->maskPOLYGON_ATTR);
+        targetData->paramTEXIMAGE_PARAMS = material->paramTEXIMAGE_PARAMS;
+        targetData->texturePaletteBase = material->texturePaletteVRAMOffset;
+
+        if (material->flags & 1)
+        {
+            intptr_t extensionDataAddress = (intptr_t)(material + 1);
+            if (!(material->flags & 2))
             {
-                if (!(modifier != 0x40))
-                {
-                    SetBitfieldBit(handler->materialBitfield, idx);
-                    targetData = &s_boundMaterialStorage[idx];
-                }
-                else
-                    targetData = &handler->scratchMaterialRenderData;
+                Nitro3DMaterial::ExtensionData_Bit1* extensionData =
+                    (Nitro3DMaterial::ExtensionData_Bit1*)extensionDataAddress;
+                targetData->extensionScaleX = extensionData->scaleX;
+                targetData->extensionScaleY = extensionData->scaleY;
+                extensionDataAddress += sizeof(*extensionData);
             }
+            else
+                targetData->flags |= 1;
 
-            targetData->flags = 0;
-            Nitro3DMaterial* lookupMaterial = handler->modelMaterials->GetMaterialByIndex(idx);
-            if (lookupMaterial->flags & 0x20)
-                targetData->flags |= 0x20;
-
-            static const unsigned int maskLookup[] = 
+            if (!(material->flags & 4))
             {
-                0, 0x7fff, 0x7fff0000, 0x7fff7fff,
-                0x8000, 0xffff, 0x7fff8000, 0x7fffffff
-            };
-            
-            int difambMask = maskLookup[(material->flags >> 6) & 7];
-            targetData->paramDIF_AMB = (g_nitro3DRenderConfig.diffuseAmbientArg & ~difambMask) |
-                (material->paramDIF_AMB & difambMask);
-
-            int speemiMask = maskLookup[(material->flags >> 9) & 7];
-            targetData->paramSPE_EMI = (g_nitro3DRenderConfig.specularArg & ~speemiMask) |
-                (material->paramSPE_EMI & speemiMask);
-
-            targetData->paramPOLYGON_ATTR = (g_nitro3DRenderConfig.polygonAttrArg & ~material->maskPOLYGON_ATTR) |
-                (material->paramPOLYGON_ATTR & material->maskPOLYGON_ATTR);
-            targetData->paramTEXIMAGE_PARAMS = material->paramTEXIMAGE_PARAMS;
-            targetData->texturePaletteBase = material->texturePaletteVRAMOffset;
-
-            if (material->flags & 1)
-            {
-                intptr_t extensionDataAddress = (intptr_t)(material + 1);
-                if (!(material->flags & 2))
-                {
-                    Nitro3DMaterial::ExtensionData_Bit1* extensionData = 
-                        (Nitro3DMaterial::ExtensionData_Bit1*)extensionDataAddress;
-                    targetData->extensionScaleX = extensionData->scaleX;
-                    targetData->extensionScaleY = extensionData->scaleY;
-                    extensionDataAddress += sizeof(*extensionData);
-                }
-                else
-                    targetData->flags |= 1;
-
-                if (!(material->flags & 4))
-                {
-                    Nitro3DMaterial::ExtensionData_Bit2* extensionData =
-                        (Nitro3DMaterial::ExtensionData_Bit2*)extensionDataAddress;
-                    targetData->rotationSine = extensionData->sine;
-                    targetData->rotationCosine = extensionData->cosine;
-                    extensionDataAddress += sizeof(*extensionData);
-                }
-                else
-                    targetData->flags |= 2;
-                
-                if (!(material->flags & 8))
-                {
-                    Nitro3DMaterial::ExtensionData_Bit3* extensionData = 
-                        (Nitro3DMaterial::ExtensionData_Bit3*)extensionDataAddress;
-                    targetData->translateX = extensionData->translateX;
-                    targetData->translateY = extensionData->translateY;
-                }
-                else 
-                    targetData->flags |= 4;
-
-                targetData->flags |= 8;
+                Nitro3DMaterial::ExtensionData_Bit2* extensionData =
+                    (Nitro3DMaterial::ExtensionData_Bit2*)extensionDataAddress;
+                targetData->rotationSine = extensionData->sine;
+                targetData->rotationCosine = extensionData->cosine;
+                extensionDataAddress += sizeof(*extensionData);
             }
+            else
+                targetData->flags |= 2;
 
-            Nitro3DRenderContext* modelData = handler->context;
-            if (modelData->materialAnimations != NULL && TestBitfieldBit(modelData->animatedMaterials, idx))
-                modelData->pfnProcessMaterialAnimations(targetData, modelData->materialAnimations, idx);
+            if (!(material->flags & 8))
+            {
+                Nitro3DMaterial::ExtensionData_Bit3* extensionData =
+                    (Nitro3DMaterial::ExtensionData_Bit3*)extensionDataAddress;
+                targetData->translateX = extensionData->translateX;
+                targetData->translateY = extensionData->translateY;
+            }
+            else
+                targetData->flags |= 4;
+
+            targetData->flags |= 8;
+        }
+
+        Nitro3DRenderContext* modelData = handler->context;
+        if (modelData->materialAnimations != NULL && TestBitfieldBit(modelData->animatedMaterials, idx))
+            modelData->pfnProcessMaterialAnimations(targetData, modelData->materialAnimations, idx);
+
+        if (targetData->flags & (0x10 | 0x08))
+        {
+            targetData->materialWidth = material->width;
+            targetData->materialHeight = material->height;
+            targetData->materialScaleX = material->xScale;
+            targetData->materialScaleY = material->yScale;
+        }
+    }
+    handler->pMaterialRenderData = targetData;
+
+    if ((targetData->paramPOLYGON_ATTR & 0x1f0000) != 0) // alpha != 0
+    {
+        if (targetData->flags & 0x20)
+            targetData->paramPOLYGON_ATTR &= ~0x1f0000;
+        handler->flags &= ~(1 << RCH_FLAG_1);
+        if (!(handler->flags & (1 << RCH_FLAG_8)))
+        {
+            uint32_t commands[7];
+            commands[0] = COMBINE_GXFIFO_COMMANDS3(
+                GXFifoCommand_DiffuseAmbientReflect,
+                GXFifoCommand_SpecularReflectEmit,
+                GXFifoCommand_SetPolygonAttr);
+            commands[1] = targetData->paramDIF_AMB;
+            commands[2] = targetData->paramSPE_EMI;
+            commands[3] = targetData->paramPOLYGON_ATTR;
+            commands[4] = COMBINE_GXFIFO_COMMANDS2(
+                GXFifoCommand_SetTexImageParams,
+                GXFifoCommand_SetTexturePaletteBase);
+            commands[5] = targetData->paramTEXIMAGE_PARAMS;
+            commands[6] = targetData->texturePaletteBase;
+            Nitro3Di_SendFifoCommand(commands[0], &commands[1], 6);
 
             if (targetData->flags & (0x10 | 0x08))
-            {
-                targetData->materialWidth = material->width;
-                targetData->materialHeight = material->height;
-                targetData->materialScaleX = material->xScale;
-                targetData->materialScaleY = material->yScale;
-            }
-        }      
-        handler->pMaterialRenderData = targetData;
-    }
-
-    if (callbackStage == 2)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[4](handler);
-        callbackStage = (handler->hooks[4] != NULL) ? handler->hookStages[4] : 0;
-        flagbit6 = handler->flags & (1 << RCH_FLAG_6);
+                handler->pfnTextureMatrixCreate(targetData);
+        }
     }
     else
-        flagbit6 = 0;
-
-    if (flagbit6 == 0)
-    {
-        MaterialRenderData* targetData = handler->pMaterialRenderData;
-        if ((targetData->paramPOLYGON_ATTR & 0x1f0000) != 0) // alpha != 0
-        {
-            if (targetData->flags & 0x20)
-                targetData->paramPOLYGON_ATTR &= ~0x1f0000;
-            handler->flags &= ~(1 << RCH_FLAG_1);
-            if (!(handler->flags & (1 << RCH_FLAG_8)))
-            {
-                uint32_t commands[7];
-                commands[0] = COMBINE_GXFIFO_COMMANDS3(
-                    GXFifoCommand_DiffuseAmbientReflect,
-                    GXFifoCommand_SpecularReflectEmit,
-                    GXFifoCommand_SetPolygonAttr);
-                commands[1] = targetData->paramDIF_AMB;
-                commands[2] = targetData->paramSPE_EMI;
-                commands[3] = targetData->paramPOLYGON_ATTR;
-                commands[4] = COMBINE_GXFIFO_COMMANDS2(
-                    GXFifoCommand_SetTexImageParams,
-                    GXFifoCommand_SetTexturePaletteBase);
-                commands[5] = targetData->paramTEXIMAGE_PARAMS;
-                commands[6] = targetData->texturePaletteBase;
-                Nitro3Di_SendFifoCommand(commands[0], &commands[1], 6);
-
-                if (targetData->flags & (0x10 | 0x08))
-                    handler->pfnTextureMatrixCreate(targetData);
-            }
-        }
-        else
-            handler->flags |= (1 << RCH_FLAG_1);
-    }
-
-    if (callbackStage == 3)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[4](handler);
-    }
+        handler->flags |= (1 << RCH_FLAG_1);
 }
 
 // bind material
@@ -521,64 +478,29 @@ static void RenderCommand_4(Nitro3DRenderCommandHandler* handler, int modifier)
         if ((handler->flags & (1 << RCH_FLAG_0)) || !(handler->flags & (1 << RCH_FLAG_3)) || materialIdx != handler->boundMaterial)
         {
             Nitro3DMaterial* material = handler->modelMaterials->GetMaterialByIndex(materialIdx);
-            // MaterialBindProc
-            s_materialBindProcs[material->bindMethod](handler, modifier, material, materialIdx);
+            if (material->bindMethod != 0) host_halt(6);
+            MaterialBindProc(handler, modifier, material, materialIdx);
         }
     }
     handler->instructionPointer += 2;
 }
 
-static void MeshDrawProc(Nitro3DRenderCommandHandler* handler, int modifier, Nitro3DMesh* mesh, unsigned int meshIdx)
+static void RenderCommand_5(Nitro3DRenderCommandHandler* handler, int)
 {
-    int callbackStage = (handler->hooks[5] != NULL) ? handler->hookStages[5] : 0;
-    unsigned int flagbit6;
-    if (callbackStage == 1)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[5](handler);
-        callbackStage = (handler->hooks[5] != NULL) ? handler->hookStages[5] : 0;
-        flagbit6 = handler->flags & (1 << RCH_FLAG_6);
-    }
-    else
-        flagbit6 = 0;
-
-    if (flagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
-    {
-        // Map meshes are immutable after zone lighting. Even the short ones
-        // contain no matrix operations, so the browser can run the entire
-        // list from the ROM at this point in the draw order.
-        if (handler->hooks[8] == func_020e2fc0)
-            DrawFromMemory(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
-        else
-            Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
-    }
-
-    if (callbackStage == 2)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[5](handler);
-        callbackStage = (handler->hooks[5] != NULL) ? handler->hookStages[5] : 0;
-    }
-
-    if (callbackStage == 3)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[5](handler);
-    }
-}
-
-// draw mesh
-// parameters: index of mesh to draw
-static void RenderCommand_5(Nitro3DRenderCommandHandler* handler, int modifier)
-{
-    if (!(handler->flags & (1 << RCH_FLAG_9)) && (handler->flags & (1 << RCH_FLAG_0)) && !(handler->flags & (1 << RCH_FLAG_1)))
-    {
-        int meshIdx = handler->instructionPointer[1];
-        Nitro3DNameList* meshList = handler->meshList;
-        Nitro3DMesh* mesh = meshList->GetEntryFromu32Offset<Nitro3DMesh>(meshIdx);
-        s_meshDrawProcs[mesh->drawMethod](handler, modifier, mesh, meshIdx);
-    }
+    int meshIdx = handler->instructionPointer[1];
     handler->instructionPointer += 2;
+    const unsigned int skip = (1 << RCH_FLAG_9) | (1 << RCH_FLAG_8) | (1 << RCH_FLAG_1);
+    if ((handler->flags & skip) || !(handler->flags & (1 << RCH_FLAG_0))) return;
+
+    Nitro3DMesh* mesh = handler->meshList->GetEntryFromu32Offset<Nitro3DMesh>(meshIdx);
+    if (mesh->drawMethod != 0) host_halt(6);
+    // Map meshes are immutable after zone lighting. Even the short ones
+    // contain no matrix operations, so the browser can run the entire
+    // list from the ROM at this point in the draw order.
+    if (handler->hooks[8] == func_020e2fc0)
+        DrawFromMemory(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
+    else
+        Nitro3Di_SendRawDataToFifo(mesh->GetGPUCommands(), mesh->gpuCommandsLength);
 }
 
 // multiply current matrix by bone matrix (on the left)
