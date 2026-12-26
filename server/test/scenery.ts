@@ -1,4 +1,4 @@
-import { COMMAND_WORDS, DRAW_FROM_MEMORY } from "@dqix/wire/picture";
+import { COMMAND_WORDS, DRAW_FROM_MEMORY, MODEL_BOUNDS } from "@dqix/wire/picture";
 import type { Update } from "@dqix/wire/stream";
 
 // Zone meshes can colour and emit vertices. A matrix, visibility test or
@@ -59,5 +59,46 @@ export function inlineScenery(picture: Update, kept: Update["lists"] = new Map()
     scene: hero ? { ...scene, hero } : scene,
     drawing: Uint32Array.from(out),
     lists: kept,
+  };
+}
+
+// The old build sent all six box coordinates and the temporary scale.
+// Only normalize the precise push/scale/empty triangle/test/pop sequence.
+// Every other command, including the decision to draw each mesh, must match.
+export function normalizeBounds(picture: Update): Update {
+  const { drawing, scene } = picture;
+  const out: number[] = [];
+  let begin = 0,
+    end = 0;
+  for (let i = 0; i < drawing.length; ) {
+    if (i === scene.hero?.[0]) begin = out.length;
+    const header = drawing[i] ?? 0;
+    if (
+      header === 0x11 &&
+      drawing[i + 1] === 0x31b &&
+      drawing[i + 2] === drawing[i + 3] &&
+      drawing[i + 2] === drawing[i + 4] &&
+      drawing[i + 5] === 0x129 &&
+      drawing[i + 6] === 0x30c1 &&
+      drawing[i + 7] === 0x140 &&
+      drawing[i + 8] === 0 &&
+      drawing[i + 9] === 0x41 &&
+      drawing[i + 10] === 0x370 &&
+      drawing[i + 14] === 0x112 &&
+      drawing[i + 15] === 1
+    ) {
+      out.push(MODEL_BOUNDS);
+      i += 16;
+    } else {
+      const next = i + 1 + (header >>> 8);
+      while (i < next) out.push(drawing[i++] ?? 0);
+    }
+    if (i === scene.hero?.[1]) end = out.length;
+  }
+  if (out.length === drawing.length) return picture;
+  return {
+    ...picture,
+    scene: scene.hero ? { ...scene, hero: [begin, end] } : scene,
+    drawing: Uint32Array.from(out),
   };
 }

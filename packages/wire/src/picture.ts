@@ -24,11 +24,15 @@ export const REGIONS = [
   [0x07000000, 0x800], // sprite lists
 ] as const;
 
+/** Preserve the matrix slot and polygon state after the server tests a model. */
+export const MODEL_BOUNDS = 0xf7;
+
 /** How many words follow each command; the others are not commands. */
 export const COMMAND_WORDS: Record<number, number> = {
   16: 1, 17: 0, 18: 1, 19: 1, 20: 1, 21: 0, 22: 16, 23: 12, 24: 16, 25: 12, 26: 9, 27: 3, 28: 3,
   32: 1, 33: 1, 34: 1, 35: 2, 36: 1, 37: 1, 38: 1, 39: 1, 40: 1, 41: 1, 42: 1, 43: 1,
   48: 1, 49: 1, 50: 1, 51: 1, 52: 32, 64: 1, 65: 0, 80: 1, 96: 1, 112: 3, 113: 2, 114: 1,
+  [MODEL_BOUNDS]: 0,
 }; // biome-ignore format: a table
 
 /** Our own 3D command: draw the list of commands at an address, of so many bytes. */
