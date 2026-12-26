@@ -340,14 +340,11 @@ export function start(
     }
   }
 
-  // One durable sync per tick. The existing per-game and per-Visit transactions
-  // become savepoints, so an individual stale write can still fail independently.
-  const commitFrame = accounts.db.transaction((groups: Set<Visit>, ready: Set<Socket>, batch: Game[]) => {
+  function commitFrame(groups: Set<Visit>, ready: Set<Socket>) {
     const firsts: MapFirst[] = [];
     // Every seat runs exactly once, even if its owner cannot receive pictures.
     for (const group of groups) {
       const games = [...group.seats.values()];
-      batch.push(...games);
       try {
         const inputs = [];
         for (const [slot, game] of group.seats) {
@@ -356,8 +353,6 @@ export function start(
         }
         firsts.push(...group.advance(inputs));
       } catch (e) {
-        if (!accounts.db.inTransaction) throw e;
-        batch.length -= games.length;
         stopped += games.length;
         online.stop(games, e);
       }
@@ -367,20 +362,17 @@ export function start(
     for (const socket of ready) {
       const { game, controls, visit } = socket.data;
       if (!game || visit || sockets.get(game.hero) !== socket) continue;
-      batch.push(game);
       try {
         const guests = socket.data.innTick++ % 60 === 0 ? online.guests(socket) : undefined;
         const news = game.advance(controls.advance(), guests);
         if (news) firsts.push(...news);
       } catch (e) {
-        if (!accounts.db.inTransaction) throw e;
-        batch.pop();
         stopped++;
         online.stop([game], e);
       }
     }
     return firsts;
-  });
+  }
 
   function advance() {
     const now = Date.now();
@@ -406,17 +398,7 @@ export function start(
       else data.listen = true;
     }
     if (!sockets.size) return;
-    const batch: Game[] = [];
-    let firsts: MapFirst[];
-    try {
-      firsts = commitFrame(groups, ready, batch);
-    } catch (e) {
-      // A failed outer commit invalidates all consoles that stepped, including
-      // absent seats and any Visit that dissolved during this frame.
-      stopped += batch.length;
-      online.stop(batch, e);
-      return;
-    }
+    const firsts = commitFrame(groups, ready);
     // Only successful commits return news. Boot and replay never publish it.
     for (const first of firsts) {
       const event = announcement(tables, first);

@@ -181,14 +181,13 @@ export class Game {
     this.db.query("DELETE FROM inputs WHERE hero=?").run(this.hero);
   }
 
-  checkpoint(state = this.console.state(), host: string | null = null) {
-    this.db.transaction(() => {
-      const result = this.db
-        .query(`UPDATE games SET checkpoint=frame,held=? WHERE ${ownership}`)
-        .run(this.#pressed, this.hero, this.frame, host);
-      if (!result.changes) throw new Error("stale checkpoint");
-      this.#snapshot(state);
-    })();
+  checkpoint(state = this.console.state(), host: string | null = null): void {
+    if (!this.db.inTransaction) return this.db.transaction(() => this.checkpoint(state, host))();
+    const result = this.db
+      .query(`UPDATE games SET checkpoint=frame,held=? WHERE ${ownership}`)
+      .run(this.#pressed, this.hero, this.frame, host);
+    if (!result.changes) throw new Error("stale checkpoint");
+    this.#snapshot(state);
   }
 
   background() {
