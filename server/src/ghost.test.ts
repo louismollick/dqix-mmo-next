@@ -8,6 +8,7 @@ import { DRAW_FROM_MEMORY } from "@dqix/wire/picture";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
+import { JOINT_WORDS } from "../../client/src/render/mesh.ts";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
 import { FieldModels, fieldHero } from "./ghost.ts";
 import { shownBy, takePicture } from "./picture.ts";
@@ -28,6 +29,34 @@ function fixture(name: string, changeGear = false) {
       save.writeUInt32LE(crc32(save.subarray(at + 136, at + 28644)), at + 132);
     }
   return save;
+}
+
+// Project the submitted palette independently of the vertex shader so
+// the camera comparison still checks each vertex, including blended bones.
+function projected(drawing: Uint32Array, lists: ReadonlyMap<number, Uint8Array>) {
+  const polygons = new Geometry().run(drawing, lists);
+  const positions = [...polygons.positions.subarray(0, polygons.vertexCount * 4)];
+  const coordinates = polygons.meshes.flatMap((draw) => {
+    if (!draw) return [];
+    const { mesh, matrices: m } = draw;
+    for (const { x, y, z, joint } of mesh.vertices) {
+      for (let k = 0; k < 4; k++) {
+        const i = joint * JOINT_WORDS + k;
+        positions.push(
+          Math.floor((x * (m[i] ?? 0) + y * (m[i + 4] ?? 0) + z * (m[i + 8] ?? 0)) / 4096) + (m[i + 12] ?? 0),
+        );
+      }
+    }
+    return [
+      {
+        uv: mesh.vertices.map((v) => v.uv),
+        texture: draw.texture,
+        mode: draw.image >>> 30,
+        inherited: draw.inherited.slice(0, 4),
+      },
+    ];
+  });
+  return { positions, coordinates, vertexCount: positions.length / 4, polygons };
 }
 
 withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into the viewer's camera", () => {
@@ -73,7 +102,8 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     expect(update.ghosts[0]?.textures).toEqual(sent[0]?.textures);
     const [ghost] = update.ghosts;
     if (!ghost) throw new Error("Missing field Hero");
-    const polygons = new Geometry().run(ghost.drawing, ghost.lists);
+    const result = projected(ghost.drawing, ghost.lists);
+    const { polygons } = result;
     const memory = new Memory();
     memory.load(takePicture(other).memory);
     const seen = new Set<number>();
@@ -93,7 +123,7 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
       );
     }
     expect(seen.size).toBe(8);
-    return polygons;
+    return result;
   }
   const idle = draw();
   for (let i = 0; i < 40; i++) other.frame({ buttons: BUTTONS.left });
@@ -101,8 +131,7 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const moving = draw();
   expect(moving.vertexCount).toBeGreaterThan(500);
   // Moving horizontally alone would leave every vertex at the same height.
-  const heights = (p: typeof moving) =>
-    p.positions.subarray(0, p.vertexCount * 4).filter((_, i) => i % 4 === 1);
+  const heights = (p: typeof moving) => p.positions.filter((_, i) => i % 4 === 1);
   expect(heights(moving)).not.toEqual(heights(idle));
   expect(takePicture(other).drawing).toEqual(source.drawing);
 
@@ -112,11 +141,11 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
   const original = decodeDrawing(source.drawing.subarray(begin, end)).drawing;
-  const native = new Geometry().run(original, source.lists);
+  const native = projected(original, source.lists);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
   expect(native.vertexCount).not.toBe(
-    new Geometry().run(decodeDrawing(reverse.drawing).drawing, reverse.lists).vertexCount,
+    projected(decodeDrawing(reverse.drawing).drawing, reverse.lists).vertexCount,
   );
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);

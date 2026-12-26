@@ -1,15 +1,15 @@
 import type { Update } from "@dqix/wire/stream";
 import { Geometry, type Polygons } from "./geometry.ts";
 import type { Plan } from "./layout.ts";
+import { meshBounds } from "./mesh.ts";
 import { fit } from "./present.ts";
 
-function project({ positions, vertexCount }: Polygons, plan: Plan, width: number, height: number) {
+function project({ positions, vertexCount, meshes }: Polygons, plan: Plan, width: number, height: number) {
   const main = plan.pieces.find((p) => p.from === "main");
-  if (!main || !vertexCount) return;
-  let left = Infinity,
-    right = -Infinity,
-    head = Infinity,
-    feet = -Infinity;
+  if (!main) return;
+  const bounds = meshBounds(meshes, true);
+  if (!bounds) return;
+  let { left, right, top: head, bottom: feet } = bounds;
   for (let i = 0; i < vertexCount * 4; i += 4) {
     const w = positions[i + 3] ?? 0;
     if (w <= 0) return;

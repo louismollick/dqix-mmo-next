@@ -7,6 +7,7 @@
  */
 import { type FlatPicture, HEIGHT, HOW, ON_TOP, WIDTH } from "./flat.ts";
 import { NO_CORNER, type Polygons } from "./geometry.ts";
+import { meshBounds } from "./mesh.ts";
 import { formatOf } from "./textures.ts";
 import { Reach, reachOf } from "./wide.ts";
 
@@ -63,7 +64,9 @@ export function findWorldParts(polygons: Polygons): WorldParts {
   };
   const pieces: { polygon: number; box: Box; group: Box }[] = [];
   for (let i = 0; i < polygons.count; i++) {
-    const { box, isFlat } = boxOf(polygons, i);
+    const mesh = polygons.meshes[i];
+    const { box, isFlat } = mesh ? { box: meshBounds([mesh]), isFlat: false } : boxOf(polygons, i);
+    if (!box) continue;
     if (!isFlat) {
       const [left, top] = [Math.max(0, box.left) >> 3, Math.max(0, box.top) >> 3];
       const [right, bottom] = [Math.min(255, box.right) >> 3, Math.min(191, box.bottom) >> 3];
