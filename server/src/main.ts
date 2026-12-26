@@ -315,8 +315,9 @@ export function start(
       },
     },
   });
-  // Keep the WAL sync off the frame loop. Leave SQLite's default in place
-  // for tools and restore it if the worker stops.
+  // Sync committed pages off the frame loop. Under continuous writes the
+  // worker can keep copying pages without ever catching the last commit.
+  // Let the writer finish and recycle the WAL at about 32 MiB (4 KiB pages).
   const { db } = accounts;
   const wal =
     db.filename && db.filename !== ":memory:"
@@ -325,7 +326,7 @@ export function start(
   const stoppedWal =
     wal &&
     new Promise<void>((resolve) => {
-      db.exec("PRAGMA wal_autocheckpoint=0");
+      db.exec("PRAGMA wal_autocheckpoint=8192");
       wal.on("error", console.error);
       wal.once("exit", () => {
         db.exec("PRAGMA wal_autocheckpoint=1000");
