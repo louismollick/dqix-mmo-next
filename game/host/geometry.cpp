@@ -617,6 +617,21 @@ static void saveQuadMatrix()
     runMatrixCommand(0x12, &one);
 }
 
+extern "C" void BeginSky()
+{
+    const unsigned material[] = {0x130, 0, 0x131, 0, 0x12a, 0, 0x129, 0x1f00c0};
+    copyWords(material, 8);
+}
+
+extern "C" void DrawSkyGradient(unsigned outer, unsigned inner, int scale, int center)
+{
+    saveQuadMatrix();
+    write(0xfc | 3 << 8);
+    write(outer | inner << 16);
+    write(scale);
+    write(center);
+}
+
 void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
 {
     saveQuadMatrix();

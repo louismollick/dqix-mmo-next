@@ -1004,16 +1004,16 @@ void LightingManager::MaybeComputeHorizonPosition()
     }
 }
 
+extern "C" void BeginSky();
+extern "C" void DrawSkyGradient(unsigned outer, unsigned inner, int scale, int center);
+
 void LightingManager::DrawBackgroundGradient()
 {
     if (pZone_ == NULL)
         return;
 
-    GXFIFO_DIFFUSE_AMBIENT = 0;
-    GXFIFO_SPECULAR_EMISSION = 0;
-    GXFIFO_TEXIMAGE_PARAMS = 0;
-    // alpha = 31, enable front-face rendering and back-face rendering
-    GXFIFO_POLYGON_ATTRIBUTES = (0x1f << 16) | (1 << 7) | (1 << 6);
+    // The material reset applies even in zones with no gradient.
+    BeginSky();
     (void*)GameState::GetInstance();
     unsigned short outerColor;
     unsigned short innerColor;
@@ -1047,97 +1047,8 @@ void LightingManager::DrawBackgroundGradient()
         }
     }
         
-    fix16_t yExtra = 4096.0f * lightingInfo->gradientCenterOffset_;
-    
-    int outerRed, outerGreen, outerBlue;
-    int innerRed, innerGreen, innerBlue;
-
-    outerRed = outerColor & 0x1f;
-    innerRed = innerColor & 0x1f;
-    outerGreen = (outerColor & 0x3e0) >> 5;
-    outerBlue = (outerColor & 0x7c00) >> 10;
-    innerGreen = (innerColor & 0x3e0) >> 5;
-    innerBlue = (innerColor & 0x7c00) >> 10;
-
-    float deltaRed = (outerRed - innerRed) / 0.5f;
-    float deltaGreen = (outerGreen - innerGreen) / 0.5f;
-    float deltaBlue = (outerBlue - innerBlue) / 0.5f;
-    if (lightRGBScale_ != 1 << 12)
-    {
-        float scale = lightRGBScale_ / 4096.0f;
-        outerRed *= scale;
-        outerGreen *= scale;
-        outerBlue *= scale;
-        innerRed *= scale;
-        innerGreen *= scale;
-        innerBlue *= scale;
-        deltaRed *= scale;
-        deltaGreen *= scale;
-        deltaBlue *= scale;
-    }
-
-    unsigned short bottomColor = (outerRed) | (outerGreen << 5) | (outerBlue << 10);
-    unsigned short topColor = bottomColor;
-    unsigned short middleColor = innerRed | (innerGreen << 5) | (innerBlue << 10);
-    
-    fix32_t center = gradientCenterNorm_ + yExtra;
-    if (center >= 0x800)
-    {
-        float shorterLength = 1.0f - (center / 4096.0f);
-        unsigned char finalInnerRed = innerRed + (int)(deltaRed * shorterLength);
-        unsigned char finalInnerGreen = innerGreen + (int)(deltaGreen * shorterLength);
-        unsigned char finalInnerBlue = innerBlue + (int)(deltaBlue * shorterLength);
-        bottomColor = finalInnerRed | (finalInnerGreen << 5) | (finalInnerBlue << 10);
-    }
-    else
-    {
-        float shorterLength = center / 4096.0f;
-        unsigned char finalInnerRed = innerRed + (int)(deltaRed * shorterLength);
-        unsigned char finalInnerGreen = innerGreen + (int)(deltaGreen * shorterLength);
-        unsigned char finalInnerBlue = innerBlue + (int)(deltaBlue * shorterLength);
-        topColor = finalInnerRed | (finalInnerGreen << 5) | (finalInnerBlue << 10);
-    }
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_TRANSLATE = 0;
-    GXFIFO_MATRIX_TRANSLATE = -1024 << 12;
-    GXFIFO_MATRIX_SCALE = 256 << 12;
-    GXFIFO_MATRIX_SCALE = 192 << 12;
-    GXFIFO_MATRIX_SCALE = 1 << 12;
-    GXFIFO_POLYGON_BEGIN = 1;
-    GXFIFO_VERTEX_COLOR = bottomColor;
-
-    // bottom left vertex
-    GXFIFO_VERTEX_16 = ((1 << 12) << 16) | 0;
-    GXFIFO_VERTEX_16 = 1 << 12;
-    // bottom right vertex
-    GXFIFO_VERTEX_16 = ((1 << 12) << 16) | (1 << 12);
-    GXFIFO_VERTEX_16 = 1 << 12;
-
-    GXFIFO_VERTEX_COLOR = middleColor;
-    // middle right
-    GXFIFO_VERTEX_16 = ((unsigned short)(short)(gradientCenterNorm_ + yExtra)) << 16 | (1 << 12);
-    GXFIFO_VERTEX_16 = 1 << 12;
-    // middle left
-    GXFIFO_VERTEX_16 = ((unsigned short)(short)(gradientCenterNorm_ + yExtra)) << 16;
-    GXFIFO_VERTEX_16 = 1 << 12;
-    // middle left again
-    GXFIFO_VERTEX_16 = ((unsigned short)(short)(gradientCenterNorm_ + yExtra)) << 16;
-    GXFIFO_VERTEX_16 = 1 << 12;
-    // middle right again
-    GXFIFO_VERTEX_16 = ((unsigned short)(short)(gradientCenterNorm_ + yExtra)) << 16 | (1 << 12);
-    GXFIFO_VERTEX_16 = 1 << 12;
-
-    GXFIFO_VERTEX_COLOR = topColor;
-    // top right
-    GXFIFO_VERTEX_16 = (0 << 16) | (1 << 12);
-    GXFIFO_VERTEX_16 = 1 << 12;
-    // top left
-    GXFIFO_VERTEX_16 = (0 << 16) | 0;
-    GXFIFO_VERTEX_16 = 1 << 12;
-
-    GXFIFO_POLYGON_END = 0;
-    GXFIFO_MATRIX_POP = 1;
+    const fix16_t offset = 4096.0f * lightingInfo->gradientCenterOffset_;
+    DrawSkyGradient(outerColor, innerColor, lightRGBScale_, gradientCenterNorm_ + offset);
 }
 
 void LightingManager::BeginFade(fix16_t targetBrightness, unsigned short length)

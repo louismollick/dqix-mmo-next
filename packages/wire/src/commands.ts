@@ -14,6 +14,7 @@ export const DRAW_FADE = 0xf6;
 export const TEXTURE_TRANSFORM = 0xf8;
 export const DRAW_WINDOW = 0x16f9;
 export const DRAW_BILLBOARD = 0xfa;
+export const DRAW_SKY = 0xfc;
 
 // SubmitModelConfig uses several ordinary headers so that a sparse update
 // can change the camera without resending the lights or object transform.
@@ -28,6 +29,7 @@ const texture: Kind = {
   draw: textureMatrix,
 };
 export const COMMANDS: Record<number, Kind> = {
+  [DRAW_SKY]: { args: 3, size: () => 44, draw: sky },
   [DRAW_BILLBOARD]: { args: 7, size: () => 25, draw: billboard },
   [DRAW_WINDOW & 255]: { args: DRAW_WINDOW >>> 8, size: windowSize, draw: drawWindow },
   [DRAW_GLYPH]: { args: 8, size: () => 64, draw: (r, i, out, to) => out.set(glyph(r, i), to) },
@@ -49,6 +51,41 @@ export function configArgs(raw: Uint32Array, i: number) {
   )
     throw Error("Invalid model configuration");
   return config.args;
+}
+
+// Two screen-wide quads meet at the horizon. The shorter side reaches
+// only part of the outer colour. Preserve the game's single-precision
+// fade and truncation, including horizons outside the viewport.
+function sky(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
+  const colours = raw[at + 1] ?? 0;
+  const scale = ((raw[at + 2] ?? 0) | 0) / 4096;
+  const center = (raw[at + 3] ?? 0) | 0;
+  const fraction = Math.min(center, 4096 - center) / 4096;
+  let outer = 0,
+    inner = 0,
+    edge = 0;
+  for (let shift = 0; shift <= 10; shift += 5) {
+    const a = (colours >>> shift) & 31;
+    const b = (colours >>> (shift + 16)) & 31;
+    const middle = Math.trunc(b * scale);
+    const delta = Math.fround(2 * (a - b) * scale);
+    outer |= Math.trunc(a * scale) << shift;
+    inner |= middle << shift;
+    edge |= ((middle + Math.trunc(Math.fround(delta * fraction))) & 255) << shift;
+  }
+  const bottom = (center >= 2048 ? edge : outer) & 65535;
+  const top = (center >= 2048 ? outer : edge) & 65535;
+  const left = center << 16,
+    right = left | 4096;
+  // biome-ignore format: one pair of vertices per line
+  out.set([
+    0x11, 0x31c, 0, 0, -4194304, 0x31b, 1048576, 786432, 4096, 0x140, 1,
+    0x120, bottom, 0x223, 0x10000000, 4096, 0x223, 0x10001000, 4096,
+    0x120, inner & 65535, 0x223, right, 4096, 0x223, left, 4096,
+    0x223, left, 4096, 0x223, right, 4096,
+    0x120, top, 0x223, 4096, 4096, 0x223, 0, 4096,
+    0x41, 0x112, 1,
+  ], to);
 }
 
 // Axis-aligned scenery shares a camera-facing up vector. Freely

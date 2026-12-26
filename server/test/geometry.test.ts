@@ -360,3 +360,31 @@ test.skipIf(!debug)("billboards preserve the saved projection and the next bone 
   expect(c.view.getUint32(draw, true)).toBe(end);
   expect(c.view.getUint32(handler + 8, true)).toBe(0x140);
 });
+
+test.skipIf(!debug)("sky fades follow the horizon across the midpoint and past the screen", () => {
+  if (!program) throw Error("Missing debug program");
+  const c = new Console(program, { bootTime });
+  const chip = c.game as typeof c.game & {
+    StartGeometry(): void;
+    gDrawing: WebAssembly.Global;
+    DrawSkyGradient(outer: number, inner: number, scale: number, center: number): void;
+  };
+  chip.StartGeometry();
+  const draw = c.view.getUint32(chip.gDrawing.value, true);
+  function colours(center: number, scale = 4096) {
+    const start = c.view.getUint32(draw, true);
+    chip.DrawSkyGradient(0x7fff, 31, scale, center);
+    const count = c.view.getUint32(draw, true) - start;
+    expect(count).toBe(4);
+    const raw = new Uint32Array(c.memory.buffer, draw + 4 + 4 * start, count);
+    const { drawing } = decodeDrawing(raw);
+    expect(drawing.length).toBe(44);
+    expect(drawing[22]).toBe(((center << 16) | 4096) >>> 0);
+    expect(drawing[28]).toBe((center << 16) >>> 0);
+    return [drawing[12], drawing[20], drawing[34]];
+  }
+  expect(colours(1800)).toEqual([32767, 31, 28543]);
+  expect(colours(4096 - 1800)).toEqual([28543, 31, 32767]);
+  expect(colours(2048, 2048)).toEqual([15855, 15, 15855]);
+  expect(colours(-512)).toEqual([32767, 31, ((249 << 10) | (249 << 5) | 31) & 65535]);
+});
