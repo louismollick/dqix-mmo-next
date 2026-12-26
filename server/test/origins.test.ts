@@ -5,6 +5,7 @@ import { faces, GLYPH_SIZE, glyphOrigin, readFont } from "@dqix/rom/glyph";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { Reader, Writer } from "@dqix/wire/bytes";
+import { MODEL } from "@dqix/wire/model";
 import { select, TextureReader, textureBytes } from "@dqix/wire/textures";
 import { border, rectangle, stamp, Tiles, WINDOW_TILES } from "@dqix/wire/tiles";
 import { Console, loadProgram } from "../src/console.ts";
@@ -159,6 +160,33 @@ test("a short upload from a decoded BIOS stream names its file and offset", () =
 
 const { DQIX_ROM = "" } = process.env;
 const program = DQIX_ROM ? loadProgram(DQIX_ROM) : null;
+
+test.skipIf(!program)("a reused clip address follows its current source across a restore", () => {
+  if (!program) throw new Error("Missing program");
+  const art = new ArtIndex(fixture());
+  const data = Uint8Array.of(1, 2, 3, 4, 1, 2, 3, 4);
+  art.models.set(10, [{ file: 1, member: 0, part: 0, start: 0, data }]);
+  art.models.set(20, [{ file: 2, member: 0, part: 0, start: 0, data }]);
+  const c = new Console({ ...program, art }, { bootTime: 1760000000 });
+  const at = 0x02200000;
+  c.memory.set(data, at);
+  // A single joint clip. Its length comes from the source, not the record.
+  const record = new Uint32Array(27);
+  record[0] = MODEL | ((record.length - 1) << 8);
+  record[16] = 1;
+  record[17] = at;
+  const clip = () => c.models.resources(record).get(at);
+  c.origins.read(at, 4, 4, 10);
+  expect(clip()).toMatchObject({ file: 1, offset: 4, length: 4 });
+  c.origins.read(at, 8, 0, 10);
+  expect(clip()).toMatchObject({ file: 1, offset: 0, length: 8 });
+  const state = c.state();
+  c.origins.read(at, 8, 0, 20);
+  expect(clip()?.file).toBe(2);
+  c.restore(state);
+  expect(clip()?.file).toBe(1);
+});
+
 const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "CpuSet");
 test.skipIf(!debug)("the host repeats origins along with overlapping byte, halfword and word copies", () => {
   if (!program) throw new Error("Missing debug program");
