@@ -18,6 +18,7 @@ import { model } from "./model.ts";
 
 type Resolve = (handle: number) => Uint8Array | undefined;
 type Mesh = ReturnType<typeof model>["meshes"][number];
+type Bind = (material: Material) => void;
 type Draw = (mesh: Mesh, matrices: Matrices, material: Material) => void;
 
 // The handle can be rebound after a scene change. Cache by the immutable
@@ -56,9 +57,8 @@ export class ModelPlayer {
   readonly #translation = new Int32Array(12);
   readonly #axis = new Int32Array(3);
   readonly #view = new Int32Array(12);
-  #out: Uint32Array | undefined;
-  #buffer: Uint32Array | undefined;
-  #at = 0;
+  #writer: Words | undefined;
+  #buffer?: Words;
   constructor(private readonly resolve: Resolve) {}
 
   command(words: Uint32Array, at: number) {
@@ -83,32 +83,30 @@ export class ModelPlayer {
     else this.matrices.command(words, at);
   }
 
-  /** Returned words live until the next call. */
+  /** Reference output for story comparisons. Returned words live until the next call. */
   words(record: ModelRecord) {
-    this.#at = 0;
-    this.#out = this.#buffer ??= new Uint32Array(MAX_DRAWING);
+    this.#buffer ??= new Words();
+    const out = this.#buffer;
+    out.at = 0;
+    this.#writer = out;
     try {
-      this.draw(record);
-      if (this.#at > MAX_DRAWING) throw Error("Oversized model");
-      return this.#out.subarray(0, this.#at);
+      this.draw(
+        record,
+        (mesh) => out.emit(0x200 | DRAW_FROM_MEMORY, record.model + mesh.offset, mesh.size),
+        (m) => {
+          out.emit(0x130, m.diffuse, 0x131, m.specular, 0x129, m.polygon, 0x12a, m.texture, 0x12b, m.palette);
+          if (m.transform) out.matrix(0x900 | TEXTURE_TRANSFORM, m.uv);
+        },
+      );
+      if (out.at > MAX_DRAWING) throw Error("Oversized model");
+      return out.data.subarray(0, out.at);
     } finally {
-      this.#out = undefined;
+      this.#writer = undefined;
     }
   }
 
-  #emit(...args: number[]) {
-    if (this.#out) {
-      this.#out.set(args, this.#at);
-      this.#at += args.length;
-    }
-  }
-  #matrix(header: number, m: Int32Array | Uint32Array, offset = 0) {
-    if (!this.#out) return;
-    this.#out[this.#at++] = header;
-    for (let i = 0; i < header >>> 8; i++) this.#out[this.#at++] = get(m, i + offset);
-  }
   #scale(x: number, y = x, z = x) {
-    this.#emit(0x31b, x, y, z);
+    this.#writer?.emit(0x31b, x, y, z);
     this.matrices.scale(x, y, z);
   }
   #joint(base: Joint, index: number, parent: number, rule: number, layers: JointLayer[]) {
@@ -131,11 +129,11 @@ export class ModelPlayer {
       r = !!(channels & ROTATION);
     if (inherited && t) {
       for (let i = 0; i < 3; i++) this.#translation[9 + i] = Math.floor((get(m, 9 + i) * get(p, i)) / 4096);
-      this.#matrix(0x31c, this.#translation, 9);
+      this.#writer?.matrix(0x31c, this.#translation, 9);
       this.matrices.multiply(this.#translation, true, false);
-      if (r) this.#matrix(0x91a, m);
-    } else if (r) this.#matrix(t ? 0xc19 : 0x91a, m);
-    else if (t) this.#matrix(0x31c, m, 9);
+      if (r) this.#writer?.matrix(0x91a, m);
+    } else if (r) this.#writer?.matrix(t ? 0xc19 : 0x91a, m);
+    else if (t) this.#writer?.matrix(0x31c, m, 9);
     this.matrices.multiply(m, t && !inherited, r);
     if (inherited) this.#scale(get(p, 0), get(p, 1), get(p, 2));
     if (local) this.#scale(get(m, 12), get(m, 13), get(m, 14));
@@ -178,7 +176,7 @@ export class ModelPlayer {
         m[4] = y;
         m[8] = z;
       }
-      this.#emit(
+      this.#writer?.emit(
         0x700 | DRAW_BILLBOARD,
         +free,
         free ? x : get(axis, 0),
@@ -190,13 +188,13 @@ export class ModelPlayer {
       );
       normal.set(m);
     } else {
-      this.#emit(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2);
-      this.#matrix(0xc17, m);
+      this.#writer?.emit(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2);
+      this.#writer?.matrix(0xc17, m);
       normal.set(m);
       this.#scale(x, y, z);
     }
   }
-  #bind(r: ModelRecord, index: number) {
+  #bind(r: ModelRecord, index: number, bind?: Bind) {
     const m = this.material,
       src = r.materials;
     m.bind(get(read(this.resolve, src.model).materials, index), src);
@@ -208,23 +206,20 @@ export class ModelPlayer {
       clip.tracks[id & 255]?.(m, frame, c.texture ? textures(this.resolve, c.texture) : undefined);
     }
     if (!(m.polygon & 0x1f0000)) return false;
-    this.#emit(0x130, m.diffuse, 0x131, m.specular, 0x129, m.polygon, 0x12a, m.texture, 0x12b, m.palette);
-    if (m.transform) this.#matrix(0x900 | TEXTURE_TRANSFORM, m.uv);
+    bind?.(m);
     return true;
-  }
-  #mesh(handle: number, mesh: Mesh, visit?: Draw) {
-    this.#emit(0x200 | DRAW_FROM_MEMORY, handle + mesh.offset, mesh.size);
-    visit?.(mesh, this.matrices, this.material);
   }
 
   /** A mesh consumer borrows live state, including all 32 matrix slots, until
-   * its callback returns. The command writer uses the same evaluation. */
-  draw(r: ModelRecord, visit?: Draw) {
+   * its callback returns. A bind writes the registers even if no visible
+   * mesh follows. A single-part draw without a bind inherits those writes. */
+  draw(r: ModelRecord, visit?: Draw, onBind?: Bind) {
     const data = read(this.resolve, r.model);
     if (r.single) {
       const { material, mesh, bind } = r.single;
       if (data.scale !== 4096) this.#scale(data.scale);
-      if (!bind || this.#bind(r, material)) this.#mesh(r.model, get(data.meshes, mesh), visit);
+      if (!bind || this.#bind(r, material, onBind))
+        visit?.(get(data.meshes, mesh), this.matrices, this.material);
       if (data.inverse !== 4096) this.#scale(data.inverse);
       return;
     }
@@ -251,21 +246,21 @@ export class ModelPlayer {
         }
         case 3:
           if (visible) {
-            this.#emit(0x114, cmd.index);
+            this.#writer?.emit(0x114, cmd.index);
             this.matrices.restore(cmd.index);
           }
           break;
         case 4:
-          opaque = this.#bind(r, cmd.index);
+          opaque = this.#bind(r, cmd.index, onBind);
           break;
         case 5:
-          if (visible && opaque) this.#mesh(r.model, get(data.meshes, cmd.index), visit);
+          if (visible && opaque) visit?.(get(data.meshes, cmd.index), this.matrices, this.material);
           break;
         case 6:
         case 7:
         case 8: {
           if (cmd.restore >= 0) {
-            this.#emit(0x114, cmd.restore);
+            this.#writer?.emit(0x114, cmd.restore);
             this.matrices.restore(cmd.restore);
           }
           if (cmd.kind === 6) {
@@ -276,18 +271,18 @@ export class ModelPlayer {
             if (cmd.kind === 8) refresh = false;
           }
           if (cmd.store >= 0) {
-            this.#emit(0x113, cmd.store);
+            this.#writer?.emit(0x113, cmd.store);
             this.matrices.store(cmd.store);
           }
           break;
         }
         case 9: {
           this.matrices.skin(cmd.terms);
-          this.#emit(0x110, 0, 0x113, 1, 0x15, 0x110, 2);
-          this.#matrix(0xc17, this.matrices.current.normal);
-          this.#emit(0x110, 1);
-          this.#matrix(0xc17, this.matrices.current.position);
-          this.#emit(0x110, 0, 0x114, 1, 0x110, 2, 0x113, cmd.index);
+          this.#writer?.emit(0x110, 0, 0x113, 1, 0x15, 0x110, 2);
+          this.#writer?.matrix(0xc17, this.matrices.current.normal);
+          this.#writer?.emit(0x110, 1);
+          this.#writer?.matrix(0xc17, this.matrices.current.position);
+          this.#writer?.emit(0x110, 0, 0x114, 1, 0x110, 2, 0x113, cmd.index);
           this.matrices.store(cmd.index);
           break;
         }
@@ -296,5 +291,20 @@ export class ModelPlayer {
           break;
       }
     }
+  }
+}
+
+class Words {
+  readonly data = new Uint32Array(MAX_DRAWING);
+  at = 0;
+
+  emit(...args: number[]) {
+    this.data.set(args, this.at);
+    this.at += args.length;
+  }
+
+  matrix(header: number, m: Int32Array | Uint32Array, offset = 0) {
+    this.data[this.at++] = header;
+    for (let i = 0; i < header >>> 8; i++) this.data[this.at++] = get(m, i + offset);
   }
 }
