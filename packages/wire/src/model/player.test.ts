@@ -1,0 +1,107 @@
+import { expect, test } from "bun:test";
+import { MODEL, readModel } from "../model.ts";
+import { ModelPlayer } from "./player.ts";
+
+// A single translated joint, one material and one mesh. Synthetic offsets
+// leave out the optional dictionary names, which this draw never looks up.
+function shape() {
+  const data = new Uint8Array(200),
+    d = new DataView(data.buffer);
+  const w = (p: number, x: number) => d.setUint32(p, x, true);
+  function offset(dict: number, x: number) {
+    data[dict + 1] = 1;
+    d.setUint16(dict + 6, 8, true);
+    d.setUint16(dict + 8, 4, true);
+    w(dict + 12, x);
+  }
+  w(0, 200);
+  w(4, 84);
+  w(8, 100);
+  w(12, 164);
+  w(28, 4096);
+  w(32, 4096);
+  offset(64, 16);
+  data[80] = 7;
+  data.set([0x26, 0, 0, 0, 3, 2, 0, 1, 4, 0, 5, 0, 1], 84);
+  offset(104, 20);
+  w(140, 0x1234);
+  offset(164, 16);
+  w(188, 16);
+  w(192, 4);
+  return data;
+}
+
+function clip(x: number, y: number) {
+  return new Uint8Array(
+    Uint32Array.of(0x4341004a, 0x10003, 3, 44, 44, 24, 0x270, 0x40020000, 44, 0, 0, x, y).buffer,
+  );
+}
+function command() {
+  const defaults = [0x123, 0x456, 0x1f0080];
+  const layers = [2, 4096, 1024, 0, 1, 256, 3, 4096, 3072, 0, 1, 256];
+  const fields = [1, 0, 8, 0, ...defaults, -1, 0, 0, 0, 4096, 0, 0, 0, 1, 2, ...layers, 1, ...defaults, 0, 0];
+  return readModel(Uint32Array.of(MODEL | (fields.length << 8), ...fields));
+}
+
+test("compressed keys and both layer weights affect the exact draw and the stored slot", () => {
+  const resources = [undefined, shape(), clip(12, 20), clip(-8, 12)];
+  const player = new ModelPlayer((h) => resources[h]);
+  const expected = Uint32Array.of(
+    0x31c,
+    5,
+    0,
+    0,
+    0x113,
+    3,
+    0x130,
+    0x123,
+    0x131,
+    0x456,
+    0x129,
+    0x1f0080,
+    0x12a,
+    0x1234,
+    0x12b,
+    0,
+    0x2f0,
+    197,
+    4,
+  );
+  const r = command();
+  expect(player.words(r)).toEqual(expected);
+  player.command(Uint32Array.of(0x15), 0);
+  player.command(Uint32Array.of(0x114, 3), 0);
+  let count = 0;
+  player.draw(r, (mesh, matrices, material) => {
+    count++;
+    expect(mesh.data.length).toBe(4);
+    expect(matrices.current.position[9]).toBe(10);
+    expect(matrices.slots[3]?.position[9]).toBe(10);
+    expect(material.texture).toBe(0x1234);
+  });
+  expect(count).toBe(1);
+  const [a, b] = r.joints.clips;
+  if (!a || !b) throw Error("Missing clips");
+  a.time = 0;
+  expect(player.words(r)).not.toEqual(expected);
+  a.time = 4096;
+  a.weight = b.weight = 2048;
+  expect(player.words(r)).not.toEqual(expected);
+  resources[2] = clip(0, 0);
+  expect(player.words(r)[1]).toBe(1);
+});
+
+test("visibility bits span frames without padding and hide the mesh after binding the material", () => {
+  const data = new Uint8Array(16);
+  data.set([86, 0, 65, 86, 2, 0, 5, 0, 16, 0, 0, 0, 1, 2]);
+  const resources = [undefined, shape(), clip(0, 0), clip(0, 0), data];
+  const player = new ModelPlayer((h) => resources[h]),
+    r = command();
+  const layer = { handle: 4, time: 0, weight: 4096, texture: 0, tracks: Uint16Array.of(256) };
+  r.visibility.push(layer);
+  const visible = player.words(r).slice();
+  layer.time = 4096;
+  expect(player.words(r)).toEqual(visible.slice(0, -3));
+  layer.tracks[0] = 260;
+  expect(player.words(r)).toEqual(visible);
+});
