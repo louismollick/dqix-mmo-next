@@ -427,7 +427,6 @@ export class Decoder {
   readonly #resources: ModelResources;
   #models: Drawing["models"] = new Map();
   #drawing: Uint32Array = new Uint32Array(0);
-  readonly #actors: ModelResources[] = [];
   #ghosts: Ghost[] = [];
   #projected: DisplayGhost[] = [];
   #camera?: Uint32Array;
@@ -483,12 +482,10 @@ export class Decoder {
     if (extras.movie !== undefined) this.#movie = extras.movie && this.#art.movies.resolve(extras.movie);
     const scene = expandedScene(this.#scene, this.#commands);
     const camera = this.#scene.hero && this.#raw.subarray(...this.#scene.hero);
-    this.#actors.length = this.#ghosts.length;
     this.#projected = this.#ghosts.map((model, i) => {
       const cached = this.#projected[i];
       if (cached && previous[i] === model && this.#camera === this.#raw) return cached;
-      this.#actors[i] ??= new ModelResources(this.#art);
-      return this.#display(model, this.#actors[i], camera);
+      return this.#display(model, camera);
     });
     this.#camera = this.#raw;
     return {
@@ -516,7 +513,7 @@ export class Decoder {
       const reader = new Reader(Uint8Array.from(atob(packet), (c) => c.charCodeAt(0)));
       const model = this.#model(reader);
       if (!reader.isDone) throw new Error("Invalid inn guest model");
-      return this.#display(model, new ModelResources(this.#art));
+      return this.#display(model);
     });
   }
 
@@ -530,13 +527,13 @@ export class Decoder {
     return { drawing, lists, textures };
   }
 
-  #display(model: Ghost, resources: ModelResources, camera?: Uint32Array): DisplayGhost {
+  #display(model: Ghost, camera?: Uint32Array): DisplayGhost {
     const raw = camera ? inCamera(model.drawing, camera) : model.drawing;
     const commands: Command[] = [];
     for (const [id, bytes] of drawn(raw, 0, raw.length, commands))
       if (!bytes || model.lists.get(id)?.length !== bytes) throw new Error("Missing model mesh");
     const drawing = expandCommands(raw, commands);
-    return { ...model, drawing, models: resources.resolve(drawing) };
+    return { ...model, drawing, models: this.#resources.resolve(drawing) };
   }
 
   // Older pictures may still be waiting to be drawn. Never edit their maps.

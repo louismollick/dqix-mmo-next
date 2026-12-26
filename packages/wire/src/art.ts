@@ -10,6 +10,7 @@ import { PALETTE_ORIGIN, PALETTES, palettes } from "@dqix/rom/palettes";
 import type { Rom } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
 import type { Reader, Writer } from "./bytes.ts";
+import { Kept } from "./kept.ts";
 import { MeshIndex, readMesh } from "./meshes.ts";
 import type { ModelResource } from "./model.ts";
 import { Movies } from "./movies.ts";
@@ -530,32 +531,5 @@ export class ArtReader {
       }
       return parts;
     });
-  }
-}
-
-/** Things kept up to a total size; the one that wasn't needed for the longest goes first. */
-class Kept<Name, Thing> {
-  readonly #things = new Map<Name, Thing>();
-  #size = 0;
-
-  constructor(
-    private readonly most: number,
-    private readonly sizeOf: (thing: Thing) => number = () => 1,
-  ) {}
-
-  get(name: Name, make: () => Thing): Thing {
-    let thing = this.#things.get(name);
-    if (thing) this.#things.delete(name);
-    else {
-      thing = make();
-      this.#size += this.sizeOf(thing);
-    }
-    this.#things.set(name, thing);
-    for (const [old, its] of this.#things) {
-      if (this.#size <= this.most || old === name) break;
-      this.#things.delete(old);
-      this.#size -= this.sizeOf(its);
-    }
-    return thing;
   }
 }

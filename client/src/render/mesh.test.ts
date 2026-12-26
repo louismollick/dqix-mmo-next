@@ -179,6 +179,13 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
     body?.mesh,
   );
 
+  // Returning after a missing picture under a different handle keeps the parsed mesh.
+  loader.resolve(new Uint32Array());
+  const moved = drawing.map((word) => (word === 7 ? 17 : word));
+  expect(
+    new Geometry().run({ ...partDrawing, drawing: moved, models: loader.resolve(moved) }).meshes[0]?.mesh,
+  ).toBe(body?.mesh);
+
   // The same address can be rebound during one picture.
   const changed = drawing.slice();
   changed[changed.length - 4 - 6] = 2;
