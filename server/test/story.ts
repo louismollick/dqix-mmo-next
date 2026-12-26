@@ -32,7 +32,10 @@ export function geometryDigest(p: Polygons) {
     if (draw) {
       let id = meshes.get(draw.mesh);
       if (!id) {
-        id = digest(draw.mesh.bytes);
+        const { vertices, corners } = draw.mesh;
+        id = createHash("sha256")
+          .update(JSON.stringify([vertices, corners]))
+          .digest("hex");
         meshes.set(draw.mesh, id);
       }
       hash.update(id).update(draw.matrices).update(draw.material).update(draw.lights).update(draw.shine);
@@ -196,11 +199,24 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   match(digest(save));
   const viewers = comparePictures(program);
   const pixels = pixelChanges();
+  let bindings: Textures | undefined;
+  let names = "";
   const start = c.state();
   function tick(input: Input) {
     frame++;
     c.frame(input);
     const current = viewers.check(c, frame);
+    // Texture and palette keys can be rebound without changing the polygon list.
+    if (bindings !== current.textures) {
+      bindings = current.textures;
+      names = createHash("sha256")
+        .update(
+          JSON.stringify(
+            bindings.map(({ start, end, offset, size, name }) => [start, end, offset, size, name]),
+          ),
+        )
+        .digest("hex");
+    }
     // Hero addresses change with the encoding. Compare the selected model range.
     const { hero, ...scene } = current.scene;
     const range = hero?.map((end) => [...current.models.keys()].filter((at) => at < end).length);
@@ -209,6 +225,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
     // Compare decoded content with the frozen build independently of packet encoding.
     const hash = createHash("sha256")
       .update(JSON.stringify([scene, range, current.movie, current.sound]))
+      .update(names)
       .update(geometryDigest(current.polygons));
     for (const { address, data } of pixels(current.memory))
       hash.update(`m${address}:${data.length}:`).update(data);
