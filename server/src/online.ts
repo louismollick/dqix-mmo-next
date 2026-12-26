@@ -101,18 +101,10 @@ export class Online {
   }
 
   *guests(viewer: Socket) {
-    if (viewer.data.retired || !viewer.data.online || viewer.data.visit || viewer.data.skipping) return;
+    if (!viewer.data.online || viewer.data.visit || viewer.data.skipping) return;
     for (const other of this.sockets.values()) {
       const { game, visit, skipping, online } = other.data;
-      if (
-        other.data.retired ||
-        other === viewer ||
-        !game ||
-        !online ||
-        visit ||
-        skipping ||
-        place(other) !== place(viewer)
-      )
+      if (other === viewer || !game || !online || visit || skipping || place(other) !== place(viewer))
         continue;
       // The card includes a greeting and lives in the recipient's save.
       if (!this.#hears(viewer, other) || !this.#hears(other, viewer)) continue;
@@ -129,7 +121,6 @@ export class Online {
   }
 
   #allowed(from: Socket, to: Socket, kind: AskKind) {
-    if (from.data.retired || to.data.retired) return false;
     const [host, guest] = kind === "invite" ? [from, to] : [to, from];
     if (!this.canSee(from, to)) return false;
     for (const seat of host.data.visit?.seats.values() ?? [])
@@ -146,7 +137,7 @@ export class Online {
     return all.size <= this.limit;
   }
 
-  async resume(socket: Socket, program: Program, visits = Visit) {
+  async resume(socket: Socket, program: Program) {
     const { hero } = socket.data;
     const host = hostOf(this.accounts.db, hero);
     if (!host) return;
@@ -157,7 +148,7 @@ export class Online {
     if (!group) {
       let pending = this.#restoring.get(host);
       if (!pending) {
-        pending = visits.open(this.accounts.db, program, host).finally(() => this.#restoring.delete(host));
+        pending = Visit.open(this.accounts.db, program, host).finally(() => this.#restoring.delete(host));
         this.#restoring.set(host, pending);
       }
       group = await pending;

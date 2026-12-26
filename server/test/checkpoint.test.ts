@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Accounts, openDatabase } from "../src/accounts.ts";
@@ -79,5 +79,28 @@ test("incomplete or stale parts prevent recovery and never publish a backup", as
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("invalid backups never publish a partial restore or overwrite an existing destination", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-"));
+  const file = join(root, "source.sqlite");
+  const target = join(root, "restored");
+  const db = openDatabase(file);
+  try {
+    const accounts = new Accounts(db);
+    const hero = accounts.create(accounts.provision().id);
+    if (!hero) throw new Error("No Hero");
+    db.query("INSERT INTO games VALUES (?,'test',0,0,'')").run(hero.id);
+    await expect(backup(file, target)).rejects.toThrow("checkpoint");
+    expect(existsSync(target)).toBe(false);
+    db.exec("DELETE FROM games");
+    const result = await backup(file, target);
+    const prior = readFileSync(result.path);
+    await expect(backup(file, target)).rejects.toThrow();
+    expect(readFileSync(result.path)).toEqual(prior);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true });
   }
 });

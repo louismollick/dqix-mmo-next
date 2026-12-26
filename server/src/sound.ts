@@ -98,7 +98,6 @@ export class Sound {
       case 0x17:
         return { type: "masterVolume", volume: a };
       case 0x19: // where the mixer's output goes: only matters to captures
-      case 0x1d: // retained builds still announce ARM7 shared memory
         return undefined;
       case 0x1a:
         return { type: "lock", channels: a };

@@ -21,6 +21,36 @@ export type GameRecord = {
 // Frame alone cannot detect that change. Match the seat in the write itself.
 const ownership = "hero=? AND frame=? AND (SELECT host FROM seats WHERE hero=games.hero) IS ?";
 
+// Run before accepting connections. A Visit cannot replay with even one
+// incompatible seat. Deleting a game also clears its journal and snapshots.
+export function resetIncompatibleGames(db: Database, version: string) {
+  const count = db.transaction(() => {
+    const games = db
+      .query<{ hero: string; host: string | null }, [string]>(`
+      SELECT g.hero,s.host FROM games g LEFT JOIN seats s ON s.hero=g.hero
+      WHERE g.version<>?1 OR s.host IN (
+        SELECT host FROM seats JOIN games USING(hero) WHERE version<>?1
+      )`)
+      .all(version);
+    const dissolve = db.query("DELETE FROM visits WHERE host=?");
+    const discard = db.query("DELETE FROM games WHERE hero=?");
+    const saves = db.query<{ save: Uint8Array | null; backup: Uint8Array | null }, [string]>(
+      "SELECT save,backup FROM heroes WHERE id=?",
+    );
+    for (const { hero, host } of games) {
+      const row = saves.get(hero);
+      if (row && !(row.save && storable(row.save, null)) && (row.save || row.backup)) {
+        const save = row.backup && storable(row.backup, null) ? row.backup : null;
+        db.query("UPDATE heroes SET save=?,backup=NULL WHERE id=?").run(save, hero);
+      }
+      if (host) dissolve.run(host);
+      discard.run(hero);
+    }
+    return games.length;
+  })();
+  if (count) console.info(`Game build changed. Reset ${count} Heroes to their last save or creation.`);
+}
+
 type Change = { frame: number; pressed: string };
 
 /** Advance the title's first choice. Stop before any input can edit the Hero. */
@@ -114,8 +144,7 @@ export class Game {
     if (db.query("SELECT 1 FROM seats WHERE hero=?").get(hero))
       throw new Error("Resume this Hero with its Visit");
     const record = db.query<GameRecord, [string]>("SELECT * FROM games WHERE hero=?").get(hero);
-    if (record && record.version !== program.version)
-      throw new Error("this Hero needs the previous game build");
+    if (record && record.version !== program.version) throw new Error("Incompatible game checkpoint");
     const game = new Console(program, {
       language,
       bootTime: Math.floor(Date.now() / 1000),
@@ -182,7 +211,10 @@ export class Game {
   }
 
   checkpoint(state = this.console.state(), host: string | null = null): void {
-    if (!this.db.inTransaction) return this.db.transaction(() => this.checkpoint(state, host))();
+    if (!this.db.inTransaction) {
+      this.db.transaction(() => this.checkpoint(state, host))();
+      return;
+    }
     const result = this.db
       .query(`UPDATE games SET checkpoint=frame,held=? WHERE ${ownership}`)
       .run(this.#pressed, this.hero, this.frame, host);

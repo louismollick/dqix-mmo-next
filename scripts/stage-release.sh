@@ -11,7 +11,9 @@ case "$parent/" in "$PWD/"*) echo "Keep releases outside the repository" >&2; ex
 test -s client/dist/index.html
 mkdir "$target"
 mkdir -p "$target/server" "$target/game/build" "$target/client" "$target/node_modules/@dqix" "$target/packages"
-cp -R server/src server/tools "$target/server/"
+cp -R server/src "$target/server/"
+mkdir "$target/server/tools"
+cp server/tools/backup.ts "$target/server/tools/"
 cp -R client/dist "$target/client/"
 cp game/build/game.json game/build/game.wasm "$target/game/build/"
 for package in rom sound wire; do
