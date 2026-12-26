@@ -183,6 +183,32 @@ test.skipIf(!debug)("the host repeats origins along with overlapping halfword an
   }
 });
 
+test.skipIf(!debug)("loading backdrops record direct fills in sprite memory", () => {
+  if (!program) throw new Error("Missing debug program");
+  const c = new Console(program, { bootTime: 1760000000 });
+  for (let frame = 0; frame < 1000; frame++) c.frame({ buttons: 0 });
+  const calls = c.game as typeof c.game & {
+    MapVRAMBanksToMainObj(banks: number): void;
+    ShowLoadingIndicator_020db3f4(indicator: number): void;
+  };
+  const indicator = 0x01000000;
+  calls.MapVRAMBanksToMainObj(1 << 5); // bank F, 16 KiB
+  const end = 0x06404000;
+  for (const [brightness, fill] of [
+    [-16, 255],
+    [0, 0],
+    [16, 238],
+  ] as const) {
+    c.memory.fill(0, indicator, indicator + 0x100);
+    c.memory[indicator + 0x53] = 1; // blank the screen behind the indicator
+    c.view.setInt16(indicator + 0x6a, brightness, true);
+    calls.ShowLoadingIndicator_020db3f4(indicator);
+    const [origin] = c.origins.overlapping(end - 0x800, end);
+    expect(origin).toMatchObject({ start: end - 0x800, end, map: { fill } });
+    expect(c.memory.subarray(end - 0x800, end).every((byte) => byte === fill)).toBe(true);
+  }
+});
+
 test.skipIf(!debug)("message staging matches every original letter in all three styles", () => {
   if (!program) throw new Error("Missing debug program");
   const c = new Console(program, { bootTime: 1760000000 });
