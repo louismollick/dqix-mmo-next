@@ -402,6 +402,7 @@ export class ArtReader {
   /** Resolve a newly bound MODEL handle. A private copy keeps patches local
    * to this instance and avoids pinning the entire archive in the player. */
   model({ file, member, part, offset, length, changes }: ModelResource) {
+    if (file === this.#rom.files.length) throw Error("Invalid model resource");
     const data = this.#member(file, member)[part];
     if (
       data?.[0] !== 66 ||
