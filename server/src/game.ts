@@ -39,7 +39,7 @@ export function resetIncompatibleGames(db: Database, version: string) {
     );
     for (const { hero, host } of games) {
       const row = saves.get(hero);
-      if (row && !(row.save && storable(row.save, null)) && (row.save || row.backup)) {
+      if (row && (!row.save || !storable(row.save, null))) {
         const save = row.backup && storable(row.backup, null) ? row.backup : null;
         db.query("UPDATE heroes SET save=?,backup=NULL WHERE id=?").run(save, hero);
       }
@@ -210,16 +210,16 @@ export class Game {
     this.db.query("DELETE FROM inputs WHERE hero=?").run(this.hero);
   }
 
-  checkpoint(state = this.console.state(), host: string | null = null): void {
-    if (!this.db.inTransaction) {
-      this.db.transaction(() => this.checkpoint(state, host))();
-      return;
-    }
-    const result = this.db
-      .query(`UPDATE games SET checkpoint=frame,held=? WHERE ${ownership}`)
-      .run(this.#pressed, this.hero, this.frame, host);
-    if (!result.changes) throw new Error("stale checkpoint");
-    this.#snapshot(state);
+  checkpoint(state = this.console.state(), host: string | null = null) {
+    const write = () => {
+      const result = this.db
+        .query(`UPDATE games SET checkpoint=frame,held=? WHERE ${ownership}`)
+        .run(this.#pressed, this.hero, this.frame, host);
+      if (!result.changes) throw new Error("stale checkpoint");
+      this.#snapshot(state);
+    };
+    if (this.db.inTransaction) write();
+    else this.db.transaction(write)();
   }
 
   background() {

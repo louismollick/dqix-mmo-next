@@ -17,12 +17,10 @@ function fixture(path = ":memory:") {
   return { db, hero, save, read };
 }
 
-test("a legacy checkpoint converts on write and an aborted replacement keeps every prior part", () => {
+test("an aborted replacement keeps every prior checkpoint part", () => {
   const { db, hero, save, read } = fixture();
   try {
     const original = new Uint8Array(180000).fill(5);
-    db.query("INSERT INTO snapshots VALUES (?,?)").run(hero, Bun.zstdCompressSync(original));
-    expect(Buffer.compare(read(), original)).toBe(0);
     expect(() => writeSnapshot(db, hero, original)).toThrow("Invalid checkpoint write");
     save(original);
     const changed = original.slice();

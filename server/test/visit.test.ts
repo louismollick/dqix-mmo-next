@@ -34,7 +34,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     try {
       const p = loadProgram(DQIX_ROM);
       const accounts = new Accounts(db);
-      const field = await ready(accounts, p, "t0");
+      const field = await ready(accounts, p, "f0", atGrotto);
       const battle = await ready(accounts, p, "f0");
       const { left, right, up, down } = BUTTONS;
       const directions = [
