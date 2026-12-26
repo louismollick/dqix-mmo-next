@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { BUTTONS } from "../src/console.ts";
 import {
   boss,
+  cover,
   doubleUp,
   earlyStrike,
   fight,
@@ -13,9 +14,6 @@ import {
 } from "./boss-route.ts";
 
 const { a, down, left, right, up, x } = BUTTONS;
-
-// Cover the Gladiator with Whipping Boy, then reuse the menu cursor.
-const cover = (round: number) => (round === 1 ? [right, a, right, a, down, a] : [right, a, a, down, a]);
 
 const life: Route["command"] = (active, hp, mp, round) => {
   if (active === 2 && round === 1) return [right, a, right, up, a, down, a]; // Life Fource
