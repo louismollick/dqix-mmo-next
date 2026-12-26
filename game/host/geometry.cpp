@@ -316,17 +316,20 @@ static void saveProjection()
     geometry.mode = 2;
 }
 
-void Nitro3D_GetCurrentPosDirMatrices(Matrix4x3* position, Matrix3x3* direction)
+extern "C" void ReadModelView(Matrix4x4* view, unsigned nextMode)
 {
     saveProjection();
-    const unsigned commands[] = {0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2};
+    geometry.mode = nextMode;
+    const unsigned commands[] = {0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, nextMode};
     copyWords(commands, 8);
-    if (position)
-    {
-        Matrix4x4 view;
-        __builtin_memcpy(&view, &geometry.position, sizeof(view));
-        Mat4x4_ConvertTo4x3(&view, position);
-    }
+    __builtin_memcpy(view, &geometry.position, sizeof(*view));
+}
+
+void Nitro3D_GetCurrentPosDirMatrices(Matrix4x3* position, Matrix3x3* direction)
+{
+    Matrix4x4 view;
+    ReadModelView(&view, 2);
+    if (position) Mat4x4_ConvertTo4x3(&view, position);
     if (direction) func_020c552c(direction);
 }
 
@@ -335,14 +338,24 @@ static bool heroModel(const Nitro3DModel* model)
     return hero && geometry.mode == 2 && (model == hero->body || model == hero->cloth);
 }
 
-extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position)
+extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position, unsigned slot)
 {
+    // ResolveBone only reads saved bones. The temporary projection is
+    // unobservable except for its saved slot and the browser command order.
+    geometry.savedProjection = geometry.projection;
+    geometry.mode = 2;
+    const unsigned begin[] = {0x110, 0, 0x113, 1, 0x15, 0x110, 2};
+    copyWords(begin, 7);
     const bool capture = heroModel(model);
     transform(0x17, normal, capture);
     write(0x110);
     write(1);
     geometry.mode = 1;
     transform(0x17, position, capture);
+    const unsigned end[] = {0x110, 0, 0x114, 1, 0x110, 2};
+    copyWords(end, 6);
+    geometry.mode = 2;
+    transform(0x13, (const int*)&slot);
 }
 
 // Child bones can compensate for the parent's scale. The model format

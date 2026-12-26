@@ -216,7 +216,7 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
     EndHero(drawn: number): void;
     SubmitModelConfig(config: number): void;
     SubmitJoint(model: number, joint: number, mode: number): void;
-    SubmitSkin(model: number, normal: number, position: number): void;
+    SubmitSkin(model: number, normal: number, position: number, slot: number): void;
     WriteGeometry(port: number, value: number, offset: number): void;
     func_020c54fc(out: number): number;
     func_020c552c(out: number): number;
@@ -250,15 +250,18 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   chip.SubmitModelConfig(at);
   chip.SubmitJoint(model, joint, 0);
   expect([...read().slice(12)]).toEqual([25, 19, 22, one, ...identity]);
-  chip.SubmitSkin(model, at + 19 * 4, at + 47 * 4);
+  chip.SubmitSkin(model, at + 19 * 4, at + 47 * 4, 7);
   expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
   chip.EndHero(1);
   chip.BeginHero(body, 0);
   chip.SubmitModelConfig(at);
   chip.EndHero(1);
   swap();
-  // A non-Hero setup, then a 62-word setup, 13-word joint and 28-word skin.
-  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([165, 227]);
+  // The skin now owns its surrounding projection and bone store commands.
+  // Two setups, a joint and the complete 43-word blend precede the second Hero.
+  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([180, 242]);
+  chip.WriteGeometry(0x04000450, 7, 0); // Restore the blended bone after another model.
+  expect([...read().slice(12)]).toEqual([5, 6, 7, one, ...identity]);
   swap();
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
 });

@@ -19,18 +19,6 @@ static void RenderCommand_11(Nitro3DRenderCommandHandler* handler, int modifier)
 static void RenderCommand_12(Nitro3DRenderCommandHandler* handler, int modifier);
 static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier);
 
-struct BillboardFIFOData {
-    // is always (12, 10, 17, 1b) = (pop matrix, matrix mode, load 4x3, scale)
-    // which can be merged with subsequent data as a single command to the GXFIFO.
-    uint32_t commandsCombined;
-    // always 1
-    uint32_t popMatrixParameter;
-    // always 2 (position + vector?)
-    uint32_t matrixModeParameter;
-    Matrix4x3 rotationTranslation;
-    Vector3fix scaling;
-};
-
 static void (*s_renderCommands[32])(Nitro3DRenderCommandHandler*, int) =
 {
     &RenderCommand_0, &RenderCommand_1, &RenderCommand_2, 
@@ -43,36 +31,6 @@ static void (*s_renderCommands[32])(Nitro3DRenderCommandHandler*, int) =
 static MaterialRenderData s_boundMaterialStorage[64];
 
 Nitro3DRenderCommandHandler* g_nitro3DActiveRenderCommandHandler;
-
-static BillboardFIFOData s_freeBillboardFifo =
-{
-    COMBINE_GXFIFO_COMMANDS4(GXFifoCommand_PopMatrix,
-        GXFifoCommand_SetMatrixMode,
-        GXFifoCommand_LoadMat4x3,
-        GXFifoCommand_ScaleMatrix),
-    1, // Pop matrix argument
-    2, // matrix mode 2 (position + vector)
-    { 1 << 12, 0, 0, //
-      0, 1 << 12, 0, // rotation part of matrix 
-      0, 0, 1 << 12, //
-      0, 0, 0 }, // translation
-    { 0, 0, 0 } // scale
-};
-
-static BillboardFIFOData s_axisBillboardFifo =
-{
-    COMBINE_GXFIFO_COMMANDS4(GXFifoCommand_PopMatrix,
-        GXFifoCommand_SetMatrixMode,
-        GXFifoCommand_LoadMat4x3,
-        GXFifoCommand_ScaleMatrix),
-    1, // Pop matrix argument
-    2, // matrix mode 2 (position + vector)
-    { 1 << 12, 0, 0, //
-      0, 1 << 12, 0, // rotation part of matrix 
-      0, 0, 1 << 12, //
-      0, 0, 0 }, // translation
-    { 0, 0, 0 } // scale
-};
 
 Nitro3DSkinningEquationBuffer g_nitro3DSkinningEquationBuffer;
 
@@ -688,290 +646,91 @@ static void RenderCommand_6(Nitro3DRenderCommandHandler* handler, int modifier)
     handler->instructionPointer += numBytesConsumed;
 }
 
-// seems to be used for free billboarding, i.e. making stuff turn in any
-// direction to face the camera. Noticeable with evac animation.
-// parameters:
-// 1) ???
-// if modifier & 0x20: stack position to store result at the end
-// if modifier & 0x40: stack position of matrix to retrieve at the start, i.e. 
-// you'll retrieve a matrix off the stack and pre-multiply that by the bone matrix
-static void RenderCommand_7(Nitro3DRenderCommandHandler* handler, int modifier)
+// Effects use a free-facing quad. Upright scenery keeps one axis. Hooks
+// can take over either the draw or the final bone store independently.
+extern "C" void ReadModelView(Matrix4x4* view, unsigned nextMode);
+
+static void DrawBillboard(bool upright)
 {
-    int numBytesConsumed = 2;
-    Vector3fix* pTranslation = &s_freeBillboardFifo.rotationTranslation.translation;
-    Vector3fix* pScaling = &s_freeBillboardFifo.scaling;
-    if (handler->flags & (1 << RCH_FLAG_9))
+    Matrix4x4 view;
+    ReadModelView(&view, 2);
+    const bool combined = g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_0);
+    const bool camera = g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_1);
+    if (combined || camera)
     {
-        if (modifier == 0x40 || modifier == 0x60)
-            numBytesConsumed++;
-        if (modifier == 0x20 || modifier == 0x60)
-            numBytesConsumed++;
-        handler->instructionPointer += numBytesConsumed;
-        return;
+        Matrix4x4 extra;
+        Mat4x3_ConvertTo4x4(combined ? Nitro3DRenderConfig::GetCombinedWorldViewMatrix() :
+            &g_nitro3DRenderConfig.viewMatrix, &extra);
+        Mat4x4_Multiply(&view, &extra, &view);
     }
 
-    if (modifier == 0x40 || modifier == 0x60)
+    Matrix4x3 face = {4096, 0, 0, 0, 4096, 0, 0, 0, 4096, 0, 0, 0};
+    face.translation = view.rows[3].xyz;
+    Vector3fix scale = {Vector3fix_Length(&view.rows[0].xyz), Vector3fix_Length(&view.rows[1].xyz),
+                        Vector3fix_Length(&view.rows[2].xyz)};
+    if (upright)
     {
-        numBytesConsumed++;
-        if (!(handler->flags & (1 << RCH_FLAG_8)))
+        // The game updates only one complete row at a time. The other
+        // row keeps its previous x component across consecutive sprites.
+        static Matrix3x3 rotation = {4096, 0, 0, 0, 4096, 0, 0, 0, 4096};
+        auto& y = rotation.rows[1];
+        auto& z = rotation.rows[2];
+        if (view.rows[1].y || view.rows[1].z)
         {
-            uint8_t* instructionPtr = handler->instructionPointer;
-            uint32_t retrievalPosition;
-            if (modifier == 0x40)
-                retrievalPosition = instructionPtr[2];
-            else
-                retrievalPosition = instructionPtr[3];
-            SubmitModelCommand(GXFifoCommand_GetMatrix, &retrievalPosition);
-        }
-    }
-
-    int callbackStage = (handler->hooks[7] != NULL) ? handler->hookStages[7] : 0;
-    unsigned int flagbit6;
-    if (callbackStage == 1)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[7](handler);
-        callbackStage = (handler->hooks[7] != NULL) ? handler->hookStages[7] : 0;
-        flagbit6 = handler->flags & (1 << RCH_FLAG_6);
-    }
-    else
-        flagbit6 = 0;
-
-    if (!(handler->flags & (1 << RCH_FLAG_8)) && flagbit6 == 0)
-    {
-        GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_SetMatrixMode, GXFifoCommand_PushMatrix, GXFifoCommand_LoadMatIdentity);
-        GXFIFO = 0; // matrix mode 0: projection
-        GXFIFO = 0; // why is this here?
-        Matrix4x4 clipMatrix;
-        // get the current world * view matrix (we set projection matrix to identity, so
-        // it doesn't contribute here)
-        while (func_020c54fc(&clipMatrix) != 0) {}
-        if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_0))
-        {
-            const Matrix4x3* worldView4x3 = Nitro3DRenderConfig::GetCombinedWorldViewMatrix();
-            Matrix4x4 worldView;
-            Mat4x3_ConvertTo4x4(worldView4x3, &worldView);
-            Mat4x4_Multiply(&clipMatrix, &worldView, &clipMatrix);
-        }
-        else if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_1))
-        {
-            Matrix4x4 view4x4;
-            Mat4x3_ConvertTo4x4(&g_nitro3DRenderConfig.viewMatrix, &view4x4);
-            Mat4x4_Multiply(&clipMatrix, &view4x4, &clipMatrix);
-        }
-
-        // store 4th row of matrix
-        pTranslation->x = clipMatrix.entries[12];
-        pTranslation->y = clipMatrix.entries[13];
-        pTranslation->z = clipMatrix.entries[14];
-
-        // store lengths of first 3 rows
-        pScaling->x = Vector3fix_Length(&clipMatrix.rows[0].xyz);
-        pScaling->y = Vector3fix_Length(&clipMatrix.rows[1].xyz);
-        pScaling->z = Vector3fix_Length(&clipMatrix.rows[2].xyz);
-
-        // note: if clipMatrix has a representation as (scaling) * (rotation) * (translation)
-        // then the above is extracting the scaling and translation components
-
-        if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_0))
-        {
-            GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_PopMatrix, GXFifoCommand_SetMatrixMode, GXFifoCommand_LoadMat4x3);
-            func_020ca430(&s_freeBillboardFifo.popMatrixParameter, &GXFIFO, 8); // pass pop / matrix mode commands
-            // load the matrix returned by func_020b3a24(), inverse of func_020b39ec()
-            func_020ca430(Nitro3DRenderConfig::GetInverseCombinedWorldViewMatrix(), &GXFIFO, 4*3 * sizeof(fix32_t));
-            // the matrix to multiply by is a translation matrix, so we're composing
-            // scaling with translation (remember the final operation represents
-            // the first matrix transformation to carry out)
-            GXFIFO = COMBINE_GXFIFO_COMMANDS2(GXFifoCommand_MultiplyMat4x3, GXFifoCommand_ScaleMatrix);
-            func_020ca430(&s_freeBillboardFifo.rotationTranslation, &GXFIFO, (4*3 + 3) * sizeof(fix32_t));
-        }
-        else if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_1))
-        {
-            GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_PopMatrix, GXFifoCommand_SetMatrixMode, GXFifoCommand_LoadMat4x3);
-            func_020ca430(&s_freeBillboardFifo.popMatrixParameter, &GXFIFO, 8);
-            func_020ca430(Nitro3DRenderConfig::GetInverseViewMatrix(), &GXFIFO, 4*3 * sizeof(fix32_t));
-            GXFIFO = COMBINE_GXFIFO_COMMANDS2(GXFifoCommand_MultiplyMat4x3, GXFifoCommand_ScaleMatrix);
-            func_020ca430(&s_freeBillboardFifo.rotationTranslation, &GXFIFO, (4*3 + 3) * sizeof(fix32_t));
+            Vector3fix_Normalize(&view.rows[1].xyz, &y);
+            z.y = -y.z;
+            z.z = y.y;
         }
         else
         {
-            // send all the commands at once: pop the matrix, set matrix mode to 2,
-            // then load a translation + scaling matrix
-            func_020ca430(&s_freeBillboardFifo, &GXFIFO, sizeof(s_freeBillboardFifo));
+            Vector3fix_Normalize(&view.rows[2].xyz, &z);
+            y.z = -z.y;
+            y.y = z.z;
         }
-
+        face.rotation = rotation;
     }
-
-    int newFlagbit6;
-    if (callbackStage == 3)
+    if (combined || camera)
     {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[7](handler);
-        newFlagbit6 = handler->flags & (1 << RCH_FLAG_6);
+        const auto* inverse = combined ? Nitro3DRenderConfig::GetInverseCombinedWorldViewMatrix() :
+            Nitro3DRenderConfig::GetInverseViewMatrix();
+        SubmitModelCommand(GXFifoCommand_LoadMat4x3, inverse);
+        SubmitModelCommand(GXFifoCommand_MultiplyMat4x3, &face);
     }
-    else
-        newFlagbit6 = 0;
-
-    if (modifier == 0x20 || modifier == 0x60)
-    {
-        numBytesConsumed++;
-        if (newFlagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
-        {
-            uint32_t storePosition = handler->instructionPointer[2];
-            SubmitModelCommand(GXFifoCommand_StoreMatrix, &storePosition);
-        }
-    }
-    handler->instructionPointer += numBytesConsumed;
+    else SubmitModelCommand(GXFifoCommand_LoadMat4x3, &face);
+    SubmitModelCommand(GXFifoCommand_ScaleMatrix, &scale);
 }
 
-// seems to be used for axis-aligned billboarding - noticeable on trees in
-// Angel Falls & lights in cave grottos
-static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier)
+static void BillboardCommand(Nitro3DRenderCommandHandler* handler, int modifier, int op)
 {
-    int numBytesConsumed = 2;
-    Vector3fix* pTranslation = &s_axisBillboardFifo.rotationTranslation.translation;
-    Vector3fix* pScaling = &s_axisBillboardFifo.scaling;
-    Matrix3x3* pRotation = &s_axisBillboardFifo.rotationTranslation.rotation;
-    if (handler->flags & (1 << RCH_FLAG_9))
+    const bool restore = modifier == 0x40 || modifier == 0x60;
+    const bool store = modifier == 0x20 || modifier == 0x60;
+    if (!(handler->flags & (1 << RCH_FLAG_9)))
     {
-        if (modifier == 0x40 || modifier == 0x60)
-            numBytesConsumed++;
-        if (modifier == 0x20 || modifier == 0x60)
-            numBytesConsumed++;
-        handler->instructionPointer += numBytesConsumed;
-        return;
-    }
-
-    if (modifier == 0x40 || modifier == 0x60)
-    {
-        numBytesConsumed++;
-        if (!(handler->flags & (1 << RCH_FLAG_8)))
+        auto hook = [&](int stage) {
+            if (!handler->hooks[op] || handler->hookStages[op] != stage) return false;
+            handler->flags &= ~(1 << RCH_FLAG_6);
+            handler->hooks[op](handler);
+            return (handler->flags & (1 << RCH_FLAG_6)) != 0;
+        };
+        if (restore && !(handler->flags & (1 << RCH_FLAG_8)))
         {
-            uint8_t* instructionPtr = handler->instructionPointer;
-            uint32_t retrievalPosition;
-            if (modifier == 0x40)
-                retrievalPosition = instructionPtr[2];
-            else
-                retrievalPosition = instructionPtr[3];
-            SubmitModelCommand(GXFifoCommand_GetMatrix, &retrievalPosition);
+            unsigned slot = handler->instructionPointer[2 + store];
+            SubmitModelCommand(GXFifoCommand_GetMatrix, &slot);
+        }
+        if (!hook(1) && !(handler->flags & (1 << RCH_FLAG_8))) DrawBillboard(op == 8);
+        if (!hook(3) && store && !(handler->flags & (1 << RCH_FLAG_8)))
+        {
+            unsigned slot = handler->instructionPointer[2];
+            SubmitModelCommand(GXFifoCommand_StoreMatrix, &slot);
         }
     }
-
-    int callbackStage = (handler->hooks[8] != NULL) ? handler->hookStages[8] : 0;
-    unsigned int flagbit6;
-    if (callbackStage == 1)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[8](handler);
-        callbackStage = (handler->hooks[8] != NULL) ? handler->hookStages[8] : 0;
-        flagbit6 = handler->flags & (1 << RCH_FLAG_6);
-    }
-    else
-        flagbit6 = 0;
-
-    if (!(handler->flags & (1 << RCH_FLAG_8)) && flagbit6 == 0)
-    {
-        GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_SetMatrixMode, GXFifoCommand_PushMatrix, GXFifoCommand_LoadMatIdentity);
-        GXFIFO = 0; // matrix mode 0: projection
-        GXFIFO = 0; // why is this here?
-        Matrix4x4 clipMatrix;
-        while (func_020c54fc(&clipMatrix) != 0) {}
-        if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_0))
-        {
-            const Matrix4x3* worldView4x3 = Nitro3DRenderConfig::GetCombinedWorldViewMatrix();
-            Matrix4x4 worldView;
-            Mat4x3_ConvertTo4x4(worldView4x3, &worldView);
-            Mat4x4_Multiply(&clipMatrix, &worldView, &clipMatrix);
-        }
-        else if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_1))
-        {
-            Matrix4x4 view4x4;
-            Mat4x3_ConvertTo4x4(&g_nitro3DRenderConfig.viewMatrix, &view4x4);
-            Mat4x4_Multiply(&clipMatrix, &view4x4, &clipMatrix);
-        }
-
-        // store 4th row of matrix
-        pTranslation->x = clipMatrix.entries[12];
-        pTranslation->y = clipMatrix.entries[13];
-        pTranslation->z = clipMatrix.entries[14];
-
-        // store lengths of first 3 rows
-        pScaling->x = Vector3fix_Length(&clipMatrix.rows[0].xyz);
-        pScaling->y = Vector3fix_Length(&clipMatrix.rows[1].xyz);
-        pScaling->z = Vector3fix_Length(&clipMatrix.rows[2].xyz);
-
-        if (clipMatrix.rows[1].y != 0 || clipMatrix.rows[1].z != 0)
-        {
-            Vector3fix_Normalize(&clipMatrix.rows[1].xyz, &pRotation->rows[1]);
-            // generate 3rd row via m_32 = -m_23, m_33 = m_22
-            pRotation->entries[7] = -pRotation->entries[5];
-            pRotation->entries[8] = pRotation->entries[4];
-        }
-        else
-        {
-            Vector3fix_Normalize(&clipMatrix.rows[2].xyz, &pRotation->rows[2]);
-            // generate 2nd row
-            pRotation->entries[5] = -pRotation->entries[7];
-            pRotation->entries[4] = pRotation->entries[8];
-        }
-        
-        // note: if clipMatrix has a representation as (scaling) * (rotation) * (translation)
-        // then the above extracts the components, and reduces the rotation part to
-        // only be a rotation in the x-axis
-
-        if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_0))
-        {
-            GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_PopMatrix, GXFifoCommand_SetMatrixMode, GXFifoCommand_LoadMat4x3);
-            func_020ca430(&s_axisBillboardFifo.popMatrixParameter, &GXFIFO, 8); // pass pop / matrix mode commands
-            func_020ca430(Nitro3DRenderConfig::GetInverseCombinedWorldViewMatrix(), &GXFIFO, 3 * 4 * sizeof(fix32_t));
-            // the 4x3 matrix is a rotate-then-translate matrix. Recall that matrix multiplication
-            // commands put the parameter on the inside, so we are actually ending 
-            // up with (scale) -> (rotate then translate) -> (apply matrix from above)
-            GXFIFO = COMBINE_GXFIFO_COMMANDS2(GXFifoCommand_MultiplyMat4x3, GXFifoCommand_ScaleMatrix);
-            func_020ca430(&s_axisBillboardFifo.rotationTranslation, &GXFIFO, (4*3 + 3) * sizeof(fix32_t));
-        }
-        else if (g_nitro3DRenderConfig.flags & (1 << RENDER_CONFIG_FLAG_1))
-        {
-            GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_PopMatrix, GXFifoCommand_SetMatrixMode, GXFifoCommand_LoadMat4x3);
-            func_020ca430(&s_axisBillboardFifo.popMatrixParameter, &GXFIFO, 8);
-            func_020ca430(Nitro3DRenderConfig::GetInverseViewMatrix(), &GXFIFO, 4*3 * sizeof(fix32_t));
-            // the 4x3 matrix is a rotate-then-translate matrix. Recall that matrix multiplication
-            // commands put the parameter on the inside, so we are actually ending 
-            // up with (scale) -> (rotate then translate) -> (apply matrix from above)
-            GXFIFO = COMBINE_GXFIFO_COMMANDS2(GXFifoCommand_MultiplyMat4x3, GXFifoCommand_ScaleMatrix);
-            func_020ca430(&s_axisBillboardFifo.rotationTranslation, &GXFIFO, (4*3 + 3) * sizeof(fix32_t));
-        }
-        else
-        {
-            // send all the commands at once: pop the matrix, set matrix mode to 2,
-            // then pre-apply a translation, then pre-apply a scaling
-            func_020ca430(&s_axisBillboardFifo, &GXFIFO, sizeof(s_axisBillboardFifo));
-        }
-    }
-
-    int newFlagbit6;
-    if (callbackStage == 3)
-    {
-        handler->flags &= ~(1 << RCH_FLAG_6);
-        handler->hooks[8](handler);
-        newFlagbit6 = handler->flags & (1 << RCH_FLAG_6);
-    }
-    else
-        newFlagbit6 = 0;
-
-    if (modifier == 0x20 || modifier == 0x60)
-    {
-        numBytesConsumed++;
-        if (newFlagbit6 == 0 && !(handler->flags & (1 << RCH_FLAG_8)))
-        {
-            uint32_t storePosition = handler->instructionPointer[2];
-            SubmitModelCommand(GXFifoCommand_StoreMatrix, &storePosition);
-        }
-    }
-    handler->instructionPointer += numBytesConsumed;
+    handler->instructionPointer += 2 + restore + store;
 }
 
-extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position);
+static void RenderCommand_7(Nitro3DRenderCommandHandler* handler, int modifier) { BillboardCommand(handler, modifier, 7); }
+static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier) { BillboardCommand(handler, modifier, 8); }
+
+extern "C" void SubmitSkin(const Nitro3DModel* model, const int* normal, const int* position, unsigned slot);
 
 extern "C" void ResolveBone(unsigned slot, const Nitro3DInvBindMatrix* bind, Nitro3DSSkinningInvBindMatrix* result);
 
@@ -981,13 +740,6 @@ static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int)
     const auto* binds = (const Nitro3DInvBindMatrix*)((const char*)model + model->inverseBindsOffset);
     const auto* command = handler->instructionPointer;
     Matrix4x3 position = {}, direction = {};
-    // Preserve the saved projection slot. Only the blended matrices below
-    // survive to the mesh, so intermediate bone operations stay local.
-    GXFIFO_MATRIX_MODE = 0; // projection
-    GXFIFO_MATRIX_STORE = 1;
-    GXFIFO_MATRIX_IDENTITY = 0;
-    GXFIFO_MATRIX_MODE = 2; // position+vector
-
     for (unsigned i = 0; i < command[2]; ++i)
     {
         const auto* term = command + 3 + i * 3;
@@ -1006,11 +758,7 @@ static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int)
             direction.entries[j] += (weight * transform.mat3x3.entries[j]) >> 8;
     }
 
-    SubmitSkin(model, direction.entries, position.entries);
-    GXFIFO_MATRIX_MODE = 0;
-    GXFIFO_MATRIX_GET = 1;
-    GXFIFO_MATRIX_MODE = 2;
-    GXFIFO_MATRIX_STORE = handler->instructionPointer[1];
+    SubmitSkin(model, direction.entries, position.entries, command[1]);
     handler->instructionPointer += 3 + handler->instructionPointer[2] * 3;
 }
 
@@ -1289,13 +1037,8 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
                 SubmitModelCommand(GXFifoCommand_MultiplyMat4x3, &worldView.entries);
             }
 
-            GXFIFO_MATRIX_MODE = 0; // projection
-            GXFIFO_MATRIX_PUSH = 0;
-            GXFIFO_MATRIX_IDENTITY = 0;
             Matrix4x4 worldViewAgain;
-            while (func_020c54fc(&worldViewAgain) != 0) {}
-            GXFIFO_MATRIX_POP = 1;
-            GXFIFO_MATRIX_MODE = 3; // texture matrix
+            ReadModelView(&worldViewAgain, 3);
             SubmitModelCommand(GXFifoCommand_LoadMat4x4, worldViewAgain.entries);
             
             // casting to short then unsigned short is necessary to match assembly
