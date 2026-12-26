@@ -12,6 +12,7 @@ export const MODEL_LIGHTS = 0xcf4;
 export const DRAW_SPRITE = 0xf5;
 export const DRAW_FADE = 0xf6;
 export const TEXTURE_TRANSFORM = 0xf8;
+export const DRAW_WINDOW = 0x16f9;
 
 // SubmitModelConfig uses several ordinary headers so that a sparse update
 // can change the camera without resending the lights or object transform.
@@ -26,6 +27,7 @@ const texture: Kind = {
   draw: textureMatrix,
 };
 export const COMMANDS: Record<number, Kind> = {
+  [DRAW_WINDOW & 255]: { args: DRAW_WINDOW >>> 8, size: windowSize, draw: drawWindow },
   [DRAW_GLYPH]: { args: 8, size: () => 64, draw: (r, i, out, to) => out.set(glyph(r, i), to) },
   [MODEL_CONFIG & 255]: config,
   [TEXTURE_TRANSFORM]: texture,
@@ -243,6 +245,71 @@ function sprite(raw: Uint32Array, at: number) {
     0x122, v, 0x223, 0, 0,
     0x41, 0x112, 1,
   ];
+}
+
+// A window always has a 32-word fill. When bordered, each of the eight
+// placements costs 11 words plus a 15-word transform and 42-word sprite
+// for tiles that have loaded. The low eight bits run clockwise from top left.
+function windowSize(raw: Uint32Array, at: number) {
+  const mask = raw[at + 6] ?? 0;
+  if (!mask) return 32;
+  if (mask >>> 8 !== 1) throw Error("Invalid window border");
+  let size = 32 + 8 * 11;
+  for (let bits = mask & 255; bits; bits &= bits - 1) size += 57;
+  return size;
+}
+
+function drawWindow(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
+  const pixel = 4096;
+  const x = raw[at + 1] ?? 0,
+    y = raw[at + 2] ?? 0;
+  const w = raw[at + 3] ?? 0,
+    h = raw[at + 4] ?? 0;
+  const mask = raw[at + 6] ?? 0;
+  // biome-ignore format: one transform or vertex per line
+  out.set([
+    0x12a, 0x20030000, 0x129, 0x3b1200c0,
+    0x11, 0x31c, x + 3 * pixel, y + 3 * pixel, 0x400000, 0x31b, w - 6 * pixel, h - 6 * pixel, 4096,
+    0x140, 1, 0x120, 0, 0x223, 0, 0, 0x223, 4096, 0,
+    0x223, 0x10001000, 0, 0x223, 0x10000000, 0, 0x41, 0x112, 1,
+  ], to);
+  if (!mask) return;
+  to += 32;
+
+  // Stretch the six inner pixels of each edge, snapping its origin to
+  // a whole pixel while retaining fractional scale as the window closes.
+  const tile = Uint32Array.of(0x7f5, 0, 0, 0, 0x10003, 0, 31, raw[at + 5] ?? 0);
+  const stretch = (length: number) => Math.trunc(Math.fround(Math.fround(length - 8 * pixel) / 6));
+  const sx = stretch(w),
+    sy = stretch(h);
+  const left = x - pixel,
+    right = x + w - 7 * pixel,
+    middle = x + 3 * pixel - (sx & ~4095);
+  const top = y - pixel,
+    bottom = y + h - 7 * pixel,
+    centre = y + 3 * pixel - (sy & ~4095);
+  function place(i: number, u: number, v: number, width = 4096, height = 4096) {
+    out.set([0x11, 0x31c, u, v, 0x400000, 0x31b, width, height, 4096], to);
+    to += 9;
+    if (mask & (1 << i)) {
+      out.set([0x11, 0x130, 0x7fffffff, 0x131, 0x4210, 0x31c, 0, 32768, 0, 0x31b, 4096, -4096, 4096], to);
+      tile[1] = raw[at + 7 + 2 * i] ?? 0;
+      tile[2] = raw[at + 8 + 2 * i] ?? 0;
+      out.set(sprite(tile, 0), to + 13);
+      out.set([0x112, 1], to + 55);
+      to += 57;
+    }
+    out.set([0x112, 1], to);
+    to += 2;
+  }
+  place(0, left, top);
+  place(1, middle, top, sx);
+  place(2, right, top);
+  place(3, right, centre, 4096, sy);
+  place(4, right, bottom);
+  place(5, middle, bottom, sx);
+  place(6, left, bottom);
+  place(7, left, centre, 4096, sy);
 }
 
 // Scene fades draw a second pass at full opacity. Menu fades sit behind

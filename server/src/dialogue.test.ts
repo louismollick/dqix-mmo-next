@@ -22,13 +22,15 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
     const bootTime = 1760000000;
     const index = new ArtIndex(program.rom);
     const art = new ArtReader(program.rom);
-    // Hash only the message quads, in display order. The reference comes
-    // from the unmodified game's geometry output at these same frames.
+    // Compare each layer in display order with the geometry captured before
+    // the browser took over drawing letters and window frames.
     const hash = createHash("sha256");
+    const windows = createHash("sha256");
     function sample(c: Console) {
       const { drawing } = shownBy(c, 0);
       for (let i = 0; i < drawing.length; i += 1 + ((drawing[i] ?? 0) >>> 8)) {
         if (drawing[i] === 0x8f3) hash.update(decodeDrawing(drawing.subarray(i, i + 9)).drawing);
+        if (drawing[i] === 0x16f9) windows.update(decodeDrawing(drawing.subarray(i, i + 23)).drawing);
       }
     }
     const pages = new Set<bigint>();
@@ -79,6 +81,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       pages.add(Bun.hash(first));
     }
     expect(pages.size).toBe(5);
+    expect(windows.digest("hex")).toBe("02efcb9a14bb91c64e3df6343744aa94efd6b9f7e5536d9816c592171c019917");
     expect(hash.digest("hex")).toBe("c2b5488f106f018ca7453412023055d25fe686b82c2b087cc1bb93ba8b8f1cf1");
   },
   20000,

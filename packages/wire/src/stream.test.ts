@@ -207,6 +207,42 @@ test("animated sprite pieces retain palette units, tint and both dimensions besi
   expect(() => decodeDrawing(raw, 3, 7)).toThrow("splits a command");
 });
 
+test("window borders resize across sparse updates without moving the following portrait", () => {
+  const rom = new Rom(() => new Uint8Array(512));
+  const encoder = new Encoder(new ArtIndex(rom), undefined, "local");
+  const decoder = new Decoder(new ArtReader(rom));
+  const raw = Uint32Array.of(0x16f9, -4096, 0, 252 << 12, 72 * 3166, 0x1234, 0, ...new Uint32Array(16), 0x15);
+  const view: Picture = {
+    drawing: raw,
+    lists: new Map(),
+    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
+    scene: { place: 1, map: "", overlays: [], hero: [23, 24] },
+    movie: null,
+  };
+  const show = (mask: number, size: number) => {
+    raw[6] = mask;
+    encoder.invalidateDrawing();
+    const { scene, drawing } = decoder.decode(encoder.background(view));
+    expect(scene.hero).toEqual([size, size + 1]);
+    expect(drawing[size]).toBe(0x15);
+    return drawing;
+  };
+  expect(show(0, 32)[6]).toBe(8192);
+  show(0x100, 120);
+  raw[21] = 0x100;
+  raw[22] = 0x80;
+  const left = show(0x180, 177).subarray(109);
+  expect(left.slice(2, 4)).toEqual(Uint32Array.of(-8192, -16384));
+  expect(left[7]).toBe(32530);
+  expect(left[24]).toBe(0x2c000020);
+  expect(left[26]).toBe(8);
+  expect(left[40]).toBe(0x1234);
+  raw[4] = 8 << 12;
+  expect(show(0x1ff, 576)[32 + 7 * 68 + 7]).toBe(0);
+  expect(() => show(1, 0)).toThrow("Invalid window border");
+  expect(() => decodeDrawing(raw.subarray(0, 22))).toThrow("Invalid drawing command");
+});
+
 test("only opaque scene fades repeat the quad, even across a sparse opacity change", () => {
   const rom = new Rom(() => new Uint8Array(512));
   const encoder = new Encoder(new ArtIndex(rom), undefined, "local");
@@ -238,7 +274,7 @@ test("only opaque scene fades repeat the quad, even across a sparse opacity chan
   expect(() => show(3, 31)).toThrow("Invalid fade");
 });
 
-test("reject oversized browser drawings before sending, including a sparse change to opaque fades", () => {
+test("reject oversized browser drawings before sending, including sparse fade and border changes", () => {
   const rom = new Rom(() => new Uint8Array(512));
   const view: Picture = {
     drawing: new Uint32Array(2049 * 9),
@@ -258,6 +294,14 @@ test("reject oversized browser drawings before sending, including a sparse chang
   encoder.background(view);
   encoder.invalidateDrawing();
   for (let i = 3; i < view.drawing.length; i += 4) view.drawing[i] = 31;
+  expect(() => encoder.background(view)).toThrow("Oversized drawing");
+
+  view.drawing = new Uint32Array(228 * 23);
+  for (let i = 0; i < view.drawing.length; i += 23) view.drawing[i] = 0x16f9;
+  encoder.invalidateDrawing();
+  encoder.background(view);
+  encoder.invalidateDrawing();
+  for (let i = 6; i < view.drawing.length; i += 23) view.drawing[i] = 0x1ff;
   expect(() => encoder.background(view)).toThrow("Oversized drawing");
 });
 

@@ -14,6 +14,7 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   const chip = c.game as typeof c.game & {
     DrawGlyphQuad_020417b0(slot: number, colour: number, bounds: number, alpha: number): void;
     ResolveBone(slot: number, bind: number, result: number): void;
+    DrawWindowFrame_0202f404(frame: number, border: number, pass: number): void;
     StartGeometry(): void;
     GeometrySeedBits(): number;
     func_020c56b0(out: number): number;
@@ -89,6 +90,35 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   read();
   expect(new Int32Array(c.memory.buffer, resolved + 64, 9)).toEqual(direction);
   send(0x15);
+  // Only the left edge is loaded. It stretches by (38 - 8) / 6 = 5,
+  // then flips its 8-pixel tile inside the saved placement.
+  const frame = out + 256,
+    rect = frame + 0x448,
+    tile = frame + 7 * 0x88,
+    texture = rect + 32;
+  c.memory.fill(0, frame, texture + 16);
+  c.view.setUint32(frame + 0x440, rect, true);
+  new Int16Array(c.memory.buffer, rect, 4).set([2, 20, 128, 38]);
+  new Int32Array(c.memory.buffer, rect + 8, 4).set([2, 0, one, one]);
+  c.view.setUint32(tile + 8, texture, true);
+  new Int32Array(c.memory.buffer, tile + 0x34, 3).fill(one);
+  c.view.setInt16(tile + 0x82, 31, true);
+  c.memory[tile + 0x84] = 3;
+  new Uint8Array(c.memory.buffer, texture, 3).set([8, 8, 1]);
+  c.view.setUint32(texture + 4, texture + 8, true);
+  chip.DrawWindowFrame_0202f404(frame, 1, 0);
+  expect(chip.GeometrySeedBits() >>> 0).toBe(0x86008000);
+  for (const [index, y, scale] of [
+    [2, 58, -5],
+    [1, 18, 5],
+    [0, 0, 1],
+  ] as const) {
+    send(0x14, index);
+    read();
+    expect([...clip.slice(12)]).toEqual([index ? one : 0, y * one, index ? 0x400000 : 0, one]);
+    expect(clip[5]).toBe(scale * one);
+    expect(direction[4]).toBe(one);
+  }
   function visible(x: number) {
     send(0x70, x & 0xffff, one << 16, one | (one << 16));
     expect(chip.func_020c56b0(out)).toBe(0);

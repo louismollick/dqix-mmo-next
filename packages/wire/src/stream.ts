@@ -17,6 +17,7 @@ import {
   COMMANDS,
   type Command,
   configArgs,
+  DRAW_WINDOW,
   expandCommands,
   expandedScene,
   MODEL_CONFIG,
@@ -388,9 +389,13 @@ export class Encoder {
   #encodeLists(memory: Uint8Array | Picture["lists"], drawing: Uint32Array, sparse: boolean) {
     // Sparse changes preserve every command header and mesh reference.
     // The bytes behind each address can still change.
-    // Opacity can change the expanded size of a fade without changing its
-    // header. Below this threshold even all opaque fades (54/4) fit.
-    if (!sparse || drawing.length * 54 > MAX_DRAWING * 4) {
+    // Opacity and border visibility can increase the expanded size without
+    // changing headers. Only windows (576/23) expand more than fades (54/4).
+    if (
+      !sparse ||
+      drawing.length * 54 > MAX_DRAWING * 4 ||
+      (drawing.length * 576 > MAX_DRAWING * 23 && drawing.includes(DRAW_WINDOW))
+    ) {
       this.#active.clear();
       for (const [address, length] of drawn(drawing)) {
         if (address < 0x02000000 || !length || length % 4 || address + length > 0x02400000)

@@ -585,6 +585,77 @@ void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
     write(tint_);
 }
 
+struct WindowFrame
+{
+    SPRSprite tiles[8];
+    struct Rect
+    {
+        short x, y, width, height;
+        int state, unused, scaleX, scaleY;
+        unsigned short tint;
+    } *rect;
+};
+
+// The eight frame sprites are fixed single 8x8 tiles loaded by LoadMessageWindowSprites.
+// Only their VRAM allocations, visibility and the window's tint vary.
+extern "C" void DrawWindowFrame_0202f404(WindowFrame* frame, int border, int)
+{
+    const auto* rect = frame->rect;
+    if (!rect || !rect->state) return;
+    const int x = rect->x << 12, y = rect->y << 12;
+    const int w = rect->width * rect->scaleX, h = rect->height * rect->scaleY;
+    if (w < 0x8000 || h < 0x8000) return;
+
+    unsigned visible = 0;
+    int last = -1;
+    unsigned offsets[16] = {};
+    for (int i = 0; border && i < 8; i++)
+    {
+        auto& tile = frame->tiles[i];
+        tile.tint_ = rect->tint;
+        if (!tile.initialized_ || !tile.unknown_84_1_ || tile.alpha_ <= 0) continue;
+        const auto& texture = tile.textures_[0];
+        if (!texture.pieces || !texture.numPieces) continue;
+        visible |= 1 << i;
+        last = i;
+        offsets[2 * i] = texture.pieces->vramOffset;
+        offsets[2 * i + 1] = tile.paletteVRAMOffset_;
+    }
+    write(0xf9 | 22 << 8);
+    write(x);
+    write(y);
+    write(w);
+    write(h);
+    write(border ? rect->tint : 0);
+    write(border ? 0x100 | visible : 0);
+    copyWords(offsets, 16);
+
+    // Every visible tile overwrites the same three stack slots. Only the
+    // last survives, except in projection mode where nested pushes alias.
+    if (last < 0) return saveQuadMatrix();
+    for (int i = geometry.mode == 0 ? 0 : last; i <= last; i++)
+    {
+        if (!(visible & (1 << i))) continue;
+        const bool horizontal = i == 1 || i == 5, vertical = i == 3 || i == 7;
+        const int sx = horizontal ? (int)((w - 0x8000) / 6.0f) : 4096;
+        const int sy = vertical ? (int)((h - 0x8000) / 6.0f) : 4096;
+        const int origin[] = {
+            x + (horizontal ? 0x3000 - (sx & ~4095) : i >= 2 && i <= 4 ? w - 0x7000 : -4096),
+            y + (vertical ? 0x3000 - (sy & ~4095) : i >= 4 ? h - 0x7000 : -4096), 0x400000 };
+        const int scale[] = { sx, sy, 4096 }, offset[] = { 0, 32768, 0 }, flip[] = { 4096, -4096, 4096 };
+        const int one = 1;
+        runMatrixCommand(0x11, nullptr);
+        runMatrixCommand(0x1c, origin);
+        runMatrixCommand(0x1b, scale);
+        runMatrixCommand(0x11, nullptr);
+        runMatrixCommand(0x1c, offset);
+        runMatrixCommand(0x1b, flip);
+        saveQuadMatrix();
+        runMatrixCommand(0x12, &one);
+        runMatrixCommand(0x12, &one);
+    }
+}
+
 enum Fade { SceneFade, ChurchFade, MenuFade };
 
 static void drawFade(Fade fade, unsigned int colour, int alpha)
