@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "Combat/Main/BattleActionData.h"
 #include "Resource/ActionDataTables.h"
 
 #include "GameState/GameState.h"
@@ -52,17 +53,6 @@ struct Struct_ov000_0215767c_10 {
     char unknown_14_[0x28 - 0x14];
 };
 
-struct Struct_ov000_0215767c {
-    char unknown_0_[4];
-    unsigned int unknown_4_0_ : 12;
-    char unknown_6_[0x10 - 8];
-    unsigned int unknown_10_;
-    char unknown_14_[0x18 - 0x14];
-    unsigned int unknown_18_0_ : 5;
-    unsigned int effectType_18_5_ : 7;
-    char unknown_1a_[0x30 - 0x1c];
-    short unknown_2e_;
-};
 
 struct Struct_ov000_0215d63c {
     unsigned short unknown_0_;
@@ -128,7 +118,7 @@ extern "C" void func_ov024_021f9030(Struct_ov000_0215767c_3* arg0, void* arg1, i
 extern "C" int GetEnemyActionChoiceTiming_ov000_02159d94(void*, int);
 extern "C" void ResetActionChooser_0208a910(int* actionChooser);
 extern "C" int func_0208a91c(int* arg0, void* arg1, int arg2, int* arg3, short* arg4);
-extern "C" Struct_ov000_0215767c* FindActionData_02079e2c(char* actionTables, int actionId);
+extern "C" BattleActionData* FindActionData_02079e2c(char* actionTables, int actionId);
 struct Struct_02070b6c_3;
 extern "C" void* FindMonsterBattleData_02070fd0(Struct_02070b6c_3*, int);
 struct Struct_0204887c;
@@ -358,13 +348,13 @@ extern "C" ARM void ProcessCombatTurn(Struct_ov000_0215767c_2* arg0, SafeAllocat
                     int var42;
                     ResetActionChooser_0208a910(&var42);
                     var27->unknown_0_ = func_0208a91c(&var42, arg0, (unsigned short)var27->pFirstActor_10_->unknown_20_, &var29, var28.unknown_0_);
-                    Struct_ov000_0215767c* var43 = FindActionData_02079e2c((char*)var2, (short)var27->unknown_0_);
+                    BattleActionData* var43 = FindActionData_02079e2c((char*)var2, (short)var27->unknown_0_);
                     if (var43 != 0) {
                         while (var43->effectType_18_5_ == 0x22) {
-                            void* var44 = FindMonsterBattleData_02070fd0((Struct_02070b6c_3*)(arg0->unknown_8e18_ + 0x684), var43->unknown_2e_);
+                            void* var44 = FindMonsterBattleData_02070fd0((Struct_02070b6c_3*)(arg0->unknown_8e18_ + 0x684), var43->transformMonsterId_30_);
                             if (var44 != 0) {
                                 func_0204887c((Struct_0204887c*)var41, (char*)var44);
-                                var41->pCurrentStats_138_->unknown_36_ = var43->unknown_2e_;
+                                var41->pCurrentStats_138_->unknown_36_ = var43->transformMonsterId_30_;
                             }
                             memset(var28.unknown_0_, -1, sizeof(var28));
                             var29 = 0;
@@ -419,13 +409,13 @@ extern "C" ARM void ProcessCombatTurn(Struct_ov000_0215767c_2* arg0, SafeAllocat
                     int var55;
                     ResetActionChooser_0208a910(&var55);
                     var50->unknown_0_ = func_0208a91c(&var55, arg0, (unsigned short)var50->pFirstActor_10_->unknown_20_, &var52, var51.unknown_0_);
-                    Struct_ov000_0215767c* var56 = FindActionData_02079e2c((char*)var2, (short)var50->unknown_0_);
+                    BattleActionData* var56 = FindActionData_02079e2c((char*)var2, (short)var50->unknown_0_);
                     if (var56 != 0) {
                         while (var56->effectType_18_5_ == 0x22) {
-                            void* var57 = FindMonsterBattleData_02070fd0((Struct_02070b6c_3*)(arg0->unknown_8e18_ + 0x684), var56->unknown_2e_);
+                            void* var57 = FindMonsterBattleData_02070fd0((Struct_02070b6c_3*)(arg0->unknown_8e18_ + 0x684), var56->transformMonsterId_30_);
                             if (var57 != 0) {
                                 func_0204887c((Struct_0204887c*)var54, (char*)var57);
-                                var54->pCurrentStats_138_->unknown_36_ = var56->unknown_2e_;
+                                var54->pCurrentStats_138_->unknown_36_ = var56->transformMonsterId_30_;
                             }
                             memset(var51.unknown_0_, -1, sizeof(var51));
                             var52 = 0;
@@ -530,9 +520,9 @@ extern "C" ARM void ProcessCombatTurn(Struct_ov000_0215767c_2* arg0, SafeAllocat
             continue;
         }
 
-        Struct_ov000_0215767c* var69 = FindActionData_02079e2c((char*)GetActionTables_020797dc(), (short)var67->unknown_0_);
+        BattleActionData* var69 = FindActionData_02079e2c((char*)GetActionTables_020797dc(), (short)var67->unknown_0_);
         int var70 = 1;
-        if (var69 != 0 && (var69->unknown_10_ & 0x400) && var69->unknown_4_0_ != 0x1c) {
+        if (var69 != 0 && (var69->unknown_10_ & 0x400) && var69->id_4_0_ != 0x1c) {
             Struct_ov000_0215767c_10* var71 = &arg0->unknown_8e78_[0x47];
             Struct_ov000_0215767c_10* var72 = GetNextBattleAction_ov000_0215e9d8(arg0);
             if (var72 != 0) {

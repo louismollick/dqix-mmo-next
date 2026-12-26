@@ -291,7 +291,10 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
           route,
         ).toBe(0);
       }
-      if (route === "command") checkActionPlayback(c, dump);
+      if (route === "command") {
+        checkTransform(c.copy());
+        checkActionPlayback(c, dump);
+      }
       if (route === "shop" || route === "stairs") {
         for (let i = 4; i < 0xe9; i++) {
           const ptr = state + 8 + i * 4;
@@ -401,3 +404,21 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
     expect(c.view.getUint32(buffer + 4, true)).toBe(0x1234);
   },
 );
+
+function checkTransform(c: Console) {
+  // At movie frame 1246583 the cartridge has loaded both the original
+  // monster (319) and the form named by its transformation action (751).
+  const word = (at: number) => c.view.getUint32(at, true);
+  const manager = word(word(state) + 0x3718);
+  const battle = word(manager + 0x6b0);
+  const game = c.game as typeof c.game & {
+    LoadBattleMonsters_ov000_02165490(scene: number): void;
+    FindMonsterBattleData_02070fd0(table: number, id: number): number;
+  };
+  c.view.setUint16(battle + 0x81b2, 319, true);
+  c.view.setUint16(battle + 0x81b4, 319, true);
+  c.memory[battle + 0x81b1] = (c.view.getUint8(battle + 0x81b1) & 0xcf) | 0x10;
+  game.LoadBattleMonsters_ov000_02165490(word(manager + 0x6ac));
+  const table = word(battle + 0x8e18) + 0x684;
+  for (const id of [319, 751]) expect(game.FindMonsterBattleData_02070fd0(table, id)).toBeTruthy();
+}
