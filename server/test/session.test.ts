@@ -692,24 +692,20 @@ test("storage uses WAL NORMAL and refuses unversioned or different schemas", () 
   }
 });
 
-test.skipIf(!DQIX_BASE_SAVE)(
-  "a build change falls back to a valid backup and leaves matching games alone",
-  () => {
-    const db = openDatabase(":memory:");
-    try {
-      const accounts = new Accounts(db);
-      const save = readFileSync(DQIX_BASE_SAVE);
-      const { id } = accounts.provision(save);
-      const hero = accounts.list(id)[0]?.id;
-      const other = accounts.create(id)?.id;
-      if (!hero || !other) throw Error("Missing Heroes");
-      db.query("UPDATE heroes SET backup=save,save=X'00' WHERE id=?").run(hero);
-      db.query("INSERT INTO games VALUES (?,'old',2,0,''),(?,'next',4,0,'')").run(hero, other);
-      resetIncompatibleGames(db, "next");
-      expect(accounts.hero(id, hero)?.save).toEqual(new Uint8Array(save));
-      expect(db.query("SELECT hero,frame FROM games").all()).toEqual([{ hero: other, frame: 4 }]);
-    } finally {
-      db.close();
-    }
-  },
-);
+test.skipIf(!DQIX_BASE_SAVE)("a build change keeps the stored save and leaves matching games alone", () => {
+  const db = openDatabase(":memory:");
+  try {
+    const accounts = new Accounts(db);
+    const save = readFileSync(DQIX_BASE_SAVE);
+    const { id } = accounts.provision(save);
+    const hero = accounts.list(id)[0]?.id;
+    const other = accounts.create(id)?.id;
+    if (!hero || !other) throw Error("Missing Heroes");
+    db.query("INSERT INTO games VALUES (?,'old',2,0,''),(?,'next',4,0,'')").run(hero, other);
+    resetIncompatibleGames(db, "next");
+    expect(accounts.hero(id, hero)?.save).toEqual(new Uint8Array(save));
+    expect(db.query("SELECT hero,frame FROM games").all()).toEqual([{ hero: other, frame: 4 }]);
+  } finally {
+    db.close();
+  }
+});
