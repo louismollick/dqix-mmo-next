@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Reader } from "@dqix/wire/bytes";
-import { DISPLAY_VERSION } from "@dqix/wire/messages";
+import { STALE_CLIENT } from "@dqix/wire/messages";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { loadProgram } from "../src/console.ts";
 import { start } from "../src/main.ts";
@@ -20,10 +20,13 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
     const hero = accounts.list(a.id)[0]?.id;
     const site = mkdtempSync(join(tmpdir(), "preview-"));
     mkdirSync(join(site, "assets"));
+    const build = "/assets/index-current.js";
+    writeFileSync(join(site, "index.html"), `<script type="module" src="${build}"></script>`);
     const server = start(program, accounts, { port: 0, site, seats: 4 });
     try {
       const origin = server.url.origin;
-      const url = `${origin.replace("http", "ws")}/game?hero=${hero}&display=${DISPLAY_VERSION}`;
+      const base = `${origin.replace("http", "ws")}/game?hero=${hero}`;
+      const url = `${base}&build=${build}`;
       const login = await fetch(`${origin}/api/session`, {
         method: "POST",
         body: a.code,
@@ -47,8 +50,8 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
           })
         ).status,
       ).toBe(404);
-      function connect() {
-        const socket = new WebSocket(url, { headers: { origin, cookie } });
+      function connect(address = url) {
+        const socket = new WebSocket(address, { headers: { origin, cookie } });
         socket.binaryType = "arraybuffer";
         const frames: { frame: number; number: number }[] = [];
         const closed = new Promise<number>((resolve) => {
@@ -66,6 +69,12 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       }
       const one = connect();
       await one.ready;
+      for (const address of [base, `${base}&build=/assets/index-old.js`]) {
+        const stale = connect(address);
+        expect(await stale.closed).toBe(STALE_CLIENT);
+        expect(stale.frames).toHaveLength(0);
+        expect(one.socket.readyState).toBe(WebSocket.OPEN);
+      }
       one.socket.send(JSON.stringify({ type: "input", number: 1, buttons: 1 }));
       one.socket.send(JSON.stringify({ type: "input", number: 2, buttons: 0 }));
       for (let i = 0; i < 100 && one.frames.at(-1)?.number !== 2; i++) await Bun.sleep(10);
@@ -89,8 +98,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       three.socket.send("{");
       expect(await three.closed).toBe(1008);
       const held = current();
-      // The refresh instruction must reach an old tab even when all seats
-      // are occupied. An HTTP refusal looks like a retryable network loss.
+      // A refused seat must not resume a disconnected Hero.
       const active = Array.from({ length: 4 }, () => {
         const account = accounts.provision(readFileSync(DQIX_BASE_SAVE));
         const peer = new URL(url);
@@ -104,14 +112,10 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
         });
       });
       const peers = await Promise.all(active);
-      for (const query of ["", "&poses=1", "&display=2", "&display=2&poses=1"]) {
-        const outdated = new WebSocket(url.split("&display=")[0] + query, { headers: { origin, cookie } });
-        const end = await new Promise<CloseEvent>((resolve) => {
-          outdated.onclose = resolve;
-        });
-        expect(end.code).toBe(4003);
-        expect(end.reason).toContain("Refresh");
-      }
+      const refused = await fetch(`${origin}/game?hero=${hero}&build=${build}`, {
+        headers: { origin, cookie },
+      });
+      expect(refused.status).toBe(503);
       expect(current()).toBe(held);
       for (const peer of peers) peer.close();
     } finally {

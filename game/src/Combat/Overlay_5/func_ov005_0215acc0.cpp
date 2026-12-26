@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #define R(j,u) (u)
 #include <globaldefs.h>
 #include <Resource/GameResources.h>
@@ -12,7 +13,6 @@ extern "C" void* FindItemData_020dedd0(ItemTable_0201099c_10*, int);
 extern "C" Struct_ov005_0215acc0_2* GetEquipMenu_ov017_021a193c(int*);
 extern "C" int GetEquipRestrictions_020dd4c4(signed char, void*);
 extern "C" void func_02045f3c(void*, Struct_0201099c_23*, int, int, int, int, int, int, int, int);
-#define REG_GEOMETRY ((volatile unsigned int*)0x04000444)
 
 // USA: DrawEquipMenuItemCounts_ov005_0215acc0
 extern "C" ARM void DrawEquipMenuItemCounts_ov005_0215acc0(Struct_ov005_0215acc0* equipMenuUI) {
@@ -33,15 +33,13 @@ extern "C" ARM void DrawEquipMenuItemCounts_ov005_0215acc0(Struct_ov005_0215acc0
                 void* itemData = FindItemData_020dedd0(equipMenuUI->pItemTable_df4_, (short)itemId);
                 if (itemData && GetEquipRestrictions_020dd4c4((signed char)GetEquipMenu_ov017_021a193c((int*)GetGameResources()->unknown_ptr_array_36fc[3])->memberIndex_4fc_, itemData)) color = 0x1ce7;
             }
-            REG_GEOMETRY[0] = 0;
-            REG_GEOMETRY[0x2f] = 1;
-            REG_GEOMETRY[11] = 0;
-            REG_GEOMETRY[11] = 0;
-            REG_GEOMETRY[11] = 0xffc01000;
+            Draw::push();
+            Draw::begin(1);
+            Draw::translate(0, 0, 0xffc01000);
             if (tens) func_02045f3c(messageWindow, &equipMenuUI->digitGlyphs_3e0c_[tens + 10], x + 11, y + 12, color, 8, 0, 0, 0, 17);
             func_02045f3c(messageWindow, &equipMenuUI->digitGlyphs_3e0c_[ones + 10], x + 17, y + 12, color, 8, 0, 0, 0, 17);
-            REG_GEOMETRY[0x30] = 0;
-            REG_GEOMETRY[1] = 1;
+            Draw::end();
+            Draw::pop(1);
         }
     }
 }

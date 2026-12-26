@@ -4,7 +4,7 @@ A development build of an online DQIX. Bun runs the C++ game on the server. A br
 
 This is an unofficial fan project with no connection to the game's makers. It contains no ROM, save, artwork or music. You need your own copy of the game.
 
-**Keep this build on loopback.** The client build excludes game code. The browser rebuilds tiles, palettes, textures and meshes from local files and drawing commands. A temporary unknown image keeps its last verified pixels for up to two frames. A third consecutive failure stops the session. Untested screens can still trigger this, and other display commands and text still need review. The game links with checks for missing calls and unknown table entries. Replaced and unused callbacks are listed in `game/build/cleared-pointers.txt`. The regression suite covers selected routes through the ending and some postgame systems. It does not cover every story branch or side quest. Keep all accounts, saves and databases separate from the live service.
+**Keep this build on loopback.** The client build excludes game code. The server names models, animations, textures, tiles and letters by their place in the ROM and the browser reads them from the player's copy. When the server cannot name something, it can look outdated or stay hidden, the game continues and `missingArt` in the metrics counts it. The recorded story has no such miss. Untested screens still can. The game links with checks for missing calls and unknown table entries. Replaced and unused callbacks are listed in `game/build/cleared-pointers.txt`. The regression suite covers selected routes through the ending and some postgame systems. It does not cover every story branch or side quest. Keep all accounts, saves and databases separate from the live service.
 
 ## Run locally
 
@@ -17,7 +17,7 @@ bun game/tools/build.ts --debug
 bun run --cwd client build
 ```
 
-The operator supplies a local USA ROM for the server's data tables. Use a fresh database for a new service. For upgrades follow the transfer procedure below. A local copy of the landing illustration is optional. Set `DQIX_ILLUSTRATION` to its absolute path to serve it at runtime.
+The operator supplies a local USA ROM for the server's data tables. Use a fresh database. The server refuses other schema versions. A local copy of the landing illustration is optional. Set `DQIX_ILLUSTRATION` to its absolute path to serve it at runtime.
 
 ```sh
 umask 077
@@ -52,13 +52,15 @@ bun run e2e
 E2E_BROWSER=webkit bun run e2e
 ```
 
-Each scenario runs a separate loopback server and temporary database. The six cases cover creation, solo combat, recovery, chat, a two-player Visit and phone controls. Recovery kills the server with a menu open, then tests the downloaded save in a second account. Set `E2E_SHOTS` to a private directory outside the checkout for local inspection. WebKit and phone-sized windows are useful compatibility checks. Test on hardware before drawing conclusions about phone performance.
+Each scenario runs a separate loopback server and temporary database. The cases cover creation, solo combat, recovery, chat, a two-player Visit and phone controls. Chromium also checks that a damaged packet reconnects only the affected player. Recovery kills the server with a menu open, then tests the downloaded save in a second account. Set `E2E_SHOTS` to a private directory outside the checkout for local inspection. WebKit and phone-sized windows are useful compatibility checks. Test on hardware before drawing conclusions about phone performance.
 
-For supported field Heroes, including your own, the browser uses local model and animation files. The server verifies each joint and blended matrix against the game before replacing those commands with references. On maps, in menus and during battle, stable command lists can also send only the arguments that changed. Tabs opened before the new credits palette need a refresh. Current clients can still request the plain stream. The browser handles texture transforms. The server retains camera and visibility calculations used by gameplay. A browser that loses its drawing history reconnects once with local pose reconstruction disabled. Ordinary reconnects can still retry after a network outage.
+The server sends changes to drawing commands, model placements and animation times in one stream, with a full picture on reconnect. The browser reads models and clips from the local ROM, evaluates the joints and materials, and draws cached meshes on the GPU.
+
+Each solo game or Visit commits before sending pictures or rewards. A failed write stops only that game or group. SQLite uses WAL with `synchronous=NORMAL`. After a process crash the server replays inputs through the last committed frame. A power cut can lose recent commits while leaving the database consistent.
 
 ### Replay and save checks
 
-For the opening, set `DQIX_MOVIE_INPUT` to the unzipped English USA DSM from [TASVideos submission 5777S](https://tasvideos.org/5777S) outside the checkout. Run `bun test server/test/replay.test.ts` with `DQIX_ROM` set. This checks power-on, a suspended battle against continuous play and a branch from the first controllable field. Build both variants first to check transfer between them.
+For the opening, set `DQIX_MOVIE_INPUT` to the unzipped English USA DSM from [TASVideos submission 5777S](https://tasvideos.org/5777S) outside the checkout. Run `bun test server/test/replay.test.ts` with `DQIX_ROM` set. This checks power-on, a suspended battle against continuous play and a branch from the first controllable field. Build both variants first to test transferring a portable Quick Save between them. Exact checkpoints are specific to one build.
 
 To collect the story, use Docker with the `node:24` image and set `DESMUME_SOURCE` to the original DeSmuME 0.9.11 source tar.gz. The scripts check the input hashes and build an offline interpreter inside the container. Use absolute paths and fresh private directories outside Git. Keep every output private, including traces and hashes.
 
@@ -74,7 +76,7 @@ bun test --timeout 600000 server/test
 
 The interpreter formats an empty save chip before movie playback. It retains the default firmware bytes beyond the lengths written by the Windows frontend. Both details affect the recorded timing. Each frame in `state.tsv` follows exactly one input row, starting at 1. `scenes.tsv` indexes changes in map, event, battle and story, including scenes too short for a portable save. Replay a segment with `scripts/replay-reference.sh "$root/segment" 31000 "$DQIX_HARVEST_DIR/0018548.dst"`. The first observation is frame 18549. Use resumed segments for diagnosis only. The library needs one uninterrupted run from frame 1 because the capture schedule restarts on resume.
 
-`library.tsv` records each accepted field save or rejection. An emulator checkpoint preserves the entire machine. A Quick Save preserves gameplay progress and reloads the field. The collector uses the game’s save writer in a disposable instance, checks the party, position, flags, inventory, clock and other records, then saves again. Only use trusted local captures. The independent check above boots the listed saves in the original emulator and compares gameplay fields against the original RAM. To check every accepted save, replace the frame arguments with `$(awk '$5=="saved"{print $1}' "$DQIX_STORY_SAVES/library.tsv")`.
+`library.tsv` records each accepted field save or rejection. An emulator checkpoint preserves the entire machine. A Quick Save preserves gameplay progress and reloads the field. The collector uses the game’s isolated save writer, checks the party, position, flags, inventory, clock and other records, then saves again. Only use trusted local captures. The independent check above boots the listed saves in the original emulator and compares gameplay fields against the original RAM. To check every accepted save, replace the frame arguments with `$(awk '$5=="saved"{print $1}' "$DQIX_STORY_SAVES/library.tsv")`.
 
 Record a server baseline before changing the implementation. Keep the fixtures unchanged and check the same baseline on both builds.
 
@@ -83,6 +85,8 @@ bun server/test/story.ts record "$root/baseline"
 bun server/test/story.ts check "$root/baseline"
 DQIX_BUILD="$PWD/game/build/checked" bun server/test/story.ts check "$root/baseline"
 ```
+
+The comparison plays each MODEL record with the browser’s model player to reconstruct the historical drawing words. It expands short scenery meshes inline and removes the temporary matrix reads used for bone tracking. The remaining words, mesh choices and draw order must match the frozen build.
 
 Each scenario tries up to 360 subsequent movie inputs, restores its starting point and opens and closes the menu. It compares decoded pictures, gameplay state and exports, reporting the original capture and first differing server tick. The server has its own timing. The movie can miss a dialogue prompt there even when the cartridge replay completes. The boss tests use recorded approaches and adapt commands to the actual battle, then verify the database, restart and fresh import. Set `DQIX_STORY_SAVES` only for a complete library. Missing boss fixtures then fail the tests.
 
@@ -96,20 +100,21 @@ bun e2e/performance.ts 80
 bun e2e/performance.ts 40 160
 bun e2e/capacity.ts 4 600
 scripts/bench-load.sh crowd 20 120 --mixed
-scripts/bench-load.sh crowd 20 7200 --mixed --ticks
+scripts/bench-load.sh --disk crowd 20 7200 --mixed --ticks
 scripts/bench-load.sh --large crowd 50 7200 --mixed --ticks
-scripts/bench-load.sh --large split 100 7200 --mixed --ticks
+scripts/bench-load.sh --large crowd 100 7200 --mixed --ticks
+scripts/bench-load.sh crowd 20 7200 --mixed --ticks --validate
 ```
 
 The Chromium benchmark samples the game canvas during field play, walking, menus, a map change and a battle. One argument adds a fixed round-trip delay in milliseconds to game messages. Two values alternate every second while preserving message order. Compare starts that require a turn with starts facing the right way. The area around the Hero can change with a turn or the background. Read scenery motion, corrections and minimap changes separately. The wall probe samples at four-pixel intervals. Menu results separate the first opening from repeat openings, cursor changes and closing. A missed first attempt gives a null first opening time even when a retry succeeds. Check missed taps and corrections alongside latency. Capture adds overhead. Packet loss and physical display latency are outside this measurement.
 
-The capacity test uses the browser’s compact mode by default. Append `--plain` to measure fallback mode. It takes a player count (1 to 8), sample length in seconds and optionally a machine price in USD per hour. It runs separate Heroes on the same server through local WebSockets, with no browser. Compare the slowest player's update rate with the target and check server CPU and peak sampled memory. It reports payload rates before WebSocket compression and samples memory and database files every 15 seconds. The price per player assumes constant occupancy and excludes bandwidth and storage.
+The capacity test takes a player count (1 to 8), sample length in seconds and optionally a machine price in USD per hour. It runs separate Heroes on the same server through local WebSockets, with no browser. Compare the slowest player's update rate with the target and check server CPU and peak sampled memory. It reports payload rates before WebSocket compression and samples memory and database files every 15 seconds. The price per player assumes constant occupancy and excludes bandwidth and storage.
 
-For larger loads, `scripts/bench-load.sh` runs the built server and loopback clients in a network-isolated Docker container with one CPU, 2,650 MiB of memory and a disposable database on temporary storage. Only the test copy raises the seat limit and assigns reproducible autosave and checkpoint timing to each seat. Pass a scene, player count and sample length in seconds. Use `--large` before the scene for a 6 GiB container. A single crowd supports 64 players. Use `solo` or `split` for up to 100. The latter requires an even count and puts half the players on each of two maps using `t0.sav` and `0.sav`. Use `solo` for separate town games without online visibility, `crowd` for the same town with everyone visible, `field` for outdoor movement or `party` for groups of four. Players alternate directions. Outdoor encounters can interrupt walking. Use `--mixed` to cycle through five appearances. Repeat with `--plain` to use the plain stream, where the server puts each remote character in the viewer’s camera. The benchmark checks the actual server projection count. Fixed town runs also check every expected actor is present.
+For larger loads, `scripts/bench-load.sh` runs the built server and loopback clients in a network-isolated Docker container with one CPU, 2,650 MiB of memory and a disposable database on temporary storage. Only the test copy raises the seat limit and assigns reproducible autosave and checkpoint timing to each seat. Pass a scene, player count and sample length in seconds. Use `--large` before the scene for a 6 GiB container. Add `--disk` after that option to use a private directory on the host filesystem for the database. The default container uses memory-backed storage. Local runs always use the host temporary directory. The test accepts up to 100 players in one crowd. The `split` scene requires an even count and puts half the players on each of two maps using `t0.sav` and `0.sav`. Use `solo` for separate town games without online visibility, `crowd` for the same town with everyone visible, `field` for outdoor movement or `party` for groups of four. Players alternate directions. Outdoor encounters can interrupt walking. Use `--mixed` to cycle through five appearances. Fixed town runs check the expected actor count. For a separate correctness run add `--validate` to a fixed crowd or split run. This decodes two viewers per map, checks appearances, frame numbers and input acknowledgements, then hides, reconnects and reveals a player. It waits for the readers and gives no capacity measurement.
 
 By default the clients send commands over WebSockets for the requested number of seconds. With `--ticks`, the last number sets the exact number of game ticks per Hero after 480 warm-up ticks. The test queues staggered direction changes every 24 ticks at the server and measures the compressed responses over real sockets. Use 7,200 ticks to include two periodic checkpoints. Compare runs with the same mode, player count, appearances and number of visible players per picture.
 
-Read `minHz` as the slowest Hero’s committed frames per second over the run, with a target near 59.83. Check `slowestWindow` for stalls. It counts the fewest commits by any player in a complete one-second interval from the start, including empty intervals. Subsecond runs have no such interval. `downKiB` samples compressed WebSocket bytes per viewer per second, including framing. Slow simulation also sends fewer pictures. At full speed, `simulatedKiB` shows nearest-rank percentiles across viewers and `meanKiB` gives the average per viewer for estimating total traffic. On eight connections, p50 is the fourth lowest rate and p95 is the highest. Use `cpuUsPerPlayerTick` for CPU per committed tick and `gapMs` and `checkpointTickMs` for delays. Check that the run produced the expected number of pictures and no missing art. `animated` and `ordinary` count remote actors across all pictures, including unchanged poses. CPU and memory include the socket readers. The run excludes browser rendering, TLS and production disk costs.
+Read `minHz` as the slowest Hero’s committed frames per second over the run, with a target near 59.83. Check `slowestWindow` for stalls. It counts the fewest commits by any player in a complete one-second interval from the start, including empty intervals. Subsecond runs have no such interval. `downKiB` samples compressed WebSocket bytes per viewer per second, including framing. Slow simulation also sends fewer pictures. At full speed, `simulatedKiB` shows nearest-rank percentiles across viewers and `meanKiB` gives the average per viewer for estimating total traffic. On eight connections, p50 is the fourth lowest rate and p95 is the highest. Use `cpuUsPerPlayerTick` for CPU per committed tick and `gapMs` and `checkpointTickMs` for delays. Check `commitGapMs` for each Hero’s time between successful commits, including absent seats in a Visit. Check that the run produced the expected number of pictures and no missing art. `minGhosts`, `maxGhosts` and `ghostsPerPicture` report the minimum, maximum and mean number of remote actors per picture, including unchanged poses. CPU and memory include the socket readers. The run excludes browser rendering, TLS and production disk costs.
 
 ## Play
 
@@ -123,7 +128,7 @@ Press T for chat. Nearby lists other Heroes on the map. Ghosts show them in the 
 
 At the Quester’s Rest, two solo Heroes in the same room automatically exchange guest cards when both can move, see and hear each other. Check the guestbook at Erinn’s desk. A card can include the first cleared treasure map and a greeting. Birth date, age and home region stay private. The server filters greetings like chat, but disguised personal details can still get through. Cards stay in the recipient’s save. A full guestbook keeps all 30 guests until you make room. Sending a guest home stops that Hero from checking back in automatically.
 
-The server checkpoints every session for exact reconnects. **Download** exports a separate game save. Solo play makes a Quick Save in the first controllable field for a new Hero and about once per minute of play thereafter. It keeps the church log intact. Menus, battles, Visits and temporarily separated party members can delay the next export, so the file can predate the online position. Collection and the Adventure log title also use this save. Rare and Legendary first discoveries and clears appear in chat when saved, subject to privacy settings. The Adventure log keeps the last field portrait in the current browser only. Keep both the database and matching server build when preserving a session. An incompatible checkpoint refuses to open.
+The server checkpoints every session for exact reconnects. **Download** exports a separate game save. Solo play makes a Quick Save in the first controllable field for a new Hero and about once per minute of play thereafter. It keeps the church log intact. Menus, battles, Visits and temporarily separated party members can delay the next export, so the file can predate the online position. Collection and the Adventure log title also use this save. Rare and Legendary first discoveries and clears appear in chat when saved, subject to privacy settings. The Adventure log keeps the last field portrait in the current browser only.
 
 ### Backups and rollback
 
@@ -134,32 +139,11 @@ bun server/tools/backup.ts "$DQIX_DB" /private/backups/new
 bun server/tools/backup.ts /private/backups/new/preview.sqlite /private/restores/test
 ```
 
-The copy includes committed changes in the write-ahead log. Both commands check SQLite integrity and foreign keys. Keep matching release directories and configuration alongside the backups. Protect them as account data. Rehearse on an isolated host with the restored copy as `DQIX_DB`. Verify sign-in, a suspended game and a Visit before relying on a backup. Never replace a running database or copy an open SQLite file by itself.
+The backup includes committed WAL changes. Both commands check database integrity, checkpoints and Visit membership. Protect the copy as account data and test it on an isolated host. Never replace a running database or copy an open SQLite file by itself.
 
 ### Changing server builds
 
-To test with a real previous build, set `DQIX_TEST_RELEASE` to its trusted staged directory and run `bun test server/test/upgrade.test.ts` with the fixture variables above.
-
-Keep the old build, its configuration and its database together. Stop the preview and keep it stopped while making both copies. Use a new directory for each command. Use the replacement tool for both steps, including the first upgrade from a release that cannot defer games. Set the replacement ROM and shop settings. Stage the retiring release with its original build. Include any still-needed older releases in `DQIX_PREVIOUS` separated by the system path delimiter. Supply the original shop schedule as `local/shop.json` inside each release that used one. Then run
-
-```sh
-export DQIX_PREVIOUS=/absolute/path/to/retiring-release
-bun server/tools/upgrade.ts prepare "$DQIX_DB" local/staged
-```
-
-Preparation replays each active checkpoint up to its last committed input. A Hero in a controllable solo field gets a fresh Quick Save. Visits and unsafe solo games keep their full checkpoints on their original release. They never expire. Never serve the staging database.
-
-The previous releases are trusted server code directories. Mount them read-only and keep this setting for the next server and subsequent upgrades. Use the same ROM. A missing or mismatched release prevents verification.
-
-On the replacement build, with its intended settings, run
-
-```sh
-bun server/tools/upgrade.ts finish local/staged/pending.sqlite local/next
-```
-
-The new build boots every transferred Hero and checks the map, position, party, story flags, equipment, items and gold. On success, use `local/next/preview.sqlite` as `DQIX_DB`. Heroes resume from the field with the language selected at their next boot. A retained Hero resumes on the original release and can finish an existing Visit. New Visits and guest card exchange wait until transfer. Repeat the stopped transfer on the current release after the Hero reaches a safe field to retire old builds. Test compatibility of the retained code with the current schema and display protocol before opening access.
-
-Before admitting players, rollback means restarting the old build against its untouched database. Once play resumes, reverting to that database would lose progress. Stop the new server, back it up and use the same verified transfer process with the intended replacement. Only roll back after play to a release that supports the current authentication mode, schema and retained checkpoints. Otherwise fix forward. Never run both copies as active servers.
+Stop the server and take a backup first. Startup discards incompatible checkpoints and journals. If one seat is incompatible, the whole Visit ends, including absent members. Each affected Hero resumes from the latest valid Quick Save or church log. Unsaved progress is lost, which can include a long battle or Visit. Heroes without a save return to creation.
 
 See [game terms](CONTEXT.md), [development checks](AGENTS.md) and [decisions](docs/adr).
 

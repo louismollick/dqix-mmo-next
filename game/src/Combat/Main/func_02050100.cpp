@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include <NitroSDK/Cache.h>
 #include <std_library_functions.h>
@@ -46,7 +45,6 @@ extern "C" ARM void func_02050100(Struct_02050100_2* arg0, int arg1) {
         char* var3 = GetTextWindowCharacterBase_02050064(arg0);
         if (!var3) return;
         // A page-number refresh reuses the visible window, including its glyphs.
-        host_copy(var3 + arg0->characterDataOffset_a0_, arg0->pCharacterData_8_, arg0->characterDataSize_a4_);
         memcpy(arg0->pCharacterData_8_, var3 + arg0->characterDataOffset_a0_, arg0->characterDataSize_a4_);
     }
     short var13 = (short)((short)(arg0->height_aa_ << 3) - 13);

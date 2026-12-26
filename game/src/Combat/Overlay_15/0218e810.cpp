@@ -1,9 +1,9 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "World/Object3D.h"
 #include "Combat/Overlay15ViewerContext.h"
 #include "NitroSDK/Graphics3D/Graphics3D.h"
 #include "NitroSDK/Graphics.h"
-
 
 Nitro3DRenderContext* GetModel3DContext(Model3D* model);
 extern "C" void func_02031234(int arg0);
@@ -72,14 +72,14 @@ extern "C" ARM void func_ov015_0218e810(void* arg0)
     var1 = GetModel3DContext(var4);
     if (var1 == NULL)
         return;
-    GXFIFO_MATRIX_PUSH = 0;
+    Draw::push();
     var5->Draw(true);
     if (var5->pModel_ != NULL && var5->pModel_->rawInternalModel_ != NULL)
     {
         var6->unknown_34_ += var5->pModel_->rawInternalModel_->numTriangles;
         var6->unknown_36_ += var5->pModel_->rawInternalModel_->numQuads;
     }
-    GXFIFO_MATRIX_POP = 1;
+    Draw::pop(1);
     var0 = var4->GetBoneIndex(gHeadBoneName_ov015_0219416b);
     var2 = var4->GetBoneIndex(gLeftLowerArmBoneName_ov015_021940e7);
     var3 = var4->GetBoneIndex(gRightLowerArmBoneName_ov015_021940e1);
@@ -98,14 +98,14 @@ extern "C" ARM void func_ov015_0218e810(void* arg0)
         if (var9->unknown_2_ >= 0)
         {
             Nitro3D_GetBonePosDirMatrices(var1, NULL, NULL, var10);
-            GXFIFO_MATRIX_PUSH = 0;
+            Draw::push();
             var9->DrawSimple3(false);
             if (var9->pModel_ != NULL && var9->pModel_->rawInternalModel_ != NULL)
             {
                 var6->unknown_34_ += var9->pModel_->rawInternalModel_->numTriangles;
                 var6->unknown_36_ += var9->pModel_->rawInternalModel_->numQuads;
             }
-            GXFIFO_MATRIX_POP = 1;
+            Draw::pop(1);
         }
     }
     if (var6->unknown_54_ != 0)
@@ -114,7 +114,7 @@ extern "C" ARM void func_ov015_0218e810(void* arg0)
         if (var11->unknown_2_ >= 0)
         {
             Nitro3D_GetBonePosDirMatrices(var1, NULL, NULL, var2);
-            GXFIFO_MATRIX_PUSH = 0;
+            Draw::push();
             func_02031234(0x3244);
             var11->DrawSimple2(false);
             if (var11->pModel_ != NULL && var11->pModel_->rawInternalModel_ != NULL)
@@ -122,10 +122,10 @@ extern "C" ARM void func_ov015_0218e810(void* arg0)
                 var6->unknown_34_ += var11->pModel_->rawInternalModel_->numTriangles;
                 var6->unknown_36_ += var11->pModel_->rawInternalModel_->numQuads;
             }
-            GXFIFO_MATRIX_POP = 1;
+            Draw::pop(1);
         }
     }
-    GXFIFO_MATRIX_PUSH = 0;
+    Draw::push();
     if (var5[1].unknown_2_ >= 0)
     {
         var5->ApplyAnimations(&var5[1]);
@@ -136,5 +136,5 @@ extern "C" ARM void func_ov015_0218e810(void* arg0)
             var6->unknown_36_ += var5->pModel_->rawInternalModel_->numQuads;
         }
     }
-    GXFIFO_MATRIX_POP = 1;
+    Draw::pop(1);
 }

@@ -1,3 +1,4 @@
+#include "host.h"
 #include "GameState/GameState.h"
 #include "NitroSDK/Cache.h"
 #include "NitroSDK/LoadToVRAM.h"
@@ -104,6 +105,7 @@ extern "C" ARM void UpdateAttributesMemberListWindow_ov002_02164d14(char *menu) 
                 for (int i = 0; i < 4; i++) {
                     unsigned short paletteOffset = gPartyMemberCardPaletteIndices_ov002_0216cca4[i] * 0x20;
                     CleanInvalidateCacheRange((const void*)(gPartyMemberCardPaletteColor_ov002_0216cc86), 2);
+                    host_menu_ink(gPartyMemberCardPaletteColor_ov002_0216cc86, 3);
                     LoadToMainBGStandardPalette(gPartyMemberCardPaletteColor_ov002_0216cc86, (unsigned short) (paletteOffset + 2), 2);
                     CleanCacheRange(gPartyMemberCardPaletteColor_ov002_0216cc86, 2);
                 }

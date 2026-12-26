@@ -1,4 +1,5 @@
 #pragma once
+#include "Graphics/Draw.h"
 
 #include "../Matrix.h"
 #include "../Memory/AllocatorUnion.h"
@@ -124,17 +125,7 @@ enum GXFifoCommand
 
 };
 
-#define COMBINE_GXFIFO_COMMANDS2(a, b) ((int)(a) | ((int)(b) << 8))
-#define COMBINE_GXFIFO_COMMANDS3(a, b, c) ((int)(a) | ((int)(b) << 8) | ((int)(c) << 16))
-#define COMBINE_GXFIFO_COMMANDS4(a, b, c, d) ((int)(a) | ((int)(b) << 8) | ((int)(c) << 16) | ((int)(d) << 24))
 
-void Nitro3D_FlushFifoQueue();
-
-void Nitro3Di_SendRawDataToFifo(const uint32_t* data, unsigned int numBytes);
-// In practice you just send the command followed by the params, so this is
-// often used to submit multiple commands by just passing
-// (first word, ptr to second word, number total words - 1)
-void Nitro3Di_SendFifoCommand(int command, const uint32_t* params, unsigned int numParams);
 
 struct Nitro3DRenderContext;
 

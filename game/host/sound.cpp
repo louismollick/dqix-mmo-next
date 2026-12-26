@@ -1,7 +1,5 @@
-// The sound commands the game sends the DS's second processor, handed to the
-// server with files of the ROM instead of addresses. The server (server/src/
-// sound.ts) turns them into messages for the client, and plays them silently
-// itself to tell the game when a jingle is over.
+// Resolve the game's sound commands to files in the player's ROM. The server
+// tracks cue timing without samples and tells us which players are still active.
 #include "host.h"
 
 // Commands as the SDK numbers them, with their arguments.
@@ -23,13 +21,13 @@ enum SoundCommand
 #define HOST_START_STREAM 0x100 // channel, stream, side, first sample, timer, volume, shift, pan
 #define HOST_UNLOAD 0x101 // archive, file, slot of the bank's wave archives, or -1: the file itself
 
-struct CommandList { CommandList* next; int id; int arguments[4]; };
+struct Command { int id, arguments[4]; };
 
 extern "C"
 {
     /** Tells the server a command. Returns the players that still play, a bit each. */
     __attribute__((import_module("env"), import_name("host_sound"))) unsigned int host_sound(int id, const int* arguments);
-    extern unsigned int* data_021142c0; // what the game shares with the second processor: [0] is the number of finished lists, [1] the players that play
+    extern Command gSoundCommandPool_02112a60[256];
     extern char gMusicManager_02109bf4[], gSoundEffectManager_02108760[];
     extern char data_02110a4c[4][0x174]; // the stream players
 }
@@ -177,10 +175,34 @@ static void run(int id, const int* a)
     host_sound(id, a);
 }
 
-/** Runs a list of commands, all at once: the game never has to wait for them. */
-void RunSoundCommands(const void* list)
+// Keep the game's flush points. A prepared slot must not be released just
+// because its player is absent from the mask before the batch runs.
+static unsigned int pending, finished;
+
+unsigned int CurrentSoundBatch() { return finished + (pending != 0); }
+bool SoundBatchDone(unsigned int batch) { return finished - batch < 0x80000000u; }
+
+extern "C" void FlushSoundCommands()
 {
-    for (const CommandList* c = (const CommandList*)list; c != NULL; c = c->next) run(c->id, c->arguments);
-    ++data_021142c0[0];
-    data_021142c0[1] = host_sound(-1, NULL);
+    int state = DisableIRQInterrupts();
+    if (pending)
+    {
+        for (unsigned int i = 0; i < pending; i++)
+        {
+            const Command& command = gSoundCommandPool_02112a60[i];
+            run(command.id, command.arguments);
+        }
+        pending = 0;
+        finished++;
+        gInput.soundPlayers = host_sound(-1, NULL);
+    }
+    SetIRQInterruptState(state);
+}
+
+extern "C" void QueueSoundCommand_020d217c(int id, int a, int b, int c, int d)
+{
+    int state = DisableIRQInterrupts();
+    if (pending == 256) FlushSoundCommands();
+    gSoundCommandPool_02112a60[pending++] = { id, { a, b, c, d } };
+    SetIRQInterruptState(state);
 }

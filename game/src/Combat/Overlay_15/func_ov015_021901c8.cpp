@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #define R(j,u) (u)
 #include <globaldefs.h>
 #include "GameState/GameState.h"
@@ -6,8 +7,6 @@
 #include "Resource/Brightness.h"
 #include "NitroSDK/Graphics.h"
 #include "NitroSDK/Matrix.h"
-
-
 
 struct Struct_ov015_02193d38
 {
@@ -50,11 +49,10 @@ extern "C" ARM void DrawCharaViewer_ov015_021901c8(void* scene)
     if (camera != NULL)
         UpdateCamera_0202e0a4(camera);
     Nitro3DRenderConfig::SubmitToFifo();
-    Nitro3D_FlushFifoQueue();
     func_ov015_02190348(scene);
     ResetGeometryEngine_020c52e8();
     ResetMatrixStacks_020c5414();
-    GXFIFO_MATRIX_MODE = 0;
+    Draw::mode(0);
     {
         Vector3fix targetPosition = data_ov015_02193d14;
         Vector3fix eyePosition = {0};
@@ -62,7 +60,7 @@ extern "C" ARM void DrawCharaViewer_ov015_021901c8(void* scene)
         WriteAndLoadViewMatrix_020c57d4((int)&eyePosition, (int)&upDirection, (int)&targetPosition, 1, NULL);
     }
     SetOrthographicProjection_020c5770(0, 0xc0000, 0, 0x100000, -0x400000, 0x400000, 0x400000, 1, NULL);
-    GXFIFO_MATRIX_MODE = 2;
+    Draw::mode(2);
     RedrawViewerMenu_ov015_02190428(scene);
     DrawViewerInfoText_ov015_0219050c(scene);
     Swap3DBuffers_020d86d0(1, 0);

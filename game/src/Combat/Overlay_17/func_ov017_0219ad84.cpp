@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "GameState/Field3b0.h"
@@ -6,9 +7,6 @@
 #include "World/ZoneLootableRecord.h"
 #include "Resource/Brightness.h"
 #include "Graphics/SPRSprite.h"
-
-
-
 
 struct QueueNode_02015438;
 struct SPRSprite_0201730c;
@@ -67,7 +65,7 @@ extern "C" ARM void func_ov017_0219ad84(GameResources* arg0) {
 
     if (GetQueueHeadType_02046b24((QueueNode_02015438**)arg0->unknown_ptr_array_36fc[0]) == 4) {
         if (inline_ov017_0219ad84(arg0) == NULL || !inline_ov017_0219ad84(arg0)->unknown_84_0_) return;
-        GXFIFO_MATRIX_PUSH = 0;
+        Draw::push();
         if (inline_ov017_0219ad84(arg0) != &arg0->substruct_array_2b90[12] &&
             inline_ov017_0219ad84(arg0) != &arg0->substruct_array_2b90[13] &&
             inline_ov017_0219ad84(arg0) != &arg0->substruct_array_2b90[14]) {
@@ -76,7 +74,7 @@ extern "C" ARM void func_ov017_0219ad84(GameResources* arg0) {
         } else {
             ((SPRSprite*)((SPRSprite_02015ef4_2*)inline_ov017_0219ad84(arg0)))->DrawAnimatedNoRotation(1);
         }
-        GXFIFO_MATRIX_POP = 1;
+        Draw::pop(1);
         return;
     }
 
@@ -107,9 +105,9 @@ extern "C" ARM void func_ov017_0219ad84(GameResources* arg0) {
     if (var6) {
         SetSPRSpritePosition_0203a46c((SPRSprite_0203a46c*)&arg0->substruct_array_2b90[0], arg0->unknown_3634_[0] << 12, arg0->unknown_3646_[0] << 12, -0x1000);
         ((SPRSprite*)((SPRSprite_02017098_3*)&arg0->substruct_array_2b90[0]))->SetAnimation(1);
-        GXFIFO_MATRIX_PUSH = 0;
+        Draw::push();
         ((SPRSprite*)(&arg0->substruct_array_2b90[0]))->DrawTextureScaleTranslate(0, 1);
-        GXFIFO_MATRIX_POP = 1;
+        Draw::pop(1);
     }
 
     if (arg0->unknown_36b4_[1] != 0x12 && !IsPerformingGesture_020535c8((signed char*)var5) &&
@@ -120,10 +118,10 @@ extern "C" ARM void func_ov017_0219ad84(GameResources* arg0) {
         if (var9) {
             int var10 = arg0->unknown_36b4_[1];
             Struct_02012fa4* var11 = arg0->substruct_array_2b90;
-            GXFIFO_MATRIX_PUSH = 0;
+            Draw::push();
             ((SPRSprite*)((SPRSprite_0201730c*)&var11[var10]))->Update();
             ((SPRSprite*)((SPRSprite_02015ef4_2*)&var11[var10]))->DrawAnimatedNoRotation(1);
-            GXFIFO_MATRIX_POP = 1;
+            Draw::pop(1);
         }
     }
 
@@ -154,27 +152,27 @@ extern "C" ARM void func_ov017_0219ad84(GameResources* arg0) {
             SetSPRSpritePosition_0203a46c((SPRSprite_0203a46c*)var23, var21 << 12, var22 << 12, -0xa000);
             ((SPRSprite*)((SPRSprite_02017098_3*)var23))->SetAnimation(1);
             ((SPRSprite*)((SPRSprite_0201730c*)var23))->Update();
-            GXFIFO_MATRIX_PUSH = 0;
+            Draw::push();
             ((SPRSprite*)((SPRSprite_02015ef4_2*)var23))->DrawAnimatedNoRotation(1);
             var14++;
-            GXFIFO_MATRIX_POP = 1;
+            Draw::pop(1);
             if (var14 >= 3) break;
         } else if (var16->unknown_1b2_) {
             Struct_02012fa4* var24 = (Struct_02012fa4*)arg0->unknown_35a8;
             SetSPRSpritePosition_0203a46c((SPRSprite_0203a46c*)var24, var21 << 12, var22 << 12, -0xa000);
-            GXFIFO_MATRIX_PUSH = 0;
+            Draw::push();
             ((SPRSprite*)((SPRSprite_0201730c*)var24))->Update();
             ((SPRSprite*)((SPRSprite_02015ef4_2*)var24))->DrawAnimatedNoRotation(1);
             var14++;
-            GXFIFO_MATRIX_POP = 1;
+            Draw::pop(1);
             if (var14 >= 3) break;
         } else if (func_ov017_0218d4ec(arg0, var16->unknown_0_.unknown_4_)) {
             Struct_02012fa4* var25 = &arg0->substruct_array_2b90[17];
             SetSPRSpritePosition_0203a46c((SPRSprite_0203a46c*)var25, var21 << 12, var22 << 12, -0xa000);
-            GXFIFO_MATRIX_PUSH = 0;
+            Draw::push();
             ((SPRSprite*)((SPRSprite_0201730c*)var25))->Update();
             ((SPRSprite*)((SPRSprite_02015ef4_2*)var25))->DrawAnimatedNoRotation(1);
-            GXFIFO_MATRIX_POP = 1;
+            Draw::pop(1);
         }
     }
 }

@@ -2,13 +2,15 @@
  * The second half of the DS's 3D chip: fills the polygons, on the graphics card, at any size and as wide as
  * the window. The result is a texture (`World.texture`): the colours, and how solid each pixel is.
  */
-import type { Ghost } from "@dqix/wire/ghost";
+import type { DisplayGhost as Ghost } from "@dqix/wire/stream";
 import { NO_CORNER, POLYGON, type Polygons } from "./geometry.ts";
 import { GhostModel } from "./ghost.ts";
 import { type Gl, newProgram, newTexture, WHOLE } from "./gl.ts";
 import type { Ink } from "./ink.ts";
 import type { Caption } from "./labels.ts";
 import type { Memory } from "./memory.ts";
+import type { MeshDraw } from "./mesh.ts";
+import { MESH_VERTEX, MeshBuffers } from "./mesh-gl.ts";
 import { formatOf, hasLevels, heightOf, Textures, widthOf } from "./textures.ts";
 import { Reach, reachOf } from "./wide.ts";
 
@@ -199,6 +201,7 @@ const MARK = {
 
 /** Polygons that can be drawn in one go. */
 type Batch = {
+  meshes?: MeshDraw[];
   caption?: Caption | undefined;
   bank: Textures;
   first: number;
@@ -245,6 +248,8 @@ export class World {
 
   private readonly fill;
   private readonly finish;
+  private readonly meshFill;
+  private readonly meshBuffers;
   private readonly array;
   private readonly buffer;
   private readonly plain;
@@ -252,7 +257,7 @@ export class World {
   private drawn: WebGLFramebuffer | null = null;
   private finished: WebGLFramebuffer | null = null;
   private targets: WebGLTexture[] = [];
-  private data = new ArrayBuffer(STRIDE * 3 * 8192);
+  private data = new ArrayBuffer(STRIDE * 6 * 256);
   private batches: Batch[] = [];
   private guests: readonly Ghost[] = [];
   private readonly atlases = new Map<Ghost, WebGLTexture>();
@@ -262,8 +267,10 @@ export class World {
     private readonly memory: Memory,
     ink?: Ink,
   ) {
-    this.textures = new Textures(gl, memory, ink);
+    this.textures = new Textures(gl, ink);
     this.fill = newProgram(gl, VERTEX, FRAGMENT);
+    this.meshFill = newProgram(gl, MESH_VERTEX, FRAGMENT);
+    this.meshBuffers = new MeshBuffers(gl, this.meshFill);
     this.finish = newProgram(gl, WHOLE, FINISH);
     this.plain = newTexture(gl, gl.RGBA8, 1, 1);
     this.array = gl.createVertexArray();
@@ -350,7 +357,7 @@ export class World {
   }
 
   private render(polygons: Polygons, view: WorldView, ghosts: readonly GhostModel[], guest?: Textures) {
-    const { gl, memory, fill, finish } = this;
+    const { gl, memory, finish } = this;
     this.resize((256 + 2 * view.side) * view.scale, 192 * view.scale);
     // Guest captures use textures, blending and outlines on a transparent background without field fog.
     const control = guest ? 0x29 : (memory.main.registers.halves[0x60 >> 1] ?? 0);
@@ -378,24 +385,33 @@ export class World {
     gl.clearBufferfi(gl.DEPTH_STENCIL, 0, far, clearAlpha > 0 ? MARK.FILLED : 0);
 
     this.drawCalls = 0;
-    if (bits.byteLength > 0) {
-      gl.useProgram(fill.program);
-      gl.uniform1i(fill.at("isHighlight"), (control >> 1) & 1);
-      gl.uniform1i(
-        fill.at("leastAlpha"),
-        control & 4 ? (memory.tables.halves[table(0x04000340) >> 1] ?? 0) & 31 : 0,
-      );
-      const outline = outlineWidth(view.scale);
-      gl.uniform1f(fill.at("edgeWidth"), outline > 0 ? outline + 1.5 : 1);
-      gl.uniform1uiv(
-        fill.at("toon"),
-        Uint32Array.from(
-          memory.tables.halves.subarray(table(0x04000380) >> 1, (table(0x04000380) >> 1) + 32),
-        ),
-      );
+    if (this.batches.length) {
+      for (const fill of [this.meshFill, this.fill]) {
+        gl.useProgram(fill.program);
+        gl.uniform1i(fill.at("isHighlight"), (control >> 1) & 1);
+        gl.uniform1i(
+          fill.at("leastAlpha"),
+          control & 4 ? (memory.tables.halves[table(0x04000340) >> 1] ?? 0) & 31 : 0,
+        );
+        const outline = outlineWidth(view.scale);
+        gl.uniform1f(fill.at("edgeWidth"), outline > 0 ? outline + 1.5 : 1);
+        gl.uniform1uiv(
+          fill.at("toon"),
+          Uint32Array.from(
+            memory.tables.halves.subarray(table(0x04000380) >> 1, (table(0x04000380) >> 1) + 32),
+          ),
+        );
+        if (fill === this.meshFill)
+          gl.uniform3f(
+            fill.at("view"),
+            256 + view.side * 2,
+            view.isSnapped ? 1 : 0,
+            isW ? 2 * NEAREST * 4096 : 0,
+          );
+      }
       gl.bindVertexArray(this.array);
       gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
-      gl.bufferData(gl.ARRAY_BUFFER, bits, gl.STREAM_DRAW);
+      if (bits.length) gl.bufferData(gl.ARRAY_BUFFER, bits, gl.STREAM_DRAW);
       gl.activeTexture(gl.TEXTURE0);
       gl.enable(gl.DEPTH_TEST);
       gl.enable(gl.STENCIL_TEST);
@@ -559,6 +575,18 @@ export class World {
         hasFog: isSeeThrough && hasFog,
         shadow: how !== 3 ? "none" : id === 0 ? "volume" : "shadow",
       };
+      const last = batches.at(-1);
+      const merge = last && batch.shadow === "none" && isSame(last, batch);
+      const mesh = polygons.meshes[i];
+      if (mesh) {
+        // Keep all solid texels of a run ahead of its translucent passes.
+        if (merge && last.meshes) last.meshes.push(mesh);
+        else {
+          batch.meshes = [mesh];
+          batches.push(batch);
+        }
+        continue;
+      }
       const marks = [how, id, (isTextured ? 1 : 0) | (hasFog ? 2 : 0), alpha === 0 ? 31 : alpha] as const;
       const [a = 0, b = 0, c = 0, d = 0] = corners.subarray(i * 4, i * 4 + 4);
       const reach = view.side > 0 ? reachOf(polygons, i) : Reach.PLAIN;
@@ -579,18 +607,31 @@ export class World {
         }
       }
       batch.count = n - batch.first;
-      const last = batches[batches.length - 1];
-      if (last && batch.shadow === "none" && isSame(last, batch)) last.count += batch.count;
+      if (merge && !last.meshes) last.count += batch.count;
       else batches.push(batch);
     }
     this.vertices = n;
   }
 
   private drawBatches(blends: boolean, isSharp: boolean, isAllFilled: boolean) {
-    const { gl, fill } = this;
-    const count = (batch: Batch) => {
-      gl.drawArrays(batch.isLines ? gl.LINES : gl.TRIANGLES, batch.first, batch.count);
-      this.drawCalls++;
+    const { gl } = this;
+    let fill = this.fill; // render leaves the immediate program and its array bound
+    const draw = (batch: Batch) => {
+      if (!batch.meshes) {
+        gl.drawArrays(batch.isLines ? gl.LINES : gl.TRIANGLES, batch.first, batch.count);
+        this.drawCalls++;
+        return;
+      }
+      let total = 0;
+      for (const mesh of batch.meshes) {
+        const count = this.meshBuffers.bind(mesh, !!batch.image, batch.isLines);
+        if (batch.isLines) gl.drawElements(gl.LINES, count, gl.UNSIGNED_INT, 0);
+        else gl.drawArrays(gl.TRIANGLES, 0, count);
+        this.drawCalls++;
+        total += count;
+      }
+      if (!batch.count) this.vertices += total;
+      batch.count = total;
     };
     /** Overwrites pixels, and marks them as `mark`. */
     const solid = (mark: number) => {
@@ -604,8 +645,16 @@ export class World {
       gl.drawBuffers([gl.COLOR_ATTACHMENT0, what === "colour" ? gl.NONE : gl.COLOR_ATTACHMENT1]);
     };
     let isInVolume = false;
+    let opaque = false;
+    gl.polygonOffset(0, -512);
     for (const batch of this.batches) {
-      const { image } = batch;
+      const { image, meshes } = batch;
+      const program = meshes ? this.meshFill : this.fill;
+      if (fill !== program) {
+        fill = program;
+        gl.useProgram(fill.program);
+        if (!meshes) gl.bindVertexArray(this.array);
+      }
       const atlas = this.guestAtlas(batch.bank, batch.palette);
       const kept = image && !atlas ? batch.bank.get(image, batch.palette, batch.caption) : undefined;
       gl.bindTexture(gl.TEXTURE_2D, atlas ?? kept?.texture ?? this.plain);
@@ -623,7 +672,9 @@ export class World {
       gl.depthFunc(batch.sameDepth ? gl.LEQUAL : gl.LESS);
       if (batch.sameDepth) gl.enable(gl.POLYGON_OFFSET_FILL);
       else gl.disable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(0, -512);
+      // Consecutive opaque meshes share their blend, stencil and output state.
+      const wasOpaque = opaque;
+      opaque = !batch.isSeeThrough && batch.shadow !== "volume";
 
       if (batch.shadow === "volume") {
         // draws nothing: marks the pixels whose own depth lies inside the volume
@@ -637,15 +688,17 @@ export class World {
         gl.stencilMask(MARK.SHADOW);
         gl.stencilFunc(gl.ALWAYS, MARK.SHADOW, 0xff);
         gl.stencilOp(gl.KEEP, gl.REPLACE, gl.KEEP);
-        count(batch);
+        draw(batch);
         gl.stencilMask(0xff);
         continue;
       }
       isInVolume = false;
       if (!batch.isSeeThrough) {
-        writes("all");
-        solid(MARK.FILLED);
-        count(batch);
+        if (!wasOpaque) {
+          writes("all");
+          solid(MARK.FILLED);
+        }
+        draw(batch);
         continue;
       }
 
@@ -657,7 +710,7 @@ export class World {
           gl.depthMask(true);
           writes("all");
           solid(MARK.FILLED);
-          count(batch);
+          draw(batch);
           gl.depthMask(batch.setsDepth);
         }
         gl.uniform1i(fill.at("part"), 2);
@@ -668,7 +721,7 @@ export class World {
         gl.disable(gl.BLEND);
         gl.stencilFunc(gl.GREATER, mark, MARK.FILLED);
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-        count(batch);
+        draw(batch);
       }
       writes("all");
       // on something, it is blended; but not twice by polygons with one id
@@ -679,7 +732,7 @@ export class World {
       if (batch.shadow === "shadow") gl.stencilFunc(gl.EQUAL, mark | MARK.SHADOW, MARK.SHADOW);
       else gl.stencilFunc(gl.NOTEQUAL, mark, MARK.FILLED | MARK.SEE_THROUGH | MARK.ID);
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-      count(batch);
+      draw(batch);
     }
     writes("all");
     gl.depthMask(true);

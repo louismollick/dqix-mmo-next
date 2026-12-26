@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 
 enum { Enum_ov017_021960b8_2456 = 0x998, Enum_ov017_021960b8_6603 = 0x19cb, Enum_ov017_021960b8_13912 = 0x3658, Enum_ov017_021960b8_14076 = 0x36fc, Enum_ov017_021960b8_17192 = 0x4328, Enum_ov017_021960b8_244 = 0xf4 };
@@ -78,10 +79,10 @@ extern "C" ARM void DrawField2D_ov017_021960b8(Struct_ov017_021960b8* resources)
 
     ResetGeometryEngine_020c52e8();
     ResetMatrixStacks_020c5414();
-    *(volatile unsigned int*)0x04000440 = 0;
+    Draw::mode(0);
     WriteAndLoadViewMatrix_020c57d4((int)&eyePosition, (int)&upDirection, (int)&targetPosition, 1, NULL);
     SetOrthographicProjection_020c5770(0, 0xc0000, 0, 0x100000, -0x400000, 0x400000, 0x400000, 1, NULL);
-    *(volatile unsigned int*)0x04000440 = 2;
+    Draw::mode(2);
     DrawTaskQueue2D_ov017_021a3b30((int)resources->pTaskQueue_36fc_);
 
     if (colorFade->unknown_0_ != 0) {

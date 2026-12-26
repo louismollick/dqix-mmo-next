@@ -10,12 +10,28 @@ const localTables: [string, string, number, number, number][] = [
   ["Graphics/BGLayer", "setPriorityLookup$832", 8, 0, 4],
   ["Graphics/AtmosphericEffect", "effectScriptOpcodes", 10, 4, 8],
   ["Graphics/LightingInfo", "s_lightingOpcodes", 7, 4, 8],
-  ["NitroSDK/Graphics3D/RenderCommands", "s_materialBindProcs", 1, 0, 4],
-  ["NitroSDK/Graphics3D/RenderCommands", "s_meshDrawProcs", 1, 0, 4],
-  ["NitroSDK/Graphics3D/RenderCommands", "s_renderCommands", 14, 0, 4],
-  ["NitroSDK/Graphics3D/RenderCommandProcs", "matrixCompositionProcs$756", 8, 0, 4],
-  ["NitroSDK/Graphics3D/RenderCommandProcs", "matrixCompositionProcs$1072", 8, 0, 4],
-  ["NitroSDK/Graphics3D/RenderCommandProcs", "matrixCompositionProcs$1261", 8, 0, 4],
+];
+
+const direct: [string, number, number[]][] = [
+  ["g_nitro3DLoadMaterialTextureMatrixProcs", 0x020f1cf8, [0x020ba11c, 0x020ba5ac, 0x020bac74, 0x020bb29c]],
+  ["s_materialBindProcs", 0x020f1d18, [0x020b45e0]],
+  ["s_meshDrawProcs", 0x020f1d28, [0x020b4b18]],
+  ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce0, [0x020b99b0, 0x020b9a6c, 0x020ba264]],
+  [
+    "matrixCompositionProcs$756",
+    0x020f1e88,
+    [0x020b9c80, 0x020b9d88, 0x020b9e58, 0x020b9ed4, 0x020b9f1c, 0x020b9ffc, 0x020ba0b4, 0x020ba0f8],
+  ],
+  [
+    "matrixCompositionProcs$1072",
+    0x020f1ea8,
+    [0x020ba778, 0x020ba880, 0x020ba968, 0x020ba9e8, 0x020baa30, 0x020bab28, 0x020bac00, 0x020bac50],
+  ],
+  [
+    "matrixCompositionProcs$1261",
+    0x020f1ec8,
+    [0x020badbc, 0x020baf10, 0x020baff0, 0x020bb074, 0x020bb0c8, 0x020bb194, 0x020bb238, 0x020bb278],
+  ],
 ];
 
 /** Why a particular original slot may be cleared. An unrecognized slot or target is a build error. */
@@ -31,6 +47,31 @@ export function clearedPointer(
 ): string | undefined {
   if (module !== p.module) return;
   if (module === "main") {
+    const commands = symbols.get("s_renderCommands");
+    if (commands !== undefined) {
+      const index = (p.from - commands) / 4;
+      const fn = `RenderCommand_${index}`;
+      if (
+        Number.isInteger(index) &&
+        index >= 0 &&
+        index < 14 &&
+        name === `_Z${fn.length}${fn}P27Nitro3DRenderCommandHandleri` &&
+        !usedData.has("s_renderCommands") &&
+        !usedData.has(`data_${p.from.toString(16).padStart(8, "0")}`)
+      )
+        return "browser model commands";
+    }
+    // Retired dispatch tables. An alias for any original slot keeps the entire table live.
+    for (const [table, start, targets] of direct) {
+      const index = (p.from - start) / 4;
+      if (targets[index] !== p.to) continue;
+      if (
+        usedData.has(table) ||
+        targets.some((_, i) => usedData.has(`data_${(start + i * 4).toString(16).padStart(8, "0")}`))
+      )
+        return;
+      return `direct submission: ${table}`;
+    }
     for (const [file, table, count, offset, stride] of localTables) {
       const start = symbols.get(table);
       if (start === undefined) continue;

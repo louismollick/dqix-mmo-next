@@ -1,4 +1,4 @@
-import { firstEndingAfter, lzOrigin, type Origin } from "@dqix/wire/art";
+import { firstEndingAfter, lzOrigin, markRepainted, type Origin } from "@dqix/wire/art";
 import { MAX_STAMPS, rectangle, stamp } from "@dqix/wire/tiles";
 
 type Brush = number | { colour: number };
@@ -11,6 +11,7 @@ function clip(o: Origin, start: number, end: number, delta = 0): Origin {
  * a texture can change it, so the encoder must still compare the actual bytes. */
 export class Origins {
   ranges: Origin[] = [];
+  readonly repainted = new Set<number>();
 
   *overlapping(start: number, end: number) {
     for (let i = firstEndingAfter(this.ranges, start); ; i++) {
@@ -185,8 +186,11 @@ export class Origins {
   copy(src: number, dst: number, length: number, palette = 0xffff) {
     if ((src === dst && palette === 0xffff) || !length) return;
     const spans: Origin[] = [];
+    // Collect before writing: an overlapping move can overwrite its own source.
     if (src)
-      for (const o of this.overlapping(src, src + length)) {
+      for (let i = firstEndingAfter(this.ranges, src); ; i++) {
+        const o = this.ranges[i];
+        if (!o || o.start >= src + length) break;
         const part = clip(o, Math.max(src, o.start), Math.min(src + length, o.end), dst - src);
         if (palette !== 0xffff && !part.tile) {
           const index = palette & 15;
@@ -201,7 +205,7 @@ export class Origins {
   }
 
   #replace(start: number, end: number, spans: Origin[]) {
-    const first = firstEndingAfter(this.ranges, start);
+    let first = firstEndingAfter(this.ranges, start);
     let last = first;
     while (last < this.ranges.length && (this.ranges[last]?.start ?? end) < end) last++;
     if (last > first) {
@@ -209,7 +213,17 @@ export class Origins {
         right = this.ranges[last - 1];
       if (left && left.start < start) spans.unshift(clip(left, left.start, start));
       if (right && right.end > end) spans.push(clip(right, end, right.end));
-    } else if (!spans.length) return;
-    this.ranges.splice(first, last - first, ...spans);
+    }
+    // A transfer can replace a letter or sheet without changing the pixels.
+    // Repeated DMA of the same tiles is common during menus and battles.
+    if (start >= 0x06000000 && start < 0x06800000)
+      markRepainted(this.repainted, this.ranges, spans, first, last);
+    // Shift the tail only when its position changes. Grow before moving
+    // right and shrink after moving left so neither move drops the last span.
+    const delta = spans.length - (last - first);
+    if (delta > 0) this.ranges.length += delta;
+    if (delta) this.ranges.copyWithin(last + delta, last);
+    if (delta < 0) this.ranges.length += delta;
+    for (const span of spans) this.ranges[first++] = span;
   }
 }

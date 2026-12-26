@@ -21,14 +21,6 @@ static void writeUserSettings()
     const char* name = "Player";
     for (int i = 0; name[i]; i++) settings[0x06 + 2 * i] = name[i];
     settings[0x1a] = 6;
-    // Touch: the panel gives 16 * x and 0x200 + 16 * y for a pixel. Two measured points say so.
-    AT(unsigned short, 0x027ffcd8) = 0x200;
-    AT(unsigned short, 0x027ffcda) = 0x400;
-    settings[0x5c] = settings[0x5d] = 0x20;
-    AT(unsigned short, 0x027ffcde) = 0xe00;
-    AT(unsigned short, 0x027ffce0) = 0xc00;
-    settings[0x62] = 0xe0;
-    settings[0x63] = 0xa0;
     AT(unsigned short, 0x027ffce4) = 0x0400 | gInput.language;
 }
 
@@ -41,8 +33,6 @@ extern "C" void StartGame()
     AT(unsigned short, 0x027ffc40) = 1; // started from a cartridge
     writeUserSettings();
     gHost.nextVBlank = CYCLES_PER_FRAME;
-    AT(unsigned short, 0x04000130) = 0x3ff;
-    AT(unsigned short, 0x027fffa8) = 0x2c00;
 
     __wasm_call_ctors(); // the objects this build made itself
     for (void (**constructor)() = (void (**)())CONSTRUCTORS; constructor != (void (**)())CONSTRUCTORS_END; constructor++)

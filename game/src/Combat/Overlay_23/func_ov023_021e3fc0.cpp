@@ -1,13 +1,8 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Graphics/OBJSpriteSet.h"
 #include "Resource/GameStrings.h"
-
-#define REG_MATRIX_PUSH (*(volatile unsigned int*)0x04000444)
-#define REG_MATRIX_POP (*(volatile unsigned int*)0x04000448)
-#define REG_MATRIX_SCALE (*(volatile unsigned int*)0x04000470)
-#define REG_POLYGON_ATTR (*(volatile unsigned int*)0x04000500)
-#define REG_TEXTURE_PARAM (*(volatile unsigned int*)0x04000504)
 
 struct Struct_02000c9c_69 { unsigned char unknown_0_[4]; unsigned short unknown_4_; };
 struct Struct_ov023_021e3fc0_3 {
@@ -81,11 +76,9 @@ extern "C" ARM void func_ov023_021e3fc0(Struct_ov003_02165888* arg0) {
     int var3 = 0x7fff;
     Struct_ov023_021e3fc0_4* var4 = (Struct_ov023_021e3fc0_4*)GetPartyMemberBaseByIndex_0200ff1c(var1, arg0->unknown_4fc_);
     if (var4->inline_ov023_021e3fc0_2() <= 0) var3 = 0x1f;
-    REG_MATRIX_PUSH = 0;
-    REG_POLYGON_ATTR = 1;
-    REG_MATRIX_SCALE = 0;
-    REG_MATRIX_SCALE = 0;
-    REG_MATRIX_SCALE = 0xffc01000;
+    Draw::push();
+    Draw::begin(1);
+    Draw::translate(0, 0, 0xffc01000);
     func_02045f3c(var2, &arg0->unknown_500_[arg0->unknown_4fc_], arg0->unknown_580_[arg0->unknown_4fc_], 0xa1, var3, 10, 0, 0, 0, 0x11);
     if (var4->inline_ov023_021e3fc0_2() <= 0) {
         short var9 = func_020420e8(arg0->unknown_640_[var4->unknown_150_->unknown_49c_0_], 0);
@@ -113,6 +106,6 @@ extern "C" ARM void func_ov023_021e3fc0(Struct_ov003_02165888* arg0) {
         DrawEquipMenuTwoDigitNumber_ov005_02155258(arg0->unknown_0_, var3, var13, 0xa1, var0);
     }
 
-    REG_TEXTURE_PARAM = 0;
-    REG_MATRIX_POP = 1;
+    Draw::end();
+    Draw::pop(1);
 }

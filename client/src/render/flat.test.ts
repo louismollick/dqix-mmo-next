@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test";
+import { letter, stamp } from "@dqix/wire/tiles";
 import { dictionary } from "../language";
 import { FlatChip, WIDTH } from "./flat.ts";
 import { letterTargets } from "./ink.ts";
 import { localize } from "./labels.ts";
-import { LetterFinder } from "./letters.ts";
+import { Fonts } from "./letters.ts";
 import { Memory } from "./memory.ts";
 
 function lettering() {
   const memory = new Memory();
   const { registers, backgrounds } = memory.main;
-  const finder = new LetterFinder([
+  const finder = new Fonts([
     {
       family: "Test",
       weight: 600,
@@ -20,6 +21,7 @@ function lettering() {
   memory.palettes.halves[1] = 31;
   // Same H in two independent tiles on BG1 and BG2, at (8,8).
   for (const i of [1, 2]) {
+    backgrounds.tiles.set(i * 32, new Uint32Array(64).fill(stamp(letter(0, 0, 1), 0, 0)));
     registers.halves[4 + i] = i << 8;
     backgrounds.halves[i * 1024 + 33] = i;
     for (let y = 0; y < 7; y++) backgrounds.halves[i * 16 + y * 2] = y === 3 ? 0x111 : 0x101;
@@ -27,7 +29,7 @@ function lettering() {
   const fresh = () => new FlatChip(memory, memory.main, finder);
   const render = (chip: FlatChip) => {
     chip.draw();
-    chip.findLetters();
+    chip.prepareLetters();
     return chip.picture;
   };
   return { memory, registers, backgrounds, finder, fresh, render };
@@ -37,6 +39,11 @@ test("unknown ink adjacent to a label blocks translation of a recognised prefix"
   const { registers, backgrounds, fresh, finder } = lettering();
   registers.words[0] = 0x10200;
   backgrounds.halves[1024 + 34] = 3;
+  backgrounds.tiles.set(
+    32,
+    new Uint32Array(64).map((_, i) => stamp(letter(0, 0, 1), i & 4, 0)),
+  );
+  backgrounds.tiles.set(96, new Uint32Array(64).fill(stamp(letter(0, 0, 1), 0, 0)));
   const book = dictionary("HHH\t茶");
   function row(stroke: number) {
     for (let y = 0; y < 7; y++) {
@@ -49,7 +56,7 @@ test("unknown ink adjacent to a label blocks translation of a recognised prefix"
     }
     const chip = fresh();
     chip.draw();
-    chip.findLetters(true);
+    chip.prepareLetters(true);
     expect(chip.picture.letters).toHaveLength(3);
     return localize(chip.picture.letters, finder, book, new Set())
       .map((l) => l.label ?? finder.glyphOf(l).text)
@@ -123,4 +130,52 @@ test("sharp letters keep their own priority in the gaps between original dots", 
   expect(on).toBeLessThan(picture.worldPlace);
   registers.halves[4] = 0;
   expect(render(chip).worldPlace).toBeLessThan(on);
+});
+
+test("the last writer wins even if the new ink has the same colour", () => {
+  const { memory, registers, backgrounds, fresh, render } = lettering();
+  registers.words[0] = 0x10200;
+  const chip = fresh();
+  expect(render(chip).letters).toHaveLength(1);
+  const bytes = backgrounds.bytes.slice(32, 64);
+  memory.now++;
+  memory.write(0x06000020, bytes);
+  expect(render(chip).letters).toHaveLength(0);
+  memory.now++;
+  memory.write(0x06000020, bytes, [
+    { address: 0x06000020, writers: new Uint32Array(64).fill(stamp(letter(0, 0, 1), 0, 0)) },
+  ]);
+  memory.write(0x04000014, Uint8Array.of(3, 0));
+  expect(render(chip).letters).toMatchObject([{ x: 5, y: 8 }]);
+});
+
+test("printed labels follow their original tiles through movement, recolouring and partial erasure", () => {
+  const { memory, registers, backgrounds, fresh, render } = lettering();
+  registers.words[0] = 0x10200;
+  const bytes = backgrounds.bytes.slice(32, 64);
+  for (let y = 0; y < 7; y++) bytes.set(bytes.slice(y * 4, y * 4 + 2), y * 4 + 2);
+  const base = { address: 0x06000020, sheet: "test", offset: 0, length: 32 };
+  memory.write(base.address, bytes, [base]);
+  const chip = fresh();
+  expect(render(chip).letters).toMatchObject([
+    { x: 8, y: 8 },
+    { x: 12, y: 8 },
+  ]);
+  memory.now++;
+  memory.write(0x05000002, Uint8Array.of(0xe0, 3));
+  memory.write(0x04000014, Uint8Array.of(2, 0));
+  expect(render(chip).letters).toMatchObject([
+    { x: 6, shown: 62 << 8 },
+    { x: 10, shown: 62 << 8 },
+  ]);
+  memory.now++;
+  const writers = new Uint32Array(64);
+  writers[0] = 1 << 24;
+  const edited = bytes.slice();
+  edited[0] = 0;
+  memory.write(base.address, edited, [
+    { ...base, base: new Uint32Array(bytes.buffer) },
+    { address: base.address, writers },
+  ]);
+  expect(render(chip).letters).toMatchObject([{ x: 10 }]);
 });

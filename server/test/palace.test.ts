@@ -1,11 +1,19 @@
 import { expect } from "bun:test";
 import { BUTTONS } from "../src/console.ts";
-import { boss, doubleUp, fight, journey, type Route, resumeField, victory, walk } from "./boss-route.ts";
+import {
+  boss,
+  cover,
+  doubleUp,
+  earlyStrike,
+  fight,
+  journey,
+  type Route,
+  resumeField,
+  victory,
+  walk,
+} from "./boss-route.ts";
 
 const { a, down, left, right, up, x } = BUTTONS;
-
-// Cover the Gladiator with Whipping Boy, then reuse the menu cursor.
-const cover = (round: number) => (round === 1 ? [right, a, right, a, down, a] : [right, a, a, down, a]);
 
 const life: Route["command"] = (active, hp, mp, round) => {
   if (active === 2 && round === 1) return [right, a, right, up, a, down, a]; // Life Fource
@@ -32,6 +40,7 @@ journey(
       },
       map: 400,
       monster: 270,
+      useHerb: true,
       command(active, hp, mp, round) {
         // Whipping Boy protects the Gladiator. Sap and Falcon Slash
         // target the middle group first, then the remaining escorts.
@@ -82,18 +91,20 @@ boss("both forms of King Godwyn", {
   },
   map: 409,
   monster: 272,
-  command: life,
+  command(active, hp, mp, round) {
+    return round === 1 ? life(active, hp, mp, round) : earlyStrike(active, hp, mp, round);
+  },
   next: {
     monster: 273,
     delay: 6,
-    command(active, _, __, round) {
-      // The second fight keeps the first one's menu cursors. Use Psyche Up
-      // before Double Up so the Gladiator keeps his defence for a turn.
+    useHerb: true,
+    command(active, _hp, mp, round) {
+      // The second fight keeps the first one's menu cursors.
       if (active === 0) return [right, a, a, a];
       if (active === 1) {
-        if (round === 1) return [right, a, right, up, up, a];
-        if (round === 2) return [right, a, down, down, a];
-        return [right, a, left, a];
+        if (round === 1) return [right, a, right, a]; // Double Up
+        if (round === 2) return [right, a, left, a]; // Falcon Slash
+        return mp >= 2 ? [right, a, a] : [a];
       }
       if (active === 2) return round === 1 ? [right, a, a, down, a] : [down, a, a];
       return cover(round);

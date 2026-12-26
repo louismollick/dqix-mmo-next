@@ -3,7 +3,7 @@
 export function reconnect(
   hero: string | null,
   delay: () => number,
-  finish: (result: "ready" | "signin" | "missing") => void,
+  finish: (result: "ready" | "signin" | "missing", build: string | null) => void,
   page: Pick<Document, "hidden" | "addEventListener" | "removeEventListener"> = document,
   probe: (signal: AbortSignal) => Promise<Response> = (signal) =>
     fetch("/api/heroes", { cache: "no-store", signal }),
@@ -24,11 +24,13 @@ export function reconnect(
     const request = new AbortController();
     pending = request;
     const timeout = setTimeout(() => request.abort(), 5000);
+    let build: string | null = null;
     let result: Parameters<typeof finish>[0] | undefined;
     try {
       const response = await probe(request.signal);
       if (response.status === 401) result = "signin";
       else if (response.ok) {
+        build = response.headers.get("X-Client-Build");
         const heroes: unknown = await response.json();
         if (Array.isArray(heroes))
           result = hero === null || heroes.some((row) => row?.id === hero) ? "ready" : "missing";
@@ -42,7 +44,7 @@ export function reconnect(
     if (stopped || page.hidden) return;
     if (request.signal.aborted || !result) return schedule();
     stop();
-    finish(result);
+    finish(result, build);
   }
   function schedule() {
     if (stopped || pending || timer !== undefined || page.hidden) return;

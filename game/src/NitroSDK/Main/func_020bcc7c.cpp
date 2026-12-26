@@ -1,9 +1,7 @@
 #include <globaldefs.h>
+#include "host.h"
 
-extern "C" void WaitForSoundCommandBatch_020d2680(unsigned int);
 extern "C" void func_020d1f0c(void*, int, int, int);
-extern "C" void SendSoundCommands_020d24c4(int);
-extern "C" int func_020d26ec(void);
 extern "C" void func_020cef64(void* arg0);
 extern "C" void func_020cef7c(void* arg0);
 
@@ -27,9 +25,7 @@ extern "C" ARM void func_020bcc7c(struct Struct_020bcbc4* arg0) {
         func_020cef64((char*)arg0 + 0x8);
         func_020cef7c((char*)arg0 + 0x14);
         arg0->unknown_24_1_ = 0;
-        int var0 = func_020d26ec();
-        SendSoundCommands_020d24c4(1);
-        WaitForSoundCommandBatch_020d2680((unsigned int)var0);
+        FlushSoundCommands();
     }
     func_020bccf0((struct Struct_020bcc7c*)arg0);
 }

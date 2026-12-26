@@ -1,24 +1,23 @@
-import { mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { treasureTables } from "@dqix/rom/treasure";
-import { DISPLAY_VERSION, FRAME_MS } from "@dqix/wire/messages";
+import { FRAME_MS, STALE_CLIENT } from "@dqix/wire/messages";
 import { Encoder, type ModelDeltas } from "@dqix/wire/stream";
 import type { ServerWebSocket } from "bun";
 import { Accounts, externalDatabase, openDatabase, SESSION_SECONDS } from "./accounts.ts";
 import { announcement, type MapFirst, readCollection, registry } from "./collection.ts";
 import { type Language, loadProgram, type Program } from "./console.ts";
-import type { Game } from "./game.ts";
+import { Game, resetIncompatibleGames } from "./game.ts";
 import { FieldModels } from "./ghost.ts";
 import { Controls, parseMessage } from "./input.ts";
 import { Online } from "./online.ts";
 import { shownBy } from "./picture.ts";
-import { previousReleases, type Release, releaseFor } from "./releases.ts";
 import { summarize } from "./save.ts";
 import { restock, shopWeek } from "./shop.ts";
 import { identityProvider, type SignIn, sessionCookie } from "./signin.ts";
 import type { Visit } from "./visit.ts";
 
 type Connection = {
-  compatible: boolean;
+  stale: boolean;
   language: Language;
   token: string;
   hero: string;
@@ -29,7 +28,6 @@ type Connection = {
   visit?: Visit;
   skipping?: boolean;
   online?: boolean;
-  retired?: boolean;
   roster?: string;
   lastSocial: number;
   credit: number;
@@ -49,6 +47,11 @@ const cookie = (token: string, maxAge: number, secure: boolean) =>
     },
   });
 
+/** Vite changes the entry filename whenever the bundled client changes. */
+export function clientEntry(html: string) {
+  return /<script\b[^>]*\bsrc="(\/assets\/index-[\w-]+\.js)"/.exec(html)?.[1];
+}
+
 /** Loopback only. Public access needs the separate preview gate and a reviewed content stream. */
 export function start(
   program: Program,
@@ -59,7 +62,6 @@ export function start(
     dictionaries?: string;
     illustration?: string;
     origin?: string;
-    previous?: ReadonlyMap<string, Release>;
     login?: SignIn;
     seats?: number;
     metrics?: boolean;
@@ -68,26 +70,19 @@ export function start(
   const { site, login } = options;
   if (options.origin !== login?.origin) throw new Error("Authentication origin mismatch");
   if (externalDatabase(accounts.db) !== !!login) throw new Error("Wrong sign-in mode for database");
-  const versions = accounts.db
-    .query<{ version: string }, []>(
-      "SELECT DISTINCT version FROM games JOIN heroes ON hero=id WHERE deleted IS NULL",
-    )
-    .all();
-  for (const { version } of versions) {
-    if (version !== program.version && options.previous?.get(version)?.program.version !== version)
-      throw new Error(`Missing previous game build ${version}`);
-  }
+  resetIncompatibleGames(accounts.db, program.version);
   const art = program.art;
   const tables = treasureTables(program.rom);
   const sockets = new Map<string, Socket>();
   let innPhase = 0;
   const online = new Online(sockets, accounts, options.seats);
   let ticks = 0,
-    missingArt = 0,
     stopped = 0;
   let lastReport = performance.now();
   let lastTick = lastReport;
-  const files = new Map([["/", `${site}/index.html`]]);
+  const index = `${site}/index.html`;
+  const build = existsSync(index) && clientEntry(readFileSync(index, "utf8"));
+  const files = new Map([["/", index]]);
   if (options.illustration) files.set("/landing/party.jpg", options.illustration);
   for (const entry of readdirSync(`${site}/assets`, { withFileTypes: true }))
     if (entry.isFile() && /\.(?:js|css|woff2?|svg)$/.test(entry.name))
@@ -111,7 +106,11 @@ export function start(
         const file = files.get(path);
         if (file)
           return new Response(Bun.file(file), {
-            headers: { "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" },
+            headers: {
+              "X-Content-Type-Options": "nosniff",
+              "X-Robots-Tag": "noindex",
+              ...(file === index && { "Cache-Control": "no-cache" }),
+            },
           });
         if (path === "/healthz") {
           if (performance.now() - lastTick > 2000) return error(503, "Game loop stalled");
@@ -163,6 +162,8 @@ export function start(
       if (path === "/api/heroes") {
         if (request.method === "GET") {
           const response = json(accounts.list(account));
+          // During a restart an old tab may no longer be able to fetch its worker.
+          if (build) response.headers.set("X-Client-Build", build);
           if (program.sales) response.headers.set("X-Dqvc-Restock", String(restock(shopWeek())));
           return response;
         }
@@ -179,26 +180,22 @@ export function start(
       const row = accounts.hero(account, hero);
       if (!row) return error(404, "Hero not found");
       if (path === "/game" && request.method === "GET") {
-        const compatible = url.searchParams.get("display") === DISPLAY_VERSION;
-        if (compatible && !online.admits(hero)) return error(503, "Server full");
+        const stale = !!build && build !== url.searchParams.get("build");
+        if (!stale && !online.admits(hero)) return error(503, "Server full");
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
           return error(400, "Expected WebSocket");
         const language = Number(url.searchParams.get("language") ?? 1);
         if (language !== 1 && language !== 2 && language !== 3 && language !== 4 && language !== 5)
           return error(400, "Unknown language");
         const data: Connection = {
-          compatible,
+          stale,
           language,
           token,
           hero,
           controls: new Controls(),
-          encoder: new Encoder(
-            art,
-            () => {
-              missingArt++;
-            },
-            url.searchParams.get("poses") === "1" && (url.searchParams.get("local") === "1" ? "local" : true),
-          ),
+          encoder: new Encoder(art, () => {
+            program.missingArt++;
+          }),
           innTick: innPhase,
           listen: true,
           lastMessage: Date.now(),
@@ -238,13 +235,11 @@ export function start(
       closeOnBackpressureLimit: true,
       perMessageDeflate: { compress: "32KB", decompress: false },
       async open(socket) {
+        if (socket.data.stale) return socket.close(STALE_CLIENT, "Update required");
         const { hero, token } = socket.data;
         const account = accounts.authenticate(token);
         const row = account && accounts.hero(account, hero);
         if (!row) return socket.close(4001, "Sign in to play");
-        // A failed HTTP upgrade looks like a dropped connection to the old
-        // page. Give it a terminal close reason before it takes over a Hero.
-        if (!socket.data.compatible) return socket.close(4003, "Refresh the page to update the game");
         const old = sockets.get(hero);
         if (!online.admits(hero)) return socket.close(4003, "Server full");
         sockets.set(hero, socket);
@@ -252,24 +247,14 @@ export function start(
         old?.close(4002, "Opened on another device");
         const active = () => sockets.get(hero) === socket;
         try {
-          const release = releaseFor(accounts.db, hero, program, options.previous);
-          socket.data.retired = release.program !== program;
           if (old?.data.game) {
             socket.data.game = old.data.game;
             if (old.data.visit) socket.data.visit = old.data.visit;
           } else {
-            const member = await online.resume(socket, release.program, release.Visit);
+            const member = await online.resume(socket, program);
             if (!active()) return;
             socket.data.game =
-              member ??
-              (await release.Game.open(
-                accounts.db,
-                release.program,
-                hero,
-                row.save,
-                socket.data.language,
-                active,
-              ));
+              member ?? (await Game.open(accounts.db, program, hero, row.save, socket.data.language, active));
           }
           if (!active()) return;
           const background = socket.data.game.background();
@@ -340,29 +325,7 @@ export function start(
     }
   }
 
-  function advance() {
-    const now = Date.now();
-    const groups = new Set<Visit>();
-    const ready = new Set<Socket>();
-    for (const socket of sockets.values()) {
-      const data = socket.data;
-      try {
-        if (now - data.lastMessage > 15000 || (now >= refresh && !accounts.authenticate(data.token))) {
-          detach(socket);
-          socket.close(4000, "Connection expired");
-          continue;
-        }
-      } catch (e) {
-        console.error(e);
-        detach(socket);
-        socket.close(4000, "Session unavailable");
-        continue;
-      }
-      if (!data.game || data.skipping) continue;
-      if (data.visit) groups.add(data.visit);
-      if (socket.getBufferedAmount() <= 65536) ready.add(socket);
-      else data.listen = true;
-    }
+  function commitFrame(groups: Set<Visit>, ready: Set<Socket>) {
     const firsts: MapFirst[] = [];
     // Every seat runs exactly once, even if its owner cannot receive pictures.
     for (const group of groups) {
@@ -393,14 +356,41 @@ export function start(
         online.stop([game], e);
       }
     }
+    return firsts;
+  }
+
+  function advance() {
+    const now = Date.now();
+    const groups = new Set<Visit>();
+    const ready = new Set<Socket>();
+    for (const socket of sockets.values()) {
+      const data = socket.data;
+      try {
+        if (now - data.lastMessage > 15000 || (now >= refresh && !accounts.authenticate(data.token))) {
+          detach(socket);
+          socket.close(4000, "Connection expired");
+          continue;
+        }
+      } catch (e) {
+        console.error(e);
+        detach(socket);
+        socket.close(4000, "Session unavailable");
+        continue;
+      }
+      if (!data.game || data.skipping) continue;
+      if (data.visit) groups.add(data.visit);
+      if (socket.getBufferedAmount() <= 65536) ready.add(socket);
+      else data.listen = true;
+    }
+    if (!sockets.size) return;
+    const firsts = commitFrame(groups, ready);
     // Only successful commits return news. Boot and replay never publish it.
     for (const first of firsts) {
       const event = announcement(tables, first);
       if (event) online.announce(first.hero, event);
     }
     // Take all pictures after movement so both sides see the same tick.
-    const basic = new FieldModels();
-    const animated = new FieldModels(art);
+    const models = new FieldModels();
     const deltas: ModelDeltas = new Map();
     for (const socket of ready) {
       const data = socket.data;
@@ -408,10 +398,9 @@ export function start(
       if (!game || sockets.get(data.hero) !== socket) continue;
       try {
         const sound = game.console.sound;
-        const shown = shownBy(game.console, game.frame, data.encoder.local ? art : undefined);
+        const shown = shownBy(game.console, game.frame, models);
         const stage = !data.visit && game.skippable;
         if (stage) shown.scene.skip = stage;
-        const models = data.encoder.compact ? animated : basic;
         const ghosts = data.online ? models.visible(game.console, otherWorlds(socket)) : [];
         if (ghosts.length) shown.scene.ghosts = ghosts.map((g) => g.hero);
         const packet = data.encoder.encode(
@@ -449,12 +438,12 @@ export function start(
             rss: process.memoryUsage.rss(),
             database: size(path),
             wal: size(`${path}-wal`),
-            missingArt,
+            missingArt: program.missingArt,
             stopped,
           }),
         );
         lastReport = lastTick;
-        ticks = missingArt = stopped = 0;
+        ticks = program.missingArt = stopped = 0;
       }
     } catch (e) {
       console.error(e);
@@ -482,7 +471,6 @@ if (import.meta.main) {
   );
   const program = loadProgram(env.DQIX_ROM ?? "rom/dqix.nds");
   const server = start(program, accounts, {
-    previous: await previousReleases(env.DQIX_ROM ?? "rom/dqix.nds"),
     port: Number(env.PORT ?? 8080),
     seats: Number(env.DQIX_SEATS ?? 8),
     metrics: env.DQIX_METRICS === "1",

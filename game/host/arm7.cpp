@@ -10,10 +10,9 @@ extern "C"
     HostInput gInput;
 }
 
-#define ANSWERED_CHANNELS 0x7be0 // the ones above without WIRELESS: the game then has no wireless
+#define ANSWERED_CHANNELS 0x7b80 // no clock, touch or wireless requests
 
 #define SHARED(type, address) (*(volatile type*)(address))
-extern "C" unsigned int* data_021142c0; // what the sound code shares with the ARM7: see sound.cpp
 static unsigned int* const registeredHandlers = (unsigned int*)0x027fff88; // [0] the game's, [1] the ARM7's
 static IPCCommandHandler handlers[32];
 
@@ -79,10 +78,13 @@ unsigned int ReadHostDate(unsigned int date[4])
     return time;
 }
 
-/** Date and time in binary coded decimal: year, month, day, weekday, hour (bit 6: afternoon), minute, second. */
-static void writeClock()
+extern "C" int ComputeWeekday_020cfc00(const unsigned int date[4]);
+
+// Pending replies run before the sample. GatherRandomSeed also reads the last
+// sample in binary coded decimal, with bit 6 of the hour set in the afternoon.
+static unsigned int readClock(unsigned int date[4])
 {
-    unsigned int date[4];
+    DeliverReplies();
     unsigned int time = ReadHostDate(date), hour = time / 3600;
     volatile unsigned char* to = &SHARED(unsigned char, 0x027ffde8);
     for (int i = 0; i < 4; ++i) to[i] = decimal(date[i]);
@@ -90,84 +92,78 @@ static void writeClock()
     to[5] = decimal(time / 60 % 60);
     to[6] = decimal(time % 60);
     to[7] = 0;
+    return time;
 }
 
-// ---- buttons and touch
-
-/** A frame starts: the buttons and the pen as they are now. */
-void ReadInput()
+// The original 100-cycle wait let alarms run after the result was written.
+extern "C" int GetCurrentDate_020cf0fc(unsigned int date[4])
 {
-    // Both registers have a 0 where a button is held.
-    SHARED(unsigned short, 0x04000130) = ~gInput.buttons & 0x3ff;
-    SHARED(unsigned short, 0x027fffa8) = ~(gInput.buttons >> 10) << 10 & 0x2c00;
-    if (data_021142c0 != NULL) data_021142c0[1] = gInput.soundPlayers;
-    PassSoundAlarms();
-    if (!gHost.isTouchSampled) return;
-    // The panel's own units; the calibration in StartGame turns them back into pixels.
-    unsigned int sample = gInput.isTouched ? (gInput.touchX * 16) | (0x200 + gInput.touchY * 16) << 12 | 1 << 24 : 3 << 25;
-    // Two halves: the word starts on a halfword boundary.
-    SHARED(unsigned short, 0x027fffaa) = sample;
-    SHARED(unsigned short, 0x027fffac) = sample >> 16;
-    Reply(TOUCH, 0x1000);
+    readClock(date);
+    // The game interprets the two-digit year as 2000..2099, even outside that range.
+    date[3] = ComputeWeekday_020cfc00(date);
+    PassTime(100);
+    return 0;
+}
+
+extern "C" int GetCurrentTime_020cf1a8(unsigned int time[3])
+{
+    unsigned int date[4];
+    unsigned int seconds = readClock(date);
+    time[0] = seconds / 3600;
+    time[1] = seconds / 60 % 60;
+    time[2] = seconds % 60;
+    PassTime(100);
+    return 0;
 }
 
 // ---- the save chip
 
-static bool runSaveCommand(CardReadManager* manager, int command)
-{
-    Arm7CardReadData* shared = manager->pSharedData;
-    unsigned int from = shared->unknown_4_.unknown_8_, to = shared->unknown_4_.unknown_c_, length = shared->unknown_4_.unknown_10_;
-    shared->unknown_0 = 0;
-    switch (command)
-    {
-    case 6: // read
-        if (from + length > sizeof gSaveMemory) return false;
-        __builtin_memcpy((void*)to, gSaveMemory + from, length);
-        break;
-    case 7: // write
-    case 8:
-        if (to + length > sizeof gSaveMemory) return false;
-        __builtin_memcpy(gSaveMemory + to, (void*)from, length);
-        gHost.saveWrites++;
-        break;
-    }
-    return true;
-}
-/** Runs a command of the save chip. The original asked the ARM7 and slept until it was done. */
+#include "NitroSDK/Memory.h"
+
+// The host can transfer the whole request in one go. Check it before
+// touching even the first page, and report errors to waiting tasks too.
 extern "C" int func_020d0fc4(CardReadManager* manager, int command, int /*retries*/)
 {
     manager->unknown_4 = command;
-    return runSaveCommand(manager, command);
+    Arm7CardReadData* shared = manager->pSharedData;
+    const auto& request = shared->unknown_4_;
+    const unsigned int from = request.unknown_8_, to = request.unknown_c_, length = request.unknown_10_;
+    const unsigned int offset = command == 6 ? from : to;
+    if ((command == 6 || command == 7 || command == 8) &&
+        (offset > sizeof gSaveMemory || length > sizeof gSaveMemory - offset))
+    {
+        shared->unknown_0 = 2; // invalid parameter
+        return false;
+    }
+
+    shared->unknown_0 = 0;
+    if (command == 6)
+        VectorizedInvertedMemcpy(gSaveMemory + from, (void*)to, length);
+    else if (command == 7 || command == 8)
+    {
+        __builtin_memcpy(gSaveMemory + to, (const void*)from, length);
+        // The SDK issued one write per buffer, even for an empty request.
+        gHost.saveWrites += length ? 1 + (length - 1) / sizeof manager->unknown : 1;
+    }
+    return true;
 }
 
 // ---- requests
 
 IPCResult SendCommandToArm7(int channel, int argument, bool /*flag*/)
 {
-    // Touch and power requests are several words: bit 25 on the first, which
+    // Power requests are several words: bit 25 on the first, which
     // holds the command, and bit 24 on the last.
-    static unsigned int multiWordCommand[32];
+    static unsigned int powerCommand;
     unsigned int command = (argument & 0x7f00) >> 8;
-    if (channel == TOUCH || channel == POWER)
+    if (channel == POWER)
     {
-        if (argument & 0x02000000) multiWordCommand[channel] = command;
-        command = multiWordCommand[channel];
+        if (argument & 0x02000000) powerCommand = command;
+        command = powerCommand;
         if (!(argument & 0x01000000)) return IPCResult_Success;
     }
     switch (channel)
     {
-    case CLOCK:
-        writeClock();
-        Reply(CLOCK, command << 8);
-        break;
-    case TOUCH:
-        if (command == 1) gHost.isTouchSampled = true;
-        if (command == 2) gHost.isTouchSampled = false;
-        Reply(TOUCH, 0x01000000 | command << 8);
-        break;
-    case SOUND:
-        if (argument != 0) RunSoundCommands((const void*)argument);
-        break;
     case POWER:
         Reply(POWER, command << 8);
         break;

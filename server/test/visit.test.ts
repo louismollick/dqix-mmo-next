@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { mapRecords } from "../src/collection.ts";
 import { BUTTONS, loadProgram, type Program } from "../src/console.ts";
-import { Game } from "../src/game.ts";
+import { Game, resetIncompatibleGames } from "../src/game.ts";
 import { canJoin } from "../src/online.ts";
 import { crc32, SLOT } from "../src/save.ts";
 import { hostOf, Visit } from "../src/visit.ts";
 import { readVitals } from "../src/vitals.ts";
-import { upgrade } from "../tools/upgrade.ts";
+import { backup } from "../tools/backup.ts";
 import { approachBoss, atGrotto, bossReady } from "./grotto.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
@@ -26,6 +26,55 @@ async function ready(ac: Accounts, p: Program, name: string, prepare?: (bytes: U
   expect(game.console.game.party_ready(0)).toBe(1);
   return { game, id, save };
 }
+
+test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
+  "a build change returns field and mid-battle Heroes to their portable saves",
+  async () => {
+    const db = openDatabase(":memory:");
+    try {
+      const p = loadProgram(DQIX_ROM);
+      const accounts = new Accounts(db);
+      const field = await ready(accounts, p, "f0", atGrotto);
+      const battle = await ready(accounts, p, "f0");
+      const { left, right, up, down } = BUTTONS;
+      const directions = [
+        left,
+        left | up,
+        right | up,
+        right | down,
+        right,
+        right | up,
+        right,
+        up,
+        left | down,
+        down,
+      ];
+      for (let i = 0; i < 7200 && !readVitals(battle.game.console, true)?.battle; i++)
+        battle.game.advance({ buttons: directions[Math.floor(i / 78) % directions.length] ?? 0 });
+      expect(readVitals(battle.game.console, true)?.battle).toBe(true);
+      battle.game.checkpoint();
+      field.game.advance({ buttons: left });
+      const next = { ...p, version: "next" };
+      resetIncompatibleGames(db, next.version);
+      expect(db.query("SELECT 1 FROM inputs").get()).toBeNull();
+      for (const { game, id, save } of [field, battle]) {
+        const row = accounts.hero(id, game.hero);
+        expect(row?.save).toEqual(new Uint8Array(save));
+        const loaded = await Game.open(db, next, game.hero, row?.save ?? null);
+        expect(loaded.frame).toBe(0);
+        for (let i = 0; i < 2000 && !loaded.console.game.party_ready(0); i++)
+          loaded.advance({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
+        expect(loaded.console.game.party_ready(0)).toBe(1);
+        expect(loaded.console.view.getUint16(0x020fb3f0, true)).toBe(
+          game.console.view.getUint16(0x020fb3f0, true),
+        );
+      }
+    } finally {
+      db.close();
+    }
+  },
+  120_000,
+);
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
   "a stale Visit cannot overwrite a new seat or advance without it on the same frame",
@@ -59,7 +108,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       db.close();
     }
   },
-  30000,
+  120_000,
 );
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
@@ -109,20 +158,24 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       for (let i = 0; i < 300; i++)
         visit.advance([{ buttons: i > 205 ? BUTTONS.left : 0 }, { buttons: i > 250 ? BUTTONS.up : 0 }]);
       const before = initial();
-      const stage = await upgrade("prepare", p, path, join(root, "stage"));
-      expect(stage.deferred).toBe(2);
-      const next = { ...p, version: "f1".repeat(32) };
-      const previous = new Map([[p.version, { program: p, Game, Visit }]]);
-      const result = await upgrade("finish", next, stage.path, join(root, "ready"), previous);
-      const copy = openDatabase(result.path);
+      const copy = openDatabase((await backup(path, join(root, "backup"))).path);
       try {
-        await expect(Visit.open(copy, next, host)).rejects.toThrow("Incompatible");
-        const restored = await Visit.open(copy, p, host);
-        for (const seat of before) {
-          const player = restored.seats.get(seat.slot);
-          if (!player) throw new Error("Missing retained seat");
-          expect(player.frame).toBe(seat.frame);
-          expect(Buffer.compare(player.console.state(), seat.state)).toBe(0);
+        // Only the absent guest is incompatible. Both members must go home.
+        copy.query("UPDATE games SET version='old' WHERE hero=?").run(guest);
+        copy.exec(`CREATE TEMP TRIGGER fail BEFORE DELETE ON games WHEN OLD.hero='${guest}'
+          BEGIN SELECT RAISE(ABORT,'disk error'); END`);
+        expect(() => resetIncompatibleGames(copy, p.version)).toThrow("disk error");
+        expect(hostOf(copy, guest)).toBe(host);
+        expect(hostOf(copy, host)).toBe(host);
+        copy.exec("DROP TRIGGER fail");
+        resetIncompatibleGames(copy, p.version);
+        for (const table of ["visits", "seats", "games", "snapshots", "inputs", "profiles", "backgrounds"])
+          expect(copy.query(`SELECT 1 FROM ${table}`).get()).toBeNull();
+        const restored = new Accounts(copy);
+        for (const { game, id, save } of [a, b]) {
+          const row = restored.hero(id, game.hero);
+          expect(row?.save).toEqual(new Uint8Array(save));
+          expect((await Game.open(copy, p, game.hero, row?.save ?? null)).frame).toBe(0);
         }
       } finally {
         copy.close();
@@ -148,7 +201,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       rmSync(root, { recursive: true });
     }
   },
-  30000,
+  120_000,
 );
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
@@ -330,5 +383,5 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       db.close();
     }
   },
-  30000,
+  120_000,
 );

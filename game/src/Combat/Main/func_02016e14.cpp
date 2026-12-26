@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Graphics/LightingManager.h"
@@ -7,7 +8,6 @@
 #include "NitroSDK/Matrix.h"
 #include "NitroSDK/Graphics.h"
 #include "World/Object3D.h"
-
 
 struct Struct_02016e14_2 { unsigned char unknown_0_; unsigned char unknown_1_; };
 
@@ -72,7 +72,7 @@ extern "C" ARM void func_02016e14(struct Struct_02016e14_6* arg0, void* arg1, st
         }
     }
 
-    GXFIFO_DIFFUSE_AMBIENT = 0x7fff7fff;
+    Draw::diffuse(0x7fff7fff);
 
     Model3D* var5 = NULL;
     Object3D* var6 = NULL;

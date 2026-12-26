@@ -1,5 +1,10 @@
 import { Rom } from "@dqix/rom/rom";
+import { ArtReader } from "@dqix/wire/art";
+import { expandedScene } from "@dqix/wire/commands";
+import { ModelResources } from "@dqix/wire/model/drawing";
 import { unpackPicture } from "@dqix/wire/picture";
+import { Decoder, decodeDrawing } from "@dqix/wire/stream";
+import { TextureReader } from "@dqix/wire/textures";
 import { Renderer } from "../src/render/renderer.ts";
 import { loadFonts } from "../src/render/typefaces.ts";
 import { drawScreens } from "./screens.ts";
@@ -19,6 +24,10 @@ const readRom = (offset: number, length: number) => {
 };
 
 const rom = new Rom(readRom);
+const art = new ArtReader(rom);
+const models = new ModelResources(art);
+const decoder = new Decoder(art);
+const textures = new TextureReader(art);
 const options = new URLSearchParams(location.search);
 const renderer = new Renderer(canvas, {
   side: 43,
@@ -34,8 +43,18 @@ const fitCanvas = () => {
 fitCanvas();
 addEventListener("resize", fitCanvas);
 
-const load = async (file: string) =>
-  unpackPicture(new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer()));
+const load = async (file: string) => {
+  const picture = unpackPicture(new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer()));
+  const { drawing, commands } = decodeDrawing(picture.drawing);
+  return {
+    ...picture,
+    drawing,
+    models: models.resolve(drawing),
+    textures: picture.bindings?.map((s) => textures.resolve(s)) ?? [],
+    guests: decoder.readGuests(picture.guestModels ?? []),
+    scene: expandedScene(picture.scene, commands),
+  };
+};
 
 const toBase64 = (bytes: Uint8Array) => {
   let text = "";
@@ -50,7 +69,8 @@ const dev = {
   /** Shows picture files one after the other, as if the game had made them, and returns the last as PNG. */
   async show(files: string[]) {
     for (const picture of await Promise.all(files.map(load))) {
-      renderer.load(picture);
+      renderer.memory.load(picture.memory, picture.origins, rom);
+      renderer.show(picture);
       renderer.draw();
     }
     return canvas.toDataURL("image/png");

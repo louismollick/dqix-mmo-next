@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "host.h"
 #include "NitroSDK/Memory/SignedAllocator.h"
 
 struct Struct_020bc180_2
@@ -54,8 +55,6 @@ struct Struct_020bc2f0_4
     unsigned short unknown_42_;
 };
 
-extern "C" unsigned long func_020d29f4();
-extern "C" int IsSoundCommandBatchDone_020d2718(unsigned int batchNumber);
 extern "C" void ReleaseSoundSlot_020bc79c(Struct_020bc2f0_4* slot);
 extern "C" void AdvanceVolumeFade_020c0260(Struct_020bc180_2* fade);
 extern "C" int GetVolumeFadeValue_020c022c(Struct_020bc180_2* fade);
@@ -85,7 +84,7 @@ extern "C" ARM void func_020bc2f0()
     unsigned long var2;
     int var3;
 
-    var2 = func_020d29f4();
+    var2 = gInput.soundPlayers;
 
     var0 = inline_020bc2f0_2(NULL);
     if (var0 == NULL)
@@ -97,7 +96,7 @@ extern "C" ARM void func_020bc2f0()
 
         if (!var0->unknown_2d_)
         {
-            if (IsSoundCommandBatchDone_020d2718(var0->unknown_30_))
+            if (SoundBatchDone(var0->unknown_30_))
                 var0->unknown_2d_ = 1;
         }
 

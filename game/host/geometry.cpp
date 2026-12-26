@@ -1,27 +1,41 @@
-// The DS's 3D chip, as far as the game needs one: it writes down what the
-// game draws, for the client to draw, and keeps the matrices, because the
-// game reads those back. The build sends every write to the chip's ports here
-// (tools/rewrite.ts).
+// The server keeps the matrices and visibility tests used by the game.
+// The browser draws each completed frame using the player's local assets.
+#include "Graphics/Draw.h"
 #include "host.h"
+#include "Graphics/Model3D.h"
+#include "Graphics/Vector.h"
+#include "NitroSDK/Graphics3D/Internal.h"
+#include "NitroSDK/Graphics3D/RenderConfig.h"
+#include "Graphics/SPRSprite.h"
 
 DrawList gDrawLists[2];
 extern "C" { DrawList* gDrawing = &gDrawLists[0]; DrawList* gDrawn = &gDrawLists[1]; unsigned int gDrawnCount; }
 
 // Only the field Hero's commands, including attached equipment and the shadow.
 // A frame may have no Hero at all. Keep the range with its own draw buffer.
-struct HeroSpan { unsigned int begin, end; };
-static HeroSpan heroSpans[2];
-
-extern "C" void MarkHero(bool end)
+struct HeroSpan
 {
-    HeroSpan& span = heroSpans[gDrawing - gDrawLists];
-    if (end) span.end = gDrawing->length;
-    else span = {gDrawing->length, 0};
+    unsigned int begin, end;
+};
+static HeroSpan heroSpans[2];
+static HeroSpan* hero;
+static const unsigned* lighting;
+
+extern "C" void BeginHero()
+{
+    hero = &heroSpans[gDrawing - gDrawLists];
+    *hero = {gDrawing->length};
+}
+
+extern "C" void EndHero(bool drawn)
+{
+    if (drawn) hero->end = gDrawing->length;
+    hero = nullptr;
 }
 
 extern "C" const HeroSpan* DrawnHero() { return &heroSpans[gDrawn - gDrawLists]; }
 
-/** How many words each command takes, by its number. */
+/** Parameter count, or -1 for an unknown command. */
 static int wordsOf(int command)
 {
     switch (command)
@@ -33,7 +47,9 @@ static int wordsOf(int command)
     case 0x1b: case 0x1c: case 0x70: return 3;
     case 0x23: case 0x71: return 2;
     case 0x34: return 32;
-    default: return 1;
+    case 0x10: case 0x12 ... 0x14: case 0x20 ... 0x22: case 0x24 ... 0x2b: case 0x30 ... 0x33:
+    case 0x40: case 0x50: case 0x60: case 0x72: return 1;
+    default: return -1;
     }
 }
 
@@ -125,7 +141,7 @@ static bool isBoxInView(const int* words)
     return outside == 0;
 }
 
-static void runMatrixCommand(int command, const int* words)
+extern "C" void runMatrixCommand(int command, const int* words)
 {
     // Texture transforms are consumed only by the browser.
     if (geometry.mode == 3 && command != 0x10) return;
@@ -222,30 +238,26 @@ static void write(unsigned int word)
     gDrawing->words[gDrawing->length++] = word;
 }
 
-/** The chip ignores other numbers; the game never sends any, so it means that words got lost. */
-static bool isCommand(int c)
+static void copyWords(const void* src, unsigned int count)
 {
-    return c >= 0x10 && c <= 0x1c || c >= 0x20 && c <= 0x34 || c == 0x40 || c == 0x41 || c == 0x50 || c == 0x60 || c >= 0x70 && c <= 0x72;
+    if (gDrawing->length + count > sizeof gDrawing->words / 4) host_halt(5);
+    __builtin_memcpy(gDrawing->words + gDrawing->length, src, count * 4);
+    gDrawing->length += count;
 }
 
-/** The command whose words are coming in, and through the shared port up to three more after it. */
-static struct { unsigned int start, waiting; int left; } input;
-
-static void begin(int command)
+static void transform(unsigned int op, const int* data)
 {
-    if (!isCommand(command)) host_halt(6);
-    input.start = gDrawing->length;
-    input.left = wordsOf(command);
-    write(command | input.left << 8);
+    const int count = wordsOf(op);
+    if (count < 0) host_halt(6);
+    write(op | count << 8);
+    if (count) copyWords(data, count);
+    if (op < 0x20) runMatrixCommand(op, data);
 }
 
-/** All words of a command are there. */
-static void finish()
+void SubmitModelCommand(unsigned command, const void* parameters)
 {
-    const unsigned int* at = &gDrawing->words[input.start];
-    int command = *at & 0xff;
-    if (command < 0x20) runMatrixCommand(command, (const int*)at + 1);
-    if (command == 0x70) geometry.visible = isBoxInView((const int*)at + 1);
+    transform(command, (const int*)parameters);
+    if (command == 0x70) geometry.visible = isBoxInView((const int*)parameters);
     if (command == 0x50)
     {
         // The picture is complete.
@@ -253,46 +265,164 @@ static void finish()
         gDrawing = gDrawn;
         gDrawn = done;
         gDrawing->length = 0;
+        lighting = nullptr;
         heroSpans[gDrawing - gDrawLists] = {};
         gDrawnCount++;
     }
 }
 
-extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned int offset)
+// The projection stack has one slot. Both position reads and billboards
+// used to push, load identity, read the clip matrix, pop and select mode 2.
+static void saveProjection()
 {
-    unsigned int port = base + offset;
-    if (port >= 0x04000440)
-    {
-        if (input.left == 0) begin((port - 0x04000400) >> 2);
-        if (input.left != 0) { write(value); input.left--; }
-        if (input.left == 0) finish();
-        return;
-    }
-    // The shared port: up to four commands in a word, then the words they take.
-    if (input.left != 0)
-    {
-        write(value);
-        if (--input.left != 0) return;
-        finish();
-    }
-    else input.waiting = value;
-    while (input.waiting != 0)
-    {
-        int command = input.waiting & 0xff;
-        input.waiting >>= 8;
-        if (command == 0) continue;
-        begin(command);
-        if (input.left != 0) return;
-        finish();
-    }
+    geometry.savedProjection = geometry.projection;
+    geometry.projectionLevel = 0;
+    geometry.mode = 2;
 }
 
-/** A list of commands that is drawn as it is: the client has it from the ROM. */
-void DrawFromMemory(const void* list, unsigned int length)
+void Nitro3D_GetCurrentPosDirMatrices(Matrix4x3* position, Matrix3x3* direction)
 {
-    write(DRAW_FROM_MEMORY | 2 << 8);
-    write((unsigned int)list);
-    write(length);
+    saveProjection();
+    if (position) Mat4x4_ConvertTo4x3((const Matrix4x4*)&geometry.position, position);
+    if (direction) func_020c552c(direction);
+}
+
+// Child bones can compensate for the parent's scale. The model format
+// specifies whether to scale the translation or submit it independently.
+extern "C" void ApplyJoint(const BoneMatrixRenderData* joint, unsigned mode)
+{
+    const unsigned flags = joint->flags;
+    const bool rotate = !(flags & 2);
+    bool translate = !(flags & 4);
+    const bool compensate = mode == 2 && !(flags & 0x18);
+    if (compensate)
+    {
+        runMatrixCommand(0x1b, joint->scale_v2.array);
+        if (translate)
+        {
+            int offset[3];
+            const int* xyz = (const int*)&joint->translate;
+            for (int i = 0; i < 3; i++) offset[i] = ((long long)xyz[i] * joint->scale_v1.array[i]) >> 12;
+            runMatrixCommand(0x1c, offset);
+            translate = false;
+        }
+    }
+    else if (mode == 1 && (flags & 0x28) == 0x20)
+    {
+        if (translate) runMatrixCommand(0x1c, (const int*)&joint->translate);
+        runMatrixCommand(0x1b, joint->scale_v1.array);
+        translate = false;
+    }
+    if (rotate) runMatrixCommand(translate ? 0x19 : 0x1a, joint->rotationMatrix.entries);
+    else if (translate) runMatrixCommand(0x1c, (const int*)&joint->translate);
+    if (compensate) runMatrixCommand(0x1b, joint->scale_v1.array);
+    if (!(flags & 1)) runMatrixCommand(0x1b, joint->scale_v0.array);
+}
+
+// A material or effect may change any active register between two models.
+// Reuse the submitted camera and lights, never the current register values.
+static bool sameSetup(const Nitro3DRenderConfig* config)
+{
+    return lighting && !hero &&
+        !__builtin_memcmp(lighting + 1, &config->projectionMatrix, 64) &&
+        !__builtin_memcmp(lighting + 18, &config->viewMatrix, 48) &&
+        !__builtin_memcmp(lighting + 31, config->lightVectors, 16) &&
+        !__builtin_memcmp(lighting + 35, &config->diffuseAmbientArg, 16) &&
+        !__builtin_memcmp(lighting + 39, config->lightColors, 16);
+}
+
+// Keep the game-visible matrix state, including direction before scale.
+// The browser supplies the fixed mode changes and light register commands.
+// Separate headers let the encoder send signed parameter changes for just the affected commands.
+extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
+{
+    if (sameSetup(config)) write(0xfe);
+    else
+    {
+        lighting = gDrawing->words + gDrawing->length;
+        write(0x10f4);
+        copyWords(&config->projectionMatrix, 16);
+        write(0xc17);
+        copyWords(&config->viewMatrix, 12);
+        write(0xcf4);
+        copyWords(config->lightVectors, 4);
+        copyWords(&config->diffuseAmbientArg, 4);
+        copyWords(config->lightColors, 4);
+    }
+    write(0xc19);
+    copyWords(&config->objectRotationPosition, 12);
+    write(0x31b);
+    copyWords(&config->objectScale, 3);
+    write(0x12a);
+    write(config->texImageParams);
+
+    geometry.projection = matrixOf(0x16, (const int*)&config->projectionMatrix);
+    geometry.mode = 2;
+    // Position and direction are identical until the scale command.
+    geometry.position = matrixOf(0x17, (const int*)&config->viewMatrix);
+    multiply(geometry.position, matrixOf(0x19, (const int*)&config->objectRotationPosition));
+    geometry.direction = geometry.position;
+    runMatrixCommand(0x1b, (const int*)&config->objectScale);
+}
+
+// A model's box is tested after placement, before any material or mesh.
+// The saved stack slot and the visibility bit remain readable by the game.
+int Model3D::TestVisible()
+{
+    const int scale = rawInternalModel_->scale;
+    const int factors[] = { scale, scale, scale };
+    int box[3];
+    __builtin_memcpy(box, &rawInternalModel_->bounds, sizeof box);
+    const int one = 1;
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x1b, factors);
+    geometry.visible = isBoxInView(box);
+    runMatrixCommand(0x12, &one);
+
+    // Only the saved slot and the empty primitive affect later draws.
+    write(0xf7);
+    return geometry.visible ? 2 : 0;
+}
+
+// Leave the three saved slots exactly as a message draw would. A later
+// matrix restore can still read them after the matching pops. The identity
+// scale and the final scale inside the last push affect no saved matrix.
+static void saveMessageMatrices(int x, int y, int z, int height)
+{
+    const int origin[] = { x << 12, y << 12, (z + 1024) << 12 };
+    const int offset[] = { 0, height << 12, 0 };
+    const int flip[] = { 4096, -4096, 4096 };
+    const int one = 1;
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x1c, origin);
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x1c, offset);
+    runMatrixCommand(0x1b, flip);
+    runMatrixCommand(0x11, nullptr);
+    for (int i = 0; i < 3; i++) runMatrixCommand(0x12, &one);
+}
+
+extern "C" void DrawMessageTexture(unsigned texture, unsigned palette)
+{
+    saveMessageMatrices(0, 116, 0, 128);
+    write(0xfb | 2 << 8);
+    write(texture);
+    write(palette);
+}
+
+void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top)
+{
+    saveMessageMatrices(x, y, z, 16);
+    // In display order, using only the already visible letter's parameters.
+    write(0xf3 | 8 << 8);
+    write(x);
+    write(y);
+    write(z);
+    write(texture);
+    write(palette);
+    write(colour);
+    write(alpha);
+    write(top);
 }
 
 // Commands execute synchronously. The game only waits for their results
@@ -311,14 +441,14 @@ extern "C" int func_020c56b0(int* result)
 
 static void resetStacks(bool identity, int projection, int position)
 {
-    WriteGeometry(0x04000440, 3, 0);
-    WriteGeometry(0x04000454, 0, 0);
-    WriteGeometry(0x04000440, 0, 0);
-    if (projection) WriteGeometry(0x04000448, 1, 0);
-    if (identity) WriteGeometry(0x04000454, 0, 0);
-    WriteGeometry(0x04000440, 2, 0);
-    WriteGeometry(0x04000448, position & 31, 0);
-    WriteGeometry(0x04000454, 0, 0);
+    Draw::mode(3);
+    Draw::identity();
+    Draw::mode(0);
+    if (projection) Draw::pop(1);
+    if (identity) Draw::identity();
+    Draw::mode(2);
+    Draw::pop(position & 31);
+    Draw::identity();
 }
 
 extern "C" void ResetMatrixStacksToIdentity_020c537c()
@@ -335,7 +465,272 @@ extern "C" void StartGeometry()
 {
     // At initialization the game cleared both reported depths before resetting
     // the stack. Preserve the seed's FIFO, interrupt and stack flag bits.
+    lighting = nullptr;
     geometry.seedFlags = 0x86008000;
     geometry.visible = false;
     resetStacks(true, 0, 0);
+}
+
+// A translated or scaled quad inside a single push only changes one saved
+// matrix. A second pass of the same quad overwrites it with the same value.
+static void saveQuadMatrix()
+{
+    const int one = 1;
+    runMatrixCommand(0x11, nullptr);
+    runMatrixCommand(0x12, &one);
+}
+
+// The server has already tested visibility and chosen this frame. Only
+// the browser needs the four vertices, mirrored within the complete sprite.
+extern "C" void DrawNPCPiece(unsigned texture, unsigned palette, unsigned polygon, unsigned style,
+    unsigned position, unsigned dimensions, unsigned bounds)
+{
+    saveQuadMatrix();
+    const unsigned words[] = { 0x7fd, texture, palette, polygon, style, position, dimensions, bounds };
+    copyWords(words, 8);
+}
+
+extern "C" void BeginSky()
+{
+    const unsigned material[] = {0x130, 0, 0x131, 0, 0x12a, 0, 0x129, 0x1f00c0};
+    copyWords(material, 8);
+}
+
+extern "C" void DrawSkyGradient(unsigned outer, unsigned inner, int scale, int center)
+{
+    saveQuadMatrix();
+    write(0xfc | 3 << 8);
+    write(outer | inner << 16);
+    write(scale);
+    write(center);
+}
+
+static bool spriteVisible(const SPRSprite& sprite)
+{
+    return sprite.initialized_ && sprite.unknown_84_1_ && sprite.alpha_ > 0;
+}
+
+// Even an animation with no loaded pieces saves the outer matrix. The
+// rotating path also applies Y a second time inside the texture placement.
+void SPRSprite::DrawAnimatedWithRotation(bool transparent0)
+{
+    if (!spriteVisible(*this)) return;
+    const auto& frame = animations_[animationIdx_].frames[currentFrameIdx_];
+    const int one = 1;
+    transform(0x11, nullptr);
+    const int position[] = { position_.x, position_.y, position_.z };
+    const int scale[] = { scale_.x, scale_.y, scale_.z };
+    transform(0x1c, position);
+    transform(0x1b, scale);
+    if (rotation_.z) transform(0x19, RotationMatrixZ(rotation_.z).entries);
+    if (rotation_.y) transform(0x19, RotationMatrixY(rotation_.y).entries);
+    if (rotation_.x) transform(0x19, RotationMatrixX(rotation_.x).entries);
+    DrawTextureScaleRotateTranslate(frame.textureIndex, transparent0);
+    transform(0x12, &one);
+}
+
+void SPRSprite::DrawAnimatedNoRotation(bool transparent0)
+{
+    if (!spriteVisible(*this) || !animations_) return;
+    const auto& frame = animations_[animationIdx_].frames[currentFrameIdx_];
+    const int one = 1;
+    transform(0x11, nullptr);
+    DrawTextureScaleTranslate(frame.textureIndex, transparent0);
+    transform(0x12, &one);
+}
+
+// Every piece pushes and pops the same placement. Save that slot once,
+// keeping a separate sprite command for each texture change.
+static void drawPieces(const SPRSprite& sprite, const SPRSprite::TexturePiece* pieces, int count, bool transparent0)
+{
+    saveQuadMatrix();
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& image = pieces[i];
+        write(0xf5 | 7 << 8);
+        write(image.vramOffset);
+        write(sprite.paletteVRAMOffset_);
+        write(image.logDimensions | image.position << 16);
+        write(sprite.textureFormat_ | transparent0 << 16);
+        write(sprite.polygonID_);
+        write(sprite.alpha_);
+        write(sprite.tint_);
+    }
+}
+
+void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
+{
+    drawPieces(*this, image, 1, transparent0);
+}
+
+template<typename Place>
+static void drawTexture(const SPRSprite& sprite, int index, bool transparent0, Place place)
+{
+    if (!spriteVisible(sprite)) return;
+    const auto& texture = sprite.textures_[index];
+    if (!texture.pieces || !texture.numPieces) return;
+
+    transform(0x11, nullptr);
+    const unsigned material[] = { 0x130, 0x7fffffff, 0x131, 0x4210 };
+    copyWords(material, 4);
+    place(texture);
+    drawPieces(sprite, texture.pieces, texture.numPieces, transparent0);
+    const int one = 1;
+    transform(0x12, &one);
+}
+
+void SPRSprite::DrawTextureScaleRotateTranslate(int index, bool transparent0)
+{
+    drawTexture(*this, index, transparent0, [this](const Texture& texture) {
+        const int offset[] = { position_.x - (texture.width >> 1) * scale_.x, position_.y, position_.z };
+        const int scale[] = { scale_.x, scale_.y, scale_.z };
+        transform(0x1c, offset);
+        if (rotation_.y) transform(0x19, RotationMatrixY(rotation_.y).entries);
+        transform(0x1b, scale);
+    });
+}
+
+void SPRSprite::DrawTextureScaleTranslate(int index, bool transparent0)
+{
+    drawTexture(*this, index, transparent0, [this](const Texture& texture) {
+        const int offset[] = { position_.x, position_.y + texture.height * scale_.y, position_.z };
+        const int scale[] = { scale_.x, -scale_.y, scale_.z };
+        transform(0x1c, offset);
+        transform(0x1b, scale);
+    });
+}
+
+void SPRSprite::DrawTextureStatic(int index, bool transparent0)
+{
+    drawTexture(*this, index, transparent0, [](const Texture& texture) {
+        const int offset[] = { -texture.width * 2048, 0, 0 };
+        transform(0x1c, offset);
+    });
+}
+
+struct WindowFrame
+{
+    SPRSprite tiles[8];
+    struct Rect
+    {
+        short x, y, width, height;
+        int state, unused, scaleX, scaleY;
+        unsigned short tint;
+    } *rect;
+};
+
+// The eight frame sprites are fixed single 8x8 tiles loaded by LoadMessageWindowSprites.
+// Only their VRAM allocations, visibility and the window's tint vary.
+extern "C" void DrawWindowFrame_0202f404(WindowFrame* frame, int border, int)
+{
+    const auto* rect = frame->rect;
+    if (!rect || !rect->state) return;
+    const int x = rect->x << 12, y = rect->y << 12;
+    const int w = rect->width * rect->scaleX, h = rect->height * rect->scaleY;
+    if (w < 0x8000 || h < 0x8000) return;
+
+    unsigned visible = 0;
+    int last = -1;
+    unsigned offsets[16] = {};
+    for (int i = 0; border && i < 8; i++)
+    {
+        auto& tile = frame->tiles[i];
+        tile.tint_ = rect->tint;
+        if (!spriteVisible(tile)) continue;
+        const auto& texture = tile.textures_[0];
+        if (!texture.pieces || !texture.numPieces) continue;
+        visible |= 1 << i;
+        last = i;
+        offsets[2 * i] = texture.pieces->vramOffset;
+        offsets[2 * i + 1] = tile.paletteVRAMOffset_;
+    }
+    write(0xf9 | 22 << 8);
+    write(x);
+    write(y);
+    write(w);
+    write(h);
+    write(border ? rect->tint : 0);
+    write(border ? 0x100 | visible : 0);
+    copyWords(offsets, 16);
+
+    // Every visible tile overwrites the same three stack slots. Only the
+    // last survives, except in projection mode where nested pushes alias.
+    if (last < 0) return saveQuadMatrix();
+    for (int i = geometry.mode == 0 ? 0 : last; i <= last; i++)
+    {
+        if (!(visible & (1 << i))) continue;
+        const bool horizontal = i == 1 || i == 5, vertical = i == 3 || i == 7;
+        const int sx = horizontal ? (int)((w - 0x8000) / 6.0f) : 4096;
+        const int sy = vertical ? (int)((h - 0x8000) / 6.0f) : 4096;
+        const int origin[] = {
+            x + (horizontal ? 0x3000 - (sx & ~4095) : i >= 2 && i <= 4 ? w - 0x7000 : -4096),
+            y + (vertical ? 0x3000 - (sy & ~4095) : i >= 4 ? h - 0x7000 : -4096), 0x400000 };
+        const int scale[] = { sx, sy, 4096 }, offset[] = { 0, 32768, 0 }, flip[] = { 4096, -4096, 4096 };
+        const int one = 1;
+        runMatrixCommand(0x11, nullptr);
+        runMatrixCommand(0x1c, origin);
+        runMatrixCommand(0x1b, scale);
+        runMatrixCommand(0x11, nullptr);
+        runMatrixCommand(0x1c, offset);
+        runMatrixCommand(0x1b, flip);
+        saveQuadMatrix();
+        runMatrixCommand(0x12, &one);
+        runMatrixCommand(0x12, &one);
+    }
+}
+
+enum Fade { SceneFade, ChurchFade, MenuFade };
+
+static void drawFade(Fade fade, unsigned int colour, int alpha)
+{
+    saveQuadMatrix();
+    write(0xf6 | 3 << 8);
+    write(fade);
+    write(colour);
+    write(alpha);
+}
+
+extern "C" void func_0207051c(void*, unsigned short colour, int alpha)
+{
+    drawFade(SceneFade, colour, alpha);
+}
+
+extern "C" void func_ov003_0215c270(void*, unsigned int colour, unsigned int alpha)
+{
+    drawFade(ChurchFade, colour, alpha);
+}
+
+extern "C" void DrawFadeQuad_ov023_021dacd4(void*, int colour, int alpha)
+{
+    drawFade(MenuFade, colour, alpha);
+}
+
+// The first upright billboard sets the shared axis for later models.
+extern int data_020ef0e8;
+static Vector3fix upright = {0, 4096, 0};
+
+extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler*)
+{
+    saveProjection();
+    auto* y = (Vector3fix*)&geometry.position.m[4];
+    if (y->y || y->z)
+    {
+        Vector3fix_Normalize(y, &upright);
+        data_020ef0e8 = 0;
+    }
+}
+
+// The free billboard hook identifies the mode. Its transform runs in the browser.
+extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler*) {}
+
+extern int data_020f2270;
+extern "C" __attribute__((import_module("env"), import_name("host_model")))
+unsigned host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
+    const Nitro3DRenderConfig*, const Vector3fix*, int, int, unsigned*, unsigned);
+
+extern "C" void BeginModel(Nitro3DModel* model, Nitro3DRenderContext* context, int material, int mesh, int bind)
+{
+    auto* out = gDrawing->words + gDrawing->length;
+    gDrawing->length += host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &upright,
+        data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length);
 }

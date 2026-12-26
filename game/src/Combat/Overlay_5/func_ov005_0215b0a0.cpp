@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #define LOW_REGION(j, u) (u)
 #include <globaldefs.h>
 
@@ -17,8 +18,6 @@ extern "C" void* FindItemData_020dedd0(ItemTable_0201099c_10*, int);
 extern "C" Struct_ov005_0215acc0_2* GetEquipMenu_ov017_021a193c(int*);
 extern "C" void func_02045f3c(void*, Struct_ov005_0215b0a0*, int, int, int, int, int, int, int, int);
 extern unsigned char data_ov005_0215cbfc[];
-#define REG_GEOMETRY ((volatile unsigned int*)0x04000444)
-#define REG_END (*(volatile unsigned int*)0x04000504)
 
 // USA: DrawEquipMenuEquippedItemNames_ov005_0215b0a0
 extern "C" ARM void DrawEquipMenuEquippedItemNames_ov005_0215b0a0(Struct_ov005_0215acc0* equipMenuUI) {
@@ -34,26 +33,22 @@ extern "C" ARM void DrawEquipMenuEquippedItemNames_ov005_0215b0a0(Struct_ov005_0
             if (i == equipMenuUI->categoryIndex_3dbc_) color = 0xf0a;
             int y = i * 24;
             if (equipMenuUI->unknown_4284_[i]) y -= 5;
-            REG_GEOMETRY[0] = 0;
-            REG_GEOMETRY[0x2f] = 1;
-            REG_GEOMETRY[11] = 0;
-            REG_GEOMETRY[11] = 0;
-            REG_GEOMETRY[11] = 0xffc01000;
+            Draw::push();
+            Draw::begin(1);
+            Draw::translate(0, 0, 0xffc01000);
             func_02045f3c(messageWindow, &equipMenuUI->equippedNameGlyphCodes_3e84_[i], 160, y + 6, color, 10, 0, 0, 0, 9);
-            REG_GEOMETRY[0x30] = 0;
-            REG_GEOMETRY[1] = 1;
+            Draw::end();
+            Draw::pop(1);
         }
     } else {
         int color = FindItemData_020dedd0(equipMenuUI->pItemTable_df4_, equippedItems[data_ov005_0215cbfc[equipMenuUI->categoryIndex_3dbc_]]) ? 0x7fff : 0x3def;
         if (equipMenuUI->mode_3db8_ == 3) color = 0xf0a;
         if (equipMenuUI->unknown_4284_[equipMenuUI->categoryIndex_3dbc_]) selectedY -= 5;
-        REG_GEOMETRY[0] = 0;
-        REG_GEOMETRY[0x2f] = 1;
-        REG_GEOMETRY[11] = 0;
-        REG_GEOMETRY[11] = 0;
-        REG_GEOMETRY[11] = 0xffc01000;
+        Draw::push();
+        Draw::begin(1);
+        Draw::translate(0, 0, 0xffc01000);
         func_02045f3c(messageWindow, &equipMenuUI->equippedNameGlyphCodes_3e84_[equipMenuUI->categoryIndex_3dbc_], 160, selectedY, color, 10, 0, 0, 0, 9);
-        REG_END = 0;
-        REG_GEOMETRY[1] = 1;
+        Draw::end();
+        Draw::pop(1);
     }
 }

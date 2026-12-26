@@ -3,14 +3,6 @@
 #include "NitroSDK/BGBases.h"
 #include "NitroSDK/VRAM.h"
 #include <globaldefs.h>
-#include <asmhacks.h>
-
-
-
-#define ADDR_MAIN_BG_STANDARD_PALETTE 0x05000000
-#define ADDR_MAIN_OBJ_STANDARD_PALETTE 0x05000200
-#define ADDR_SUB_BG_STANDARD_PALETTE 0x05000400
-#define ADDR_SUB_OBJ_STANDARD_PALETTE 0x05000600
 
 struct ExtPaletteMappingData
 {
@@ -62,228 +54,156 @@ extern "C"
     void func_020ca408(const void* src, void* dst, unsigned len);
 }
 
-void LoadToMainBGStandardPalette(const void* data, unsigned int offset, unsigned int length)
+// CPU copies round up. DMA copies truncate to whole units and leave the
+// transfer in the channel registers. Preserve the SDK's size thresholds.
+static void copy16(const void* data, unsigned int dst, unsigned int length)
 {
     if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, 0x05000000 + offset, length);
+        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, dst, length);
     else
-        Memcpy16Bit_020ca3b8(data, (void*)(0x05000000 + offset), length);
+        Memcpy16Bit_020ca3b8(data, (void*)dst, length);
+}
+
+static void copy32(const void* data, unsigned int dst, unsigned int length)
+{
+    if (data_020f2270 != -1 && length > 48)
+        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, dst, length);
+    else
+        func_020ca408(data, (void*)dst, length);
+}
+
+// Texture and extended palette transfers used the asynchronous API with
+// no callback. The channel reset before each nonempty transfer still matters.
+static void upload(const void* data, unsigned int dst, unsigned int length)
+{
+    int channel = data_020f2270;
+    if (channel == -1)
+        func_020ca408(data, (void*)dst, length);
+    else
+    {
+        if (length) AwaitDMACompletion(channel);
+        DMAMemcpySynchronous(channel, (unsigned int)data, dst, length);
+    }
+}
+
+void LoadToMainBGStandardPalette(const void* data, unsigned int offset, unsigned int length)
+{
+    copy16(data, 0x05000000 + offset, length);
 }
 
 void LoadToSubBGStandardPalette(const void* data, unsigned int offset, unsigned int length)
 {
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, 0x05000400 + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(0x05000400 + offset), length);
+    copy16(data, 0x05000400 + offset, length);
 }
 
 void LoadToMainObjStandardPalette(const void* data, unsigned int offset, unsigned int length)
 {
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, 0x05000200 + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(0x05000200 + offset), length);
+    copy16(data, 0x05000200 + offset, length);
 }
 
 void LoadToSubObjStandardPalette(const void* data, unsigned int offset, unsigned int length)
 {
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, 0x05000600 + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(0x05000600 + offset), length);
+    copy16(data, 0x05000600 + offset, length);
 }
 
 void LoadToMainOAM(const void* data, unsigned int offset, unsigned int length)
 {
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, 0x07000000 + offset, length);
-    else
-        func_020ca408(data, (void*)(0x07000000 + offset), length);
+    copy32(data, 0x07000000 + offset, length);
 }
 
 void LoadToSubOAM(const void* data, unsigned int offset, unsigned int length)
 {
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, 0x07000400 + offset, length);
-    else
-        func_020ca408(data, (void*)(0x07000400 + offset), length);
+    copy32(data, 0x07000400 + offset, length);
 }
 
-// not quite a match
 void LoadToMainObjVRAM(const void* data, unsigned int offset, unsigned int length)
 {
-    int writeAddr = 0x06400000;
-    if (data_020f2270 != -1 && length > 48)
-    {
-        writeAddr += offset;
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, writeAddr, length);
-    }
-    else
-    {
-        writeAddr += offset;
-        func_020ca408(data, (void*)writeAddr, length);
-    }
+    copy32(data, 0x06400000 + offset, length);
 }
 
-// not quite a match
 void LoadToSubObjVRAM(const void* data, unsigned int offset, unsigned int length)
 {
-    int writeAddr = 0x06600000;
-    if (data_020f2270 != -1 && length > 48)
-    {
-        writeAddr += offset;
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, writeAddr, length);
-    }
-    else
-    {
-        writeAddr += offset;
-        func_020ca408(data, (void*)writeAddr, length);
-    }
+    copy32(data, 0x06600000 + offset, length);
 }
 
 void LoadToMainBG0ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG0ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetMainBG0ScreenBase() + offset, length);
 }
 
 void LoadToSubBG0ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG0ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetSubBG0ScreenBase() + offset, length);
 }
 
 void LoadToMainBG1ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG1ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetMainBG1ScreenBase() + offset, length);
 }
 
 void LoadToSubBG1ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG1ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetSubBG1ScreenBase() + offset, length);
 }
 
 void LoadToMainBG2ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG2ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetMainBG2ScreenBase() + offset, length);
 }
 
 void LoadToSubBG2ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG2ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetSubBG2ScreenBase() + offset, length);
 }
 
 void LoadToMainBG3ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG3ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetMainBG3ScreenBase() + offset, length);
 }
 
 void LoadToSubBG3ScreenData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG3ScreenBase();
-    if (data_020f2270 != -1 && length > 28)
-        DMAMemcpySynchronous16Bit(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        Memcpy16Bit_020ca3b8(data, (void*)(base + offset), length);
+    copy16(data, GetSubBG3ScreenBase() + offset, length);
 }
 
 void LoadToMainBG0CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG0CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetMainBG0CharacterBase() + offset, length);
 }
 
 void LoadToSubBG0CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG0CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetSubBG0CharacterBase() + offset, length);
 }
 
 void LoadToMainBG1CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG1CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetMainBG1CharacterBase() + offset, length);
 }
 
 void LoadToSubBG1CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG1CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetSubBG1CharacterBase() + offset, length);
 }
 
 void LoadToMainBG2CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG2CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetMainBG2CharacterBase() + offset, length);
 }
 
 void LoadToSubBG2CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG2CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetSubBG2CharacterBase() + offset, length);
 }
 
 void LoadToMainBG3CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetMainBG3CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetMainBG3CharacterBase() + offset, length);
 }
 
 void LoadToSubBG3CharacterData(const void* data, unsigned int offset, unsigned int length)
 {
-    unsigned int base = GetSubBG3CharacterBase();
-    if (data_020f2270 != -1 && length > 48)
-        DMAMemcpySynchronous(data_020f2270, (unsigned int)data, base + offset, length);
-    else
-        func_020ca408(data, (void*)(base + offset), length);
+    copy32(data, GetSubBG3CharacterBase() + offset, length);
 }
 
 void MemoryMapMainBGExtendedPalette()
@@ -312,10 +232,7 @@ void MemoryMapMainBGExtendedPalette()
 void LoadToMainBGExtendedPalette(const void* data, unsigned int offset, unsigned int length)
 {
     unsigned int dest = data_02111240.mainBGExtPaletteMapAddress_250_ + offset - data_02111240.mainBGExtPaletteInitialOffset_24c_;
-    if (data_020f2270 != -1)
-        DMAMemcpyAsync(data_020f2270, (unsigned int)data, dest, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)dest, length);
+    upload(data, dest, length);
 }
 
 void MemoryUnmapMainBGExtendedPalette()
@@ -347,12 +264,8 @@ void MemoryMapMainObjExtendedPalette()
 
 void LoadToMainObjExtendedPalette(const void* data, unsigned int offset, unsigned int length)
 {
-    int dmaChannel = data_020f2270;
     unsigned int dest = data_02111240.mainObjExtPaletteMapAddress_244_ + offset;
-    if (dmaChannel != -1)
-        DMAMemcpyAsync(dmaChannel, (unsigned int)data, dest, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)dest, length);
+    upload(data, dest, length);
 }
 
 void MemoryUnmapMainObjExtendedPalette()
@@ -372,10 +285,7 @@ void MemoryMapSubBGExtendedPalette()
 
 void LoadToSubBGExtendedPalette(const void* data, unsigned int offset, unsigned int length)
 {
-    if (data_020f2270 != -1)
-        DMAMemcpyAsync(data_020f2270, (unsigned int)data, 0x06898000 + offset, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)(0x06898000 + offset), length);
+    upload(data, 0x06898000 + offset, length);
 }
 
 void MemoryUnmapSubBGExtendedPalette()
@@ -394,10 +304,7 @@ void MemoryMapSubObjExtendedPalette()
 
 void LoadToSubObjExtendedPalette(const void* data, unsigned int offset, unsigned int length)
 {
-    if (data_020f2270 != -1)
-        DMAMemcpyAsync(data_020f2270, (unsigned int)data, 0x068a0000 + offset, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)(0x068a0000 + offset), length);
+    upload(data, 0x068a0000 + offset, length);
 }
 
 void MemoryUnmapSubObjExtendedPalette()
@@ -428,6 +335,25 @@ void MemoryMapTextureImage()
     data_0211125c.textureImageFirstMapRegionSize_278_ = thirdBlockLookup[banks].entry << 12;
 }
 
+extern "C" __attribute__((import_module("env"), import_name("host_texture")))
+void host_texture(const void* src, unsigned dst, unsigned length);
+unsigned RecordWordDMA(int channel, unsigned src, unsigned dst, unsigned length);
+
+// Retain transfer ordering and channel state. Record the source while
+// staging still owns it, without filling a second copy of the texture.
+static void texture(const void* src, unsigned dst, unsigned length, bool split = false)
+{
+    int channel = data_020f2270;
+    if (channel == -1 || (split && length <= 48))
+        length = (length + 3) & ~3;
+    else
+    {
+        if (!split && length) AwaitDMACompletion(channel);
+        length = RecordWordDMA(channel, (unsigned)src, dst, length);
+    }
+    if (length) host_texture(src, dst, length);
+}
+
 void LoadToTextureImage(const void* data, unsigned int offset, unsigned int length)
 {
     unsigned int secondBlockStart = data_0211125c.textureImageSecondMapAddress_274_;
@@ -447,22 +373,12 @@ void LoadToTextureImage(const void* data, unsigned int offset, unsigned int leng
         firstBlockWriteAddr = data_0211125c.textureImageFirstMapAddress_260_ + offset;
         unsigned int firstWriteSize = data_0211125c.textureImageFirstMapRegionSize_278_ - offset;
         
-        if (data_020f2270 != -1 && firstWriteSize > 48)
-            DMAMemcpySynchronous(data_020f2270, (unsigned int)data, firstBlockWriteAddr, firstWriteSize);
-        else
-            func_020ca408(data, (void*)firstBlockWriteAddr, firstWriteSize);
-
-        if (data_020f2270 != -1)
-            DMAMemcpyAsync(data_020f2270, (unsigned int)data + firstWriteSize, secondBlockStart, length - firstWriteSize, NULL, 0);
-        else
-            func_020ca408((const void*)((unsigned int)data + firstWriteSize), (void*)secondBlockStart, length - firstWriteSize);
+        texture(data, firstBlockWriteAddr, firstWriteSize, true);
+        texture((const char*)data + firstWriteSize, secondBlockStart, length - firstWriteSize);
         return;
     }
 
-    if (data_020f2270 != -1)
-        DMAMemcpyAsync(data_020f2270, (unsigned int)data, firstBlockWriteAddr, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)firstBlockWriteAddr, length);
+    texture(data, firstBlockWriteAddr, length);
 }
 
 void MemoryUnmapTextureImage()
@@ -485,12 +401,8 @@ void MemoryMapTexturePalette()
 
 void LoadToTexturePalette(const void* data, unsigned int offset, unsigned int length)
 {
-    int dmaChannel = data_020f2270;
     unsigned int writeAddr = data_0211125c.texturePaletteMapAddress_264_ + offset;
-    if (dmaChannel != -1)
-        DMAMemcpyAsync(dmaChannel, (unsigned int)data, writeAddr, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void MemoryUnmapTexturePalette()
@@ -527,21 +439,14 @@ void MemoryMapClearTexture()
 
 void LoadClearImage(const void* data, unsigned int length)
 {
-    int dmaChannel = data_020f2270;
     unsigned int writeAddr = data_0211125c.clearTextureMapAddress_26c_;
-    if (dmaChannel != -1)
-        DMAMemcpyAsync(dmaChannel, (unsigned int)data, writeAddr, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void LoadClearDepthBuffer(const void* data, unsigned int length)
 {
     unsigned int writeAddr = data_0211125c.clearTextureMapAddress_26c_ + 0x20000;
-    if (data_020f2270 != -1)
-        DMAMemcpyAsync(data_020f2270, (unsigned int)data, writeAddr, length, NULL, 0);
-    else
-        func_020ca408(data, (void*)writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void MemoryUnmapClearTexture()

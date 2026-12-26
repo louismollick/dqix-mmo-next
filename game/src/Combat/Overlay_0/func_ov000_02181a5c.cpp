@@ -1,8 +1,8 @@
 #include <globaldefs.h>
 
-extern "C" void CollectActionSideCombatantIndices_ov000_0218177c(void* battle, int action, int isFromActor, int isSameSide, int outIndices);
+extern "C" int CollectActionSideCombatantIndices_ov000_0218177c(void* battle, void* action, int isFromActor, int isSameSide, int* outIndices);
 
 // USA: func_ov000_02181a5c
-extern "C" ARM void func_ov000_02181a5c(void* arg0, int arg1, int arg2) {
-    CollectActionSideCombatantIndices_ov000_0218177c(arg0, arg1, 1, 1, arg2);
+extern "C" ARM int func_ov000_02181a5c(void* battle, void* action, int* indices) {
+    return CollectActionSideCombatantIndices_ov000_0218177c(battle, action, 1, 1, indices);
 }

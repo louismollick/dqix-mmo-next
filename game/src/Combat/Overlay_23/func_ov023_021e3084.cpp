@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 
 #include "GameState/GameState.h"
@@ -47,8 +48,8 @@ extern "C" ARM void func_ov023_021e3084(void* arg0) {
     }
 
     if (var0->unknown_128_ != NULL) {
-        GXFIFO_MATRIX_PUSH = 0;
+        Draw::push();
         DrawCharacterModel_ov023_021e5628(var0->unknown_128_, &var2);
-        GXFIFO_MATRIX_POP = 1;
+        Draw::pop(1);
     }
 }

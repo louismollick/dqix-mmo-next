@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 
 
@@ -10,6 +11,6 @@ extern "C" ARM void WriteAndLoadViewMatrix_020c57d4(int eyePosition, int upDirec
     void* viewMatrix = outMatrix ? outMatrix : localMatrix;
     Mat4x3_WriteViewMatrix(eyePosition, upDirection, targetPosition, viewMatrix);
     if (!isLoadedAsPositionVector) return;
-    *(volatile int*)0x4000440 = 2;
+    Draw::mode(2);
     func_020c5188((int)viewMatrix);
 }

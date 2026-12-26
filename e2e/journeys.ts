@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Browser } from "playwright-core";
+import { clientEntry } from "../server/src/main.ts";
 import { complete, hasQuickSave, SLOT, summarize } from "../server/src/save.ts";
 import { DQIX_PARTY_SAVES, DQIX_ROM, E2E_BROWSER, launch, Player, Preview } from "./harness.ts";
-import { chat, visit } from "./social.ts";
+import { chat, meet, visit } from "./social.ts";
 
 if (!DQIX_ROM || !DQIX_PARTY_SAVES) throw new Error("Set DQIX_ROM and DQIX_PARTY_SAVES");
 let server: Preview;
@@ -142,13 +144,84 @@ test("save, reconnect and recover an open menu after a server crash", async () =
   expect(p.errors).toEqual([]);
 });
 
+test("a new client build reloads an open tab once and resumes the same Hero", async () => {
+  const p = await Player.open(browser, "new-build");
+  const { page } = p;
+  await p.signIn(server.url, server.account("f0").code);
+  await p.play();
+  const spot = await p.place();
+  const hero = page.url();
+  // Private WebKit pages can lose their local ROM on reload. The account and
+  // selected Hero must survive a new file pick without another sign-in.
+  async function restoreRom() {
+    if (E2E_BROWSER !== "webkit") return;
+    const file = page.locator("input[type=file]");
+    await file.or(page.locator(".game")).first().waitFor({ state: "attached" });
+    if (await file.count()) await file.setInputFiles(DQIX_ROM);
+  }
+  const site = join(server.dir, "next");
+  cpSync(join(import.meta.dirname, "../client/dist"), site, { recursive: true });
+  const index = join(site, "index.html");
+  const html = readFileSync(index, "utf8");
+  const old = clientEntry(html);
+  if (!old) throw Error("Missing built entry");
+  const next = "/assets/index-next.js";
+  cpSync(join(site, old), join(site, next));
+  writeFileSync(index, html.replace(old, next));
+  let loads = 0;
+  page.on("load", () => loads++);
+  await server.crash();
+  await page.getByText("Reconnecting…").waitFor();
+  await server.start(site);
+  expect((await fetch(server.url)).headers.get("cache-control")).toBe("no-cache");
+  await page.locator(`script[src="${next}"]`).waitFor({ state: "attached" });
+  await restoreRom();
+  await p.until("field after update", () => p.inField(), 20);
+  expect(page.url()).toBe(hero);
+  expect((await p.place()) === spot).toBe(true);
+  await p.until(
+    "menu after update",
+    async () => (await p.layout()) === "menu",
+    15,
+    () => p.press("x"),
+  );
+  expect(loads).toBe(1);
+  // A stale cache serves the old entry again on a manual refresh.
+  await page.route(hero, (route) => route.fulfill({ contentType: "text/html", body: html }));
+  await page.reload();
+  await restoreRom();
+  await page.getByText("The game has changed. Refresh the page to continue.").waitFor();
+  expect(loads).toBe(2);
+  expect(p.errors).toEqual([]);
+});
+
+// This runs in the game worker. Inject the bad packet before its next outgoing message.
+function breakPicture() {
+  const original = WebSocket.prototype.send;
+  WebSocket.prototype.send = function () {
+    WebSocket.prototype.send = original;
+    this.dispatchEvent(new MessageEvent("message", { data: new ArrayBuffer(0) }));
+  };
+}
+
+test.skipIf(E2E_BROWSER !== "chromium")("two broken first pictures stop automatic retries", async () => {
+  const p = await Player.open(browser, "unreadable");
+  await p.signIn(server.url, server.account("f0").code);
+  const sockets = gameSockets(p);
+  p.page.on("worker", (worker) => worker.evaluate(breakPicture));
+  await p.page.getByRole("button", { name: "Play", exact: true }).click();
+  await p.page.getByText("Couldn’t read the game picture. Refresh the page to retry.").waitFor();
+  expect(sockets).toHaveLength(2);
+  expect(p.errors).toEqual([]);
+});
+
 function gameSockets(player: Player) {
-  const modes: (string | null)[] = [];
+  const connections: string[] = [];
   player.page.on("websocket", (socket) => {
     const url = new URL(socket.url());
-    if (url.pathname === "/game") modes.push(url.searchParams.get("poses"));
+    if (url.pathname === "/game") connections.push(socket.url());
   });
-  return modes;
+  return connections;
 }
 
 for (const [label, journey] of [
@@ -161,33 +234,52 @@ for (const [label, journey] of [
     // Chromium reports sockets opened inside the dedicated game worker.
     const sockets = journey === chat && E2E_BROWSER === "chromium" ? [a, b].map(gameSockets) : [];
     await journey(server, a, b);
-    for (const modes of sockets) expect(modes).toEqual(["1"]);
+    for (const connections of sockets) expect(connections).toHaveLength(1);
     expect([...a.errors, ...b.errors]).toEqual([]);
   });
 
 test.skipIf(E2E_BROWSER !== "chromium")(
-  "an unreadable compact frame reconnects once in plain mode",
+  "a broken display packet reconnects only the affected player with a full picture",
   async () => {
-    const p = await Player.open(browser, "fallback");
-    const modes = gameSockets(p);
-    await p.signIn(server.url, server.account("t0").code);
-    await p.play();
+    const p = await Player.open(browser, "reconnect");
+    const other = await Player.open(browser, "reconnect-peer", {
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 844, height: 390 },
+    });
+    const connections = gameSockets(p);
+    const peerConnections = gameSockets(other);
+    const { guestCard, hostCard } = await meet(server, p, other);
+    const together = async () => (await guestCard.isVisible()) && (await hostCard.isVisible());
+    await Promise.all(
+      [p, other].map((player) =>
+        player.page.waitForFunction(() =>
+          Object.keys(localStorage).some(
+            (key) => key.startsWith("portrait:") && localStorage.getItem(key)?.startsWith("data:image/jpeg"),
+          ),
+        ),
+      ),
+    );
+    await p.hold(360, "r");
     const worker = p.page.workers().find((w) => w.url().includes("/assets/worker-"));
     if (!worker) throw new Error("Missing game worker");
-    await worker.evaluate(() => {
-      WebSocket.prototype.send = function () {
-        this.dispatchEvent(new MessageEvent("message", { data: new ArrayBuffer(0) }));
-      };
-    });
-    await p.until("plain reconnect", async () => modes.length > 1 && (await p.inField()), 15);
+    await worker.evaluate(breakPicture);
     await p.until(
-      "menu after fallback",
+      "fresh picture",
+      async () => connections.length > 1 && (await p.inField()) && (await together()),
+      20,
+    );
+    await p.until(
+      "menu after reconnect",
       async () => (await p.layout()) === "menu",
       10,
       () => p.press("x"),
     );
-    expect(modes).toEqual(["1", null]);
-    expect(p.errors).toEqual([]);
+    await p.press("b");
+    await p.until("both nameplates after return", together, 15);
+    expect(connections).toHaveLength(2);
+    expect(peerConnections).toHaveLength(1);
+    expect([...p.errors, ...other.errors]).toEqual([]);
   },
 );
 

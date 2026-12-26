@@ -5,21 +5,21 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ClientMessage, DISPLAY_VERSION, FRAME_MS } from "../packages/wire/src/messages.ts";
+import { type ClientMessage, FRAME_MS } from "../packages/wire/src/messages.ts";
 import { Accounts, openDatabase } from "../server/src/accounts.ts";
 import { BUTTONS, loadProgram } from "../server/src/console.ts";
 import { Game } from "../server/src/game.ts";
-import { fieldHero, modelOf } from "../server/src/ghost.ts";
 import { type Socket as Peer, start } from "../server/src/main.ts";
 import { crc32, SLOT, sealed } from "../server/src/save.ts";
 import { Visit } from "../server/src/visit.ts";
-import { probe, TickWindows } from "./load-probe.ts";
+import { Commits, probe } from "./load-probe.ts";
+import { direction, localLook, looks, validate } from "./load-validation.ts";
 
 const [mode, count, duration, ...flags] = Bun.argv.slice(2);
 const players = Number(count),
   size = Number(duration),
   fixed = flags.includes("--ticks"),
-  plain = flags.includes("--plain"),
+  validation = flags.includes("--validate"),
   mixed = flags.includes("--mixed");
 if (
   !["solo", "crowd", "split", "party", "field"].includes(mode ?? "") ||
@@ -30,15 +30,16 @@ if (
   (mode === "party" && players % 4) ||
   !Number.isSafeInteger(size) ||
   size < 1 ||
-  flags.some((f) => f !== "--ticks" && f !== "--mixed" && f !== "--plain") ||
+  flags.some((f) => f !== "--ticks" && f !== "--mixed" && f !== "--validate") ||
   new Set(flags).size !== flags.length
 )
   throw Error(
-    "scripts/bench-load.sh [--local|--large] solo|crowd|split|party|field 1-100 duration [--ticks] [--mixed] [--plain] (even for split, multiples of 4 for party)",
+    "scripts/bench-load.sh [--local|--large] [--disk] solo|crowd|split|party|field 1-100 duration [--ticks] [--mixed] [--validate] (even for split, multiples of 4 for party)",
   );
-// The stream header reserves six bits for the number of remote actors.
-if (players > 64 && mode !== "solo" && mode !== "split")
-  throw Error("One crowd supports at most 63 remote actors per player. Use split or solo above 64.");
+const groupSize = mode === "split" ? players / 2 : players;
+const town = mode === "crowd" || mode === "split";
+if (validation && (!fixed || !town || groupSize < 2))
+  throw Error("--validate requires --ticks and at least two players per town");
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
 if (
   DQIX_PARTY_SAVES !== join(import.meta.dir, "../fixtures") ||
@@ -63,10 +64,11 @@ function send(socket: Socket, message: ClientMessage) {
 // Restore the same starting checkpoint for every copy of a fixture. Each
 // socket still opens a separate game and writes its own input journal.
 const templates = new Map<string, string>();
+const expected = new Map<string, bigint>();
 const users: { token: string; hero: string }[] = [];
 async function seed(index: number) {
-  const town = mode === "split" && index >= players / 2 ? "0" : "t0";
-  const fixture = mode === "party" || mode === "field" ? `f${index % 4}` : town;
+  const townSave = mode === "split" && index >= players / 2 ? "0" : "t0";
+  const fixture = mode === "party" || mode === "field" ? `f${index % 4}` : townSave;
   const save = readFileSync(join(DQIX_PARTY_SAVES, `${fixture}.sav`));
   // Use real gear from three other character records, then a lightly
   // equipped Hero. Change the private buffer only and reseal both slots.
@@ -93,11 +95,17 @@ async function seed(index: number) {
   users.push({ token, hero });
   const first = templates.get(key);
   if (first) {
+    const look = expected.get(first);
+    if (look !== undefined) expected.set(hero, look);
     db.query("INSERT INTO games SELECT ?,version,frame,checkpoint,held FROM games WHERE hero=?").run(
       hero,
       first,
     );
     db.query("INSERT INTO snapshots SELECT ?,state FROM snapshots WHERE hero=?").run(hero, first);
+    db.query("INSERT INTO snapshot_parts SELECT ?,part,data FROM snapshot_parts WHERE hero=?").run(
+      hero,
+      first,
+    );
     db.query("INSERT INTO profiles SELECT ?,name,level,vocation,updated FROM profiles WHERE hero=?").run(
       hero,
       first,
@@ -111,6 +119,11 @@ async function seed(index: number) {
     game.advance({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
   if (!game.console.game.party_ready(0)) throw Error("No field control");
   game.checkpoint();
+  if (town) {
+    const look = localLook(game);
+    if (look === undefined) throw Error("No local Hero in town fixture");
+    expected.set(hero, look);
+  }
   if (mode !== "party") templates.set(key, hero);
   return game;
 }
@@ -174,7 +187,21 @@ try {
   await prepare();
   Bun.gc(true);
   server = start(program, accounts, { port: 0, site: dir, seats: Math.max(4, players) });
-  const { host, origin, port } = server.url;
+  if (validation) {
+    await validate({ url: server.url, program, users, groupSize, mixed, size, frames, expected });
+  } else await measure(server.url);
+} finally {
+  for (const socket of sockets) socket.destroy();
+  await server?.stop();
+  db.close();
+  rmSync(dir, { recursive: true });
+}
+
+function frames() {
+  return users.map((u) => frame.get(u.hero)?.frame ?? 0);
+}
+
+async function measure({ host, origin, port }: URL) {
   // Early connections can exceed the server's 15 s idle limit while later
   // Heroes restore. Keep them alive over their real sockets during setup.
   let heartbeat = performance.now();
@@ -190,7 +217,7 @@ try {
     socket.setNoDelay(true);
     socket.write(
       [
-        `GET /game?display=${DISPLAY_VERSION}&poses=${plain ? "0" : "1&local=1"}&hero=${hero} HTTP/1.1`,
+        `GET /game?hero=${hero} HTTP/1.1`,
         `Host: ${host}`,
         `Origin: ${origin}`,
         `Cookie: session=${token}`,
@@ -221,7 +248,7 @@ try {
     if (mode !== "solo") send(socket, { type: "online" });
     keepAlive();
   }
-  const frames = () => users.map((u) => frame.get(u.hero)?.frame ?? 0);
+
   const baseline = frames();
   let seats: { peer: Peer; socket: Socket; held: number; number: number }[] = [];
   let tick = 0;
@@ -240,7 +267,7 @@ try {
   const drainAll = () => Promise.all(seats.map(({ socket, peer }) => drain(socket, peer)));
   function move(phase: number) {
     seats.forEach((seat, i) => {
-      const buttons = (phase + i * 7) % 48 < 24 ? BUTTONS.right : BUTTONS.left;
+      const buttons = direction(phase, i);
       if (seat.held === buttons) return;
       seat.held = buttons;
       const input = { type: "input", number: ++seat.number, buttons } as const;
@@ -269,7 +296,8 @@ try {
       tick++;
       const end = performance.now();
       if (begin) {
-        windows.committed(end - begin, seats);
+        commits.closeWindows(end - begin);
+        probe.timings.finishTick();
         work.push(end - start);
         gaps.push(end - previousEnd);
         if (probe.checkpoints !== before) checkpointWork.push(end - start);
@@ -294,39 +322,17 @@ try {
   const startFrames = frames();
   if (startFrames.some((f, i) => f - (baseline[i] ?? 0) !== warmup))
     throw Error(`Unequal warmup, ${probe.backpressure} pictures skipped for backpressure`);
-  if (mode === "split") {
-    const maps = new Map<number, number>();
-    for (const { peer } of seats) {
-      const game = peer.data.game;
-      const place = game && fieldHero(game.console)?.place;
-      if (!place) throw Error("Split needs two encounter-free maps with visible Heroes");
-      maps.set(place, (maps.get(place) ?? 0) + 1);
-    }
-    if (maps.size !== 2 || [...maps.values()].some((n) => n !== players / 2))
-      throw Error("Expected two equal crowds on different maps");
-  }
-  // Verify the visible meshes/materials, not just distinct bytes in a save.
-  // Keep the content and its hashes private. A battle may hide field models.
-  const groupSize = mode === "split" ? players / 2 : players;
-  const appearances: number[] = [];
-  for (let offset = 0; offset < players; offset += groupSize) {
-    const looks = new Set<bigint>();
-    for (const { peer } of seats.slice(offset, offset + Math.min(groupSize, 5))) {
-      const c = peer.data.game?.console;
-      if (!c) throw Error("Missing console");
-      const source = fieldHero(c);
-      const model = source && modelOf(source.words, c);
-      if (model) looks.add(Bun.hash(Buffer.concat([...model.lists.values(), ...model.textures.values()])));
-    }
-    if (mixed && (mode === "crowd" || mode === "split") && looks.size !== Math.min(groupSize, 5))
-      throw Error("Missing expected town appearances");
-    appearances.push(looks.size);
-  }
+  const games = seats.map(({ peer }) => {
+    if (!peer.data.game) throw Error("Missing console");
+    return peer.data.game;
+  });
+  const appearances = looks(games, groupSize, mixed, expected);
   await drainAll();
   const startBytes = sockets.map((s) => s.bytesRead);
   let bytes = startBytes;
   const rates: number[] = [];
-  const windows = new TickWindows(startFrames);
+  const commits = new Commits(games);
+  probe.committed = (games, now) => commits.record(now - begin, games);
   let peak = process.memoryUsage.rss();
   const initialInputs = seats.map(({ peer }) => peer.data.controls.number);
   probe.reset();
@@ -363,27 +369,45 @@ try {
     throw Error(`Incomplete fixed run, ${probe.backpressure} pictures skipped for backpressure`);
   if (!probe.pictures || played.some((n) => !n) || delivered.some((n) => n <= 0))
     throw Error("No delivered game frames");
-  if (fixed && probe.checkpoints < Math.floor(size / 3600) * players)
-    throw Error("Missing periodic checkpoints");
-  if (probe.projections !== (plain ? probe.ghosts : 0)) throw Error("Unexpected server projection count");
+  if (fixed)
+    probe.checkSaves(
+      users.map((u) => u.hero),
+      size,
+      town || mode === "solo",
+    );
   if (mode === "solo" && probe.ghosts) throw Error("Unexpected remote actors in solo");
-  if (fixed && (mode === "crowd" || mode === "split")) {
-    const expected = (mode === "split" ? players / 2 : players) - 1;
+  if (fixed && town) {
+    const expected = groupSize - 1;
     if (probe.minGhosts !== expected || probe.maxGhosts !== expected)
       throw Error(
         `Expected ${expected} remote actors per picture, saw ${probe.minGhosts} to ${probe.maxGhosts}`,
       );
+  }
+  const commitGapMs = [...commits.players].map(([hero, player]) => {
+    if (frame.get(hero)?.frame !== player.frame) throw Error("Missing commit instrumentation");
+    return player.gaps.length ? quantiles(player.gaps) : null;
+  });
+  const elapsedMsPerActiveTick = Object.fromEntries(
+    [...probe.timings.samples].map(([phase, { calls, ticks }]) => [
+      phase,
+      { calls, ticks: ticks.length, total: round(ticks.reduce((sum, n) => sum + n, 0)), ...quantiles(ticks) },
+    ]),
+  );
+  for (const phase of ["drawing", "visibility", "encode", "send"] as const) {
+    if (probe.timings.samples.get(phase)?.calls !== probe.pictures) throw Error(`Incomplete ${phase} timing`);
   }
   const ratesAtFullSpeed = played.map((n, i) => ((delivered[i] ?? 0) * 1000) / (FRAME_MS * n * 1024));
   console.log(
     JSON.stringify({
       mode,
       local: process.env.DQIX_LOAD_LOCAL === "1",
+      storage: process.env.DQIX_LOAD_STORAGE ?? "host",
       memoryLimitMiB: Number(process.env.DQIX_LOAD_MIB) || null,
       players,
       mixed,
-      plain,
-      serverProjections: probe.projections,
+      quickSaves: probe.quickSaves,
+      commitGapMs,
+      elapsedMsPerActiveTick,
       warmupLooks: appearances[0],
       appearances,
       clock: fixed ? "ticks" : "wall",
@@ -398,11 +422,9 @@ try {
       minGhosts: probe.minGhosts,
       maxGhosts: probe.maxGhosts,
       ghostsPerPicture: round(probe.ghosts / probe.pictures),
-      animated: probe.animated,
-      ordinary: probe.ghosts - probe.animated,
       minHz: round(Math.min(...played) / elapsed),
-      windowsHz: windows.rates.length ? quantiles(windows.rates) : null,
-      slowestWindow: windows.rates.length ? Math.min(...windows.rates) : null,
+      windowsHz: commits.rates.length ? quantiles(commits.rates) : null,
+      slowestWindow: commits.rates.length ? Math.min(...commits.rates) : null,
       workMs: quantiles(work),
       gapMs: quantiles(gaps),
       checkpoints: probe.checkpoints,
@@ -422,9 +444,4 @@ try {
       meanKiB: round(ratesAtFullSpeed.reduce((sum, rate) => sum + rate, 0) / players),
     }),
   );
-} finally {
-  for (const socket of sockets) socket.destroy();
-  await server?.stop();
-  db.close();
-  rmSync(dir, { recursive: true });
 }

@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 #include "NitroSDK/Cache.h"
 
 

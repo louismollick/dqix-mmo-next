@@ -5,7 +5,8 @@
 static inline void track(const void* src, void* dst, unsigned int size)
 {
     unsigned int address = (unsigned int)dst;
-    if (size && ((address >= 0x02000000 && address < 0x02400000) ||
+    // Include scratch allocations below main RAM, but never the host stacks.
+    if (size && ((address >= 0x01000000 && address < 0x02400000) ||
                  (address >= 0x05000000 && address < 0x07000000)))
         host_copy(src, dst, size);
 }
@@ -26,7 +27,9 @@ static inline void fill16(unsigned short value, void* dst, unsigned int size)
 static inline void fill32(unsigned int value, void* dst, unsigned int size)
 {
     if ((int)size <= 0) return;
-    track(nullptr, dst, (size + 3) & ~3);
+    if (!value && (unsigned int)dst >= 0x05000000 && (unsigned int)dst < 0x07000000)
+        host_map_row(nullptr, dst, (size + 3) & ~3, 0);
+    else track(nullptr, dst, (size + 3) & ~3);
     if (value == 0) { __builtin_memset(dst, 0, (size + 3) & ~3); return; }
     unsigned int* p = (unsigned int*)dst;
     for (size = (size + 3) / 4; size != 0; size--) *p++ = value;
@@ -42,6 +45,17 @@ static inline void trackForward(const void* src, void* dst, unsigned int size, u
     unsigned int step = distance >= size ? size : distance % width ? width : distance;
     for (unsigned int i = 0; i < size; i += step)
         track((const char*)src + i, (char*)dst + i, size - i < step ? size - i : step);
+}
+
+// The game's C library copies forwards even when the buffers overlap.
+// Track these here as well as the SDK copies so staging keeps the same source.
+extern "C" void* memcpy(void* dst, const void* src, unsigned int size)
+{
+    trackForward(src, dst, size, 1);
+    const char* from = (const char*)src;
+    char* to = (char*)dst;
+    for (unsigned int i = 0; i < size; i++) to[i] = from[i];
+    return dst;
 }
 
 static inline void copy32(const void* src, void* dst, unsigned int size)
@@ -88,14 +102,6 @@ extern "C" void VectorizedInvertedMemcpy(const void* src, void* dst, unsigned in
 }
 extern "C" void FillMemory_02001b2c(void* dst, int value, unsigned int size) { track(nullptr, dst, size); __builtin_memset(dst, value, size); }
 
-// Writes to one register: always the 3D chip's shared port.
-extern "C" void func_020ca430(const void* words, void*, unsigned int length)
-{
-    for (unsigned int i = 0; i < length / 4; i++) WriteGeometry(0, ((const unsigned int*)words)[i], 0x04000400);
-}
-extern "C" void func_020c6914(const void* matrix, void* port) { func_020ca430(matrix, port, 12 * 4); }
-extern "C" void func_020c6938(const void* matrix, void* port) { func_020ca430(matrix, port, 16 * 4); }
-
 extern "C" unsigned int func_020ca7e0(unsigned int value, volatile unsigned int* where)
 {
     unsigned int old = *where;
@@ -119,30 +125,6 @@ extern "C" void func_020c89d4(void) {}
 extern "C" void func_020c8a18(unsigned int, unsigned int) {}
 extern "C" void func_020c8a2c(unsigned int) {}
 extern "C" void func_020c8a34(unsigned int) {}
-
-/** DMA happens at once, and the channel is free again when it returns. */
-extern "C" void RunDMA(int channel, unsigned int src, unsigned int dst, unsigned int control)
-{
-    volatile unsigned int* registers = (volatile unsigned int*)(0x040000b0 + 12 * channel);
-    registers[0] = src;
-    registers[1] = dst;
-    registers[2] = control & ~(1u << 31);
-    unsigned int timing = (control >> 27) & 7;
-    // on HBlank, the display or the 3D command port: only a picture would see it
-    if (!(control & (1u << 31)) || timing == 2 || timing == 3 || timing == 4 || timing == 7) return;
-    unsigned int count = control & 0x1fffff;
-    int dstStep = (control >> 21) & 3, srcStep = (control >> 23) & 3;
-    int width = control & (1u << 26) ? 4 : 2;
-    if ((dst >> 24) == 4) return;
-    if (dstStep == 0 || dstStep == 3)
-    {
-        if (srcStep == 0) copy32((const void*)src, (void*)dst, width == 4 ? count * 4 : 0);
-        if (srcStep == 0 && width == 2) Memcpy16Bit_020ca3b8((const void*)src, (void*)dst, count * 2);
-        if (srcStep == 2 && width == 4) fill32(*(unsigned int*)src, (void*)dst, count * 4);
-        if (srcStep == 2 && width == 2) fill16(*(unsigned short*)src, (void*)dst, count * 2);
-    }
-    if ((control & (1u << 30)) != 0) OnDMAOrTimerCompletion(channel);
-}
 
 // The BIOS's memory calls.
 extern "C" void CpuSet(const void* src, void* dst, unsigned int control)

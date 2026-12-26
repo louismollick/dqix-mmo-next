@@ -14,12 +14,19 @@ function draw(canvas: HTMLCanvasElement, source: OffscreenCanvas, map: MapImage)
   ctx.clearRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(source, 0, 0, size, size);
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, Math.max(3, size / 48), 0, Math.PI * 2);
-  ctx.fillStyle = "#fff";
-  ctx.fill();
-  ctx.lineWidth = Math.max(1, size / 160);
-  ctx.stroke();
+  const dot = (x: number, y: number, color: string) => {
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(3, size / 48), 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, size / 160);
+    ctx.stroke();
+  };
+  const scale = size / DIAMETER;
+  for (const { x, y } of map.others) {
+    if (Math.hypot(x, y) < DIAMETER / 2) dot(size / 2 + x * scale, size / 2 + y * scale, "#7d7");
+  }
+  dot(size / 2, size / 2, "#fff");
 }
 
 type Props = { map: MapImage | null; windows: readonly Rect[]; talking: boolean };
@@ -65,18 +72,20 @@ export function Minimap({ map, windows, talking }: Props) {
     return () => observer.disconnect();
   }, [map, windows, talking, on, source]);
 
+  // A warp can remount the map behind an open menu. Keep both canvases hidden
+  // until the first ResizeObserver callback checks for overlapping windows.
   if (!map) return null;
   return (
     <>
       <canvas
         ref={disc}
         aria-label="Minimap"
-        className="minimap pointer-events-none absolute right-2 top-2 size-(--map-size) rounded-full bg-black/35 transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
+        className="minimap off pointer-events-none absolute right-2 top-2 size-(--map-size) rounded-full bg-black/35 transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
       />
       <canvas
         ref={plate}
         aria-label="Location"
-        className="place pointer-events-none absolute right-2 top-[calc(var(--map-size)+14px)] h-4 max-w-(--map-size) object-contain object-right [image-rendering:pixelated] transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
+        className="place off pointer-events-none absolute right-2 top-[calc(var(--map-size)+14px)] h-4 max-w-(--map-size) object-contain object-right [image-rendering:pixelated] transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
       />
     </>
   );

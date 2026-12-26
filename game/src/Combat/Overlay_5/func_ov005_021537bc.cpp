@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #define R(j,u) (u)
 #include <globaldefs.h>
 #include "NitroSDK/Graphics.h"
@@ -38,14 +39,12 @@ extern "C" ARM void DrawSelectionFrame_ov005_021537bc(void* frame, int cornerKin
         int cornerY = cornerPositions[i][1];
         switch (cornerKind) {
         case 0: {
-            GXFIFO_MATRIX_PUSH = 0;
+            Draw::push();
             int depth = selectionFrame->depth_38_;
-            GXFIFO_MATRIX_TRANSLATE = cornerX;
-            GXFIFO_MATRIX_TRANSLATE = cornerY;
-            GXFIFO_MATRIX_TRANSLATE = depth;
+            Draw::translate(cornerX, cornerY, depth);
             *(unsigned short*)(selectionFrame->pCorners_0_ + i * 0x88 + 0x80) = tint;
             ((SPRSprite*)(selectionFrame->pCorners_0_ + i * 0x88))->DrawTextureScaleTranslate(0, 1);
-            GXFIFO_MATRIX_POP = 1;
+            Draw::pop(1);
             break;
         }
         case 1:

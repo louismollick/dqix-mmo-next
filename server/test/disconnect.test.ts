@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Reader } from "@dqix/wire/bytes";
-import { DISPLAY_VERSION } from "@dqix/wire/messages";
 import type { SocialAction, SocialEvent } from "@dqix/wire/social";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { BUTTONS, loadProgram } from "../src/console.ts";
@@ -12,7 +11,7 @@ import { start } from "../src/main.ts";
 import { crc32, resumeSlot } from "../src/save.ts";
 import { hostOf, Visit } from "../src/visit.ts";
 import { readVitals } from "../src/vitals.ts";
-import { approachBoss, atGrotto, bossReady } from "./grotto.ts";
+import { approachBoss, atGrotto, bossReady, skillListOpen } from "./grotto.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
 const withParty = test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES);
@@ -44,12 +43,9 @@ function world(disk = false) {
     return server.url;
   }
   function connect({ hero, code }: Awaited<ReturnType<typeof ready>>, { origin } = local()) {
-    const socket = new WebSocket(
-      `${origin.replace("http", "ws")}/game?hero=${hero}&display=${DISPLAY_VERSION}`,
-      {
-        headers: { origin, cookie: `session=${accounts.signIn(code)}` },
-      },
-    );
+    const socket = new WebSocket(`${origin.replace("http", "ws")}/game?hero=${hero}`, {
+      headers: { origin, cookie: `session=${accounts.signIn(code)}` },
+    });
     socket.binaryType = "arraybuffer";
     const send = (message: SocialAction) => socket.send(JSON.stringify(message));
     const closed = new Promise<number>((resolve) => {
@@ -562,7 +558,7 @@ for (const timing of ["after a winning command", "at skill allocation", "after l
           const buttons = i % 20 < 4 ? a : 0;
           group.advance([
             { buttons: host.game.console.game.party_field_ready() ? 0 : buttons },
-            { buttons: i < (allocation ? 820 : 420) ? buttons : 0 },
+            { buttons: (allocation ? !skillListOpen(guest.game.console) : i < 420) ? buttons : 0 },
           ]);
         }
         expect(host.game.console.game.party_field_ready()).toBe(1);
@@ -573,6 +569,7 @@ for (const timing of ["after a winning command", "at skill allocation", "after l
         expect(group.canSuspend([1])).toBe(true);
         let expected = { ...before, level: before.level + 1, points: before.points + 2 };
         if (allocation) {
+          expect(skillListOpen(guest.game.console)).toBe(true);
           const adjust = (key: number) => {
             for (let i = 0; i < 24; i++) group.advance([{ buttons: 0 }, { buttons: i < 3 ? key : 0 }]);
           };

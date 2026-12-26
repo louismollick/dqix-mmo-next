@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 
@@ -18,8 +19,8 @@ extern "C" ARM void func_ov003_021600b8(Struct_ov003_021600b8* arg0) {
     GameObject* var2 = GetPartyMemberBaseByIndex_0200ff1c(var0, var1);
     if (var2 == 0) return;
     *(Vector3i*)((int*)((char*)arg0->unknown_320_ + 0x44)) = *(Vector3i const*)(&var2->obj3D_.position_.x);
-    *(int*)0x4000444 = 0;
+    Draw::push();
     DrawGameObject_02032fdc(arg0->unknown_320_, 0, 0);
-    *(int*)0x4000448 = 1;
+    Draw::pop(1);
 }
 

@@ -31,17 +31,18 @@ function field(facing = identity): Update {
     frame: 1,
     input: 0,
     drawing: Uint32Array.of(17, ...body, 21),
-    lists: new Map(),
+    models: new Map(),
     scene: { place: 1, map: "", overlays: [], hero: [1, 1 + body.length] },
     ghosts: [],
     guests: [],
+    textures: [],
     memory: [],
     sound: [],
     movie: null,
   };
 }
 
-test("turns body, gear and camera-space bones at the feet while the server catches up", () => {
+test("turns body and gear at the feet before computing the bones while the server catches up", () => {
   const turn = new FieldTurn();
   const idle = field();
   const original = idle.drawing.slice();
@@ -55,7 +56,7 @@ test("turns body, gear and camera-space bones at the feet while the server catch
   expect([...words.subarray(60, 69)]).toEqual(right);
   expect([...words.subarray(86, 95)]).toEqual(right);
   expect([...words.subarray(69, 72)]).toEqual([2000, 100, -500]);
-  expect([...words.subarray(-4)]).toEqual([2000, 100, -1500, 21]);
+  expect([...words.subarray(-4)]).toEqual([3000, 100, -500, 21]);
   expect(preview.drawing.subarray(0, 60)).toEqual(original.subarray(0, 60));
   expect(idle.drawing).toEqual(original);
   expect(turn.show({ ...field(right), frame: 7, input: 2 }, 220)).toBeUndefined();

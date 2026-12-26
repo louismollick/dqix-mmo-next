@@ -59,7 +59,7 @@ test("dense tiles use verified clipped recipes within the original stamp limit",
   }
 });
 
-test("a stale source cannot split a known texture or admit an unknown one", () => {
+test("even a known texture needs its own verified source", () => {
   const bytes = new Uint8Array(576);
   const rom = emptyRom(bytes);
   for (const id of [0, 1]) {
@@ -75,12 +75,29 @@ test("a stale source cannot split a known texture or admit an unknown one", () =
   const words = new Uint32Array(texture.buffer);
   const origin = { start: 0, end: 32, archive: 0, offset: 512 };
   const writer = new Writer();
-  writer.number(7);
+  expect(() => index.upload(new Writer(), words, 0, [])).toThrow(UnclassifiedArt);
+  expect(() => index.upload(new Writer(), words, 0, [origin])).toThrow(UnclassifiedArt);
+  origin.offset = 544;
   index.upload(writer, words, 0, [origin]);
   const reader = new Reader(writer.bytes);
-  expect(reader.number()).toBe(7);
   expect(new ArtReader(rom).read(reader, 32)).toEqual(texture);
   expect(reader.isDone).toBe(true);
   texture[12] = 255;
   expect(() => index.upload(new Writer(), words, 0, [origin])).toThrow(UnclassifiedArt);
+});
+
+test("a MODEL can recolour a vertex without changing the next binding or the ROM", () => {
+  const bytes = new Uint8Array(532);
+  const rom = emptyRom(bytes);
+  rom.paths.set("data/model", 0);
+  rom.files.push({ id: 0, start: 512, end: bytes.length });
+  const words = new Uint32Array(bytes.buffer, 512);
+  words.set([0x30444d42, 0x41242040, 1, 0x7fff, 123]);
+  const art = new ArtReader(rom);
+  const ref = { file: 0, member: 0, part: 0, offset: 4, length: 16 };
+  const bind = (...changes: number[]) => new Uint32Array(art.model({ ...ref, changes }).buffer);
+  expect(bind(2, 0x1234)).toEqual(Uint32Array.of(0x41242040, 1, 0x1234, 123));
+  expect(bind()[2]).toBe(0x7fff);
+  expect(words[3]).toBe(0x7fff);
+  expect(() => bind(4, 1)).toThrow("Invalid model patch");
 });

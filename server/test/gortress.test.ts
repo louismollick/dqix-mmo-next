@@ -57,6 +57,9 @@ journey(
     hold(24, left | down);
     hold(20, down);
     confirmUntil("tower switch", () => progress() === 118 && ready());
+    // An autosave can land between the guard and the switch. Allow the
+    // next one-minute interval to export the switch as well.
+    hold(3600);
   },
   (before, after) => victory(before, after, tower.monster),
 );

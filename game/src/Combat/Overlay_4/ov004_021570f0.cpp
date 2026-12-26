@@ -365,6 +365,7 @@ extern "C" void QueuePartyMemberStatusPacket_ov017_021c9e00(int, int, int, int);
 extern "C" void QueuePartyMemberModelLoad_ov017_0218f5a4(GameResources*, int, int, int, int);
 extern "C" void QueueMenuScriptEntry_ov011_021848a0(void*, int);
 
+extern "C" int GetItemDataId_020de56c(void* itemData);
 extern "C" struct ItemData_0201099c_9* FindItemData_020dedd0(struct ItemTable_0201099c_10*, int);
 extern "C" void* InitItemTable_020de824(void*);
 extern "C" void ResetItemContext_0207cbe8(char*);
@@ -1227,8 +1228,6 @@ struct Struct_ov004_02158dcc_3 {
 struct Struct_ov004_02158dcc_4 {
     char unknown_0_[8];
     unsigned int category_8_0_ : 4;
-    char unknown_9_[0xc];
-    short itemId_16_;
 };
 
 struct Struct_ov004_02158dcc_5 {
@@ -1262,7 +1261,7 @@ extern "C" ARM int SelectDQVCItem_ov004_02158dcc(void* menu) {
     if (!entry) return 0;
     Struct_ov004_02158dcc_4* item = ((Struct_ov004_02158dcc_4*)FindItemData_020dedd0(((struct ItemTable_0201099c_10*)FindMenuItemTable_ov004_02156fd4(menu, 5)), entry->itemId_0_));
     if (!item) return 0;
-    int itemNoun = ((int)FindNounInTable_020e5294(((Struct_ov004_02158dcc_2*)data_ov004_021707e0)->itemNames_8c_, item->itemId_16_));
+    int itemNoun = ((int)FindNounInTable_020e5294(((Struct_ov004_02158dcc_2*)data_ov004_021707e0)->itemNames_8c_, GetItemDataId_020de56c(item)));
     ((Struct_ov004_02158dcc_6*)GetMessageWindow_020421a0())->pItemNoun_18_ = itemNoun;
     if (entry->remainingStock_4_0_ == 0) return 0;
 
@@ -3296,6 +3295,7 @@ extern "C" int LoadNounTableInPlace_020e56fc(void* nounTable, int fileData, int 
 // USA: PrepareDQVCScreen_ov004_0215bf94
 extern "C" ARM int PrepareDQVCScreen_ov004_0215bf94() {
     unsigned short* screenEntry = (unsigned short*)GetSubBG0ScreenBase();
+    host_map_row(nullptr, screenEntry, 0x1000, 0);
     int i;
     for (i = 0; i < 0x800; i++) {
         *screenEntry++ = 0;

@@ -1,18 +1,7 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "NitroSDK/Graphics3D/RenderConfig.h"
 #include "Graphics/Vector.h"
-
-
-
-
-
-
-
-#define REG_BOX_0203f53c (*(volatile unsigned int*)0x040005c0)
-#define REG_MATRIX_MODE_0203f53c (*(volatile int*)0x04000444)
-#define REG_TRANSLATE_0203f53c (*(volatile int*)0x04000470)
-#define REG_SCALE_0203f53c (*(volatile int*)0x0400046c)
-#define REG_MATRIX_POP_0203f53c (*(volatile int*)0x04000448)
 
 struct NPCSpriteCache_02040468;
 struct Struct_0203f2b0_2 {
@@ -30,7 +19,7 @@ struct Struct_0203f53c_3 {
     unsigned int* pFrameTextureIndices_10_;
 };
 struct Struct_0203f53c_4 {
-    unsigned int unknown_0_, unknown_4_;
+    unsigned short x, y, logWidth, logHeight;
     int size_8_;
     const unsigned char* data_c_;
 };
@@ -44,7 +33,9 @@ struct Struct_0203f53c {
     unsigned char unknown_10_[0xc];
     Vector3i scale_1c_;
     short slotIndex_28_;
-    unsigned char unknown_2a_[0x44 - 0x2a];
+    unsigned short tint;
+    short alpha, polygon;
+    unsigned char unknown_30_[0x44 - 0x30];
     unsigned int displayedAnimationIndex_44_, displayedFrameIndex_48_;
     int textureVRAMOffset_4c_;
     unsigned int flags_50_;
@@ -64,8 +55,9 @@ extern "C" void func_020c51c0(int);
 extern "C" void func_020ca528(const void*, void*);
 extern "C" void func_02031278(void*);
 extern "C" void func_02031234(int);
-extern "C" void func_0203f98c(Struct_0203f53c*, Struct_0203f53c_4*, int, unsigned int,
-    unsigned short, unsigned short, unsigned short);
+extern "C" void DrawNPCPiece(unsigned texture, unsigned palette, unsigned polygon, unsigned style,
+    unsigned position, unsigned dimensions, unsigned bounds);
+extern unsigned short gSpriteTextureSizes_020e79d8[];
 extern Matrix3x3 gNPCSpriteRotationMatrix_020e79e8;
 extern Vector3i gNPCSpriteScale_020e79c0;
 extern Struct_020e79cc gInitialNPCSpriteBoxTestParameters_020e79cc;
@@ -102,13 +94,11 @@ extern "C" ARM int DrawNPCSprite_0203f53c(Struct_0203f53c* sprite, void* camera,
     Struct_020e79cc boxTest = gInitialNPCSpriteBoxTestParameters_020e79cc;
     boxTest.parameters_0_.unknown_2_ = -spriteHeight;
     boxTest.parameters_0_.unknown_8_ = spriteHeight;
-    REG_BOX_0203f53c = boxTest.registerWords_0_[0];
-    REG_BOX_0203f53c = boxTest.registerWords_0_[1];
-    REG_BOX_0203f53c = boxTest.registerWords_0_[2];
+    Draw::testBox(boxTest.registerWords_0_[0], boxTest.registerWords_0_[1], boxTest.registerWords_0_[2]);
     int boxTestResult;
     while (func_020c56b0(&boxTestResult) != 0) {}
     if (!boxTestResult) return 0;
-    REG_MATRIX_MODE_0203f53c = 0;
+    Draw::push();
     if (sprite->flags_50_ & 8) {
         int rollAngle = 0x6488 - sprite->viewAngle_54_;
         if (rollAngle >= 0x6488) rollAngle -= 0x6488;
@@ -126,31 +116,19 @@ extern "C" ARM int DrawNPCSprite_0203f53c(Struct_0203f53c* sprite, void* camera,
         Mat3x3_WriteRotationX(&pitchRotation, pitchSin, pitchCos);
         Mat3x3_Multiply(&pitchRotation, inverseViewRotation, &pitchedViewRotation);
         int pitchedPivotOffset = inline_0203f53c(texture->height_2_ * (scaleFactor == 0x1000 ? 0x800 : 0xc00), scaleX);
-        REG_TRANSLATE_0203f53c = 0;
-        REG_TRANSLATE_0203f53c = -pitchedPivotOffset;
-        REG_TRANSLATE_0203f53c = 0;
+        Draw::translate(0, -pitchedPivotOffset, 0);
         func_020c51c0((int)&pitchedViewRotation);
         func_02031278((void*)rollAngle);
-        REG_TRANSLATE_0203f53c = 0;
-        REG_TRANSLATE_0203f53c = pitchedPivotOffset;
-        REG_TRANSLATE_0203f53c = 0;
+        Draw::translate(0, pitchedPivotOffset, 0);
     } else {
         int pivotOffset = inline_0203f53c(texture->height_2_ * (scaleFactor == 0x1000 ? 0x800 : 0xc00), scaleX);
-        REG_TRANSLATE_0203f53c = 0;
-        REG_TRANSLATE_0203f53c = -pivotOffset;
-        REG_TRANSLATE_0203f53c = 0;
+        Draw::translate(0, -pivotOffset, 0);
         if (!(sprite->flags_50_ & 0x10)) func_020c51c0((int)inverseViewRotation);
         else func_02031234(GetCameraYaw_0202e7f0(camera));
-        REG_TRANSLATE_0203f53c = 0;
-        REG_TRANSLATE_0203f53c = pivotOffset;
-        REG_TRANSLATE_0203f53c = 0;
+        Draw::translate(0, pivotOffset, 0);
     }
-    REG_TRANSLATE_0203f53c = ((-texture->width_0_) * scaleX) >> 1;
-    REG_TRANSLATE_0203f53c = 0;
-    REG_TRANSLATE_0203f53c = 0;
-    REG_SCALE_0203f53c = scaleX;
-    REG_SCALE_0203f53c = -scaleY;
-    REG_SCALE_0203f53c = scaleZ;
+    Draw::translate(((-texture->width_0_) * scaleX) >> 1, 0, 0);
+    Draw::scale(scaleX, -scaleY, scaleZ);
     int i = 0;
     int pieceTextureOffset = sprite->textureVRAMOffset_4c_;
     Struct_0203f53c_4* piece = texture->pPieces_8_;
@@ -162,12 +140,19 @@ extern "C" ARM int DrawNPCSprite_0203f53c(Struct_0203f53c* sprite, void* camera,
             offset = (piece->data_c_[0] | piece->data_c_[1] << 8) << 3;
             if (slot->spriteData_10_.textureFormat_4_ == 2) palette >>= 1;
         }
-        func_0203f98c(sprite, piece, offset, palette,
-            slot->spriteData_10_.textureFormat_4_, texture->width_0_, texture->height_2_);
+        const unsigned format = slot->spriteData_10_.textureFormat_4_;
+        const unsigned image = ((unsigned)offset >> 3) | (format << 26) | 0x60000000 |
+            (piece->logWidth << 20) | (piece->logHeight << 23);
+        const unsigned polygon = 0x80c0 | (sprite->polygon << 24) | (sprite->alpha << 16);
+        const unsigned dimensions = gSpriteTextureSizes_020e79d8[piece->logWidth] |
+            (gSpriteTextureSizes_020e79d8[piece->logHeight] << 16);
+        DrawNPCPiece(image, palette >> (format == 2 ? 3 : 4), polygon,
+            sprite->tint | ((sprite->flags_50_ & 6) << 16), piece->x | (piece->y << 16),
+            dimensions, texture->width_0_ | (texture->height_2_ << 16));
         ++i;
         pieceTextureOffset += piece->size_8_;
         ++piece;
     }
-    REG_MATRIX_POP_0203f53c = 1;
+    Draw::pop(1);
     return 1;
 }

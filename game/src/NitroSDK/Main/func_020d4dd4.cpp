@@ -1,6 +1,5 @@
 #include <globaldefs.h>
 
-extern "C" void InitializeClock_020cf020(void);
 extern "C" int GetCurrentTime_020cf1a8(int time);
 
 extern unsigned int gClockSeededSequenceNumber_020f2304;
@@ -9,7 +8,6 @@ extern unsigned int gClockSeededSequenceNumber_020f2304;
 extern "C" ARM unsigned short GetNextClockSeededSequenceNumber_020d4dd4(void) {
     unsigned int time[3];
     if (gClockSeededSequenceNumber_020f2304 == 0x10000) {
-        InitializeClock_020cf020();
         if (GetCurrentTime_020cf1a8((int)time) == 0) {
             gClockSeededSequenceNumber_020f2304 = (unsigned short)(time[2] + (time[1] << 8));
         }

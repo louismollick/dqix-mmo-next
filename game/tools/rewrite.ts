@@ -6,9 +6,6 @@
  * isn't a plain number becomes a call to a function that answers the same
  * (host/float.cpp).
  *
- * The ports of the 3D chip aren't memory: each write is a command, so a store
- * to one becomes a call (host/geometry.cpp).
- *
  * Writes mark the pages of video memory touched since the last picture.
  * The checked build also stops at a load or store that isn't aligned as its
  * instruction says (host/checked.cpp). LLVM lowers the stated alignment where
@@ -24,7 +21,9 @@ const SAFE = new Map([
   [0x81, "_ll_mod"],
   [0x82, "_ull_mod"],
 ]);
-const PORTS = { from: 0x04000400, to: 0x04000600, writer: "WriteGeometry" };
+// These host functions only write their own matrices, Hero state and drawing buffer.
+// Leave alignment checks in place in checked builds.
+const PRIVATE_STORES = ["runMatrixCommand", "SubmitModelConfig"];
 const CHECKED_LOAD = "CheckedLoad";
 const STORES = new Map([
   [0x36, "Store32"],
@@ -40,11 +39,10 @@ const STORES = new Map([
 /** The functions the changed instructions call: the linker has to export them. */
 export const rewriteTargets = (isChecked: boolean) => [
   ...SAFE.values(),
-  PORTS.writer,
   ...STORES.values(),
   "MoveBytes",
   "FillBytes",
-  ...(isChecked ? [CHECKED_LOAD] : []),
+  ...(isChecked ? [CHECKED_LOAD] : PRIVATE_STORES),
 ];
 
 class Reader {
@@ -155,8 +153,6 @@ export function rewrite(wasm: Uint8Array, isChecked = false): Uint8Array {
   if (!code) throw new Error("no code");
   const target = new Map([...SAFE].map(([op, name]) => [op, functions.get(name)]));
   const own = new Set(target.values());
-  const portWriter = functions.get(PORTS.writer) ?? 0;
-  own.add(portWriter);
   const checkedLoad = functions.get(CHECKED_LOAD) ?? 0;
   function required(name: string) {
     const index = functions.get(name);
@@ -168,6 +164,7 @@ export function rewrite(wasm: Uint8Array, isChecked = false): Uint8Array {
   const move = required("MoveBytes");
   const fill = required("FillBytes");
   if (isChecked) own.add(checkedLoad);
+  const privateStores = new Set(isChecked ? [] : PRIVATE_STORES.map((name) => functions.get(name)));
   /** Pushes an access's offset and the address bits that have to be 0, for the function that checks it. */
   const checks = (align: number, offset: number, check: number) =>
     Uint8Array.from([0x41, ...signedLeb(offset), 0x41, align > 1 ? 3 : align ? 1 : 0, 0x10, ...leb(check)]);
@@ -195,31 +192,21 @@ export function rewrite(wasm: Uint8Array, isChecked = false): Uint8Array {
           pieces.push(wasm.subarray(from, at), Uint8Array.from([0x10, ...leb(to)]));
           from = r.at;
         }
-        if (op >= 0x36 && op <= 0x3e) {
+        if (op >= 0x28 && op <= 0x3e) {
           const align = r.u();
           const offset = r.u();
-          const check = stores.get(op);
-          if (offset >= PORTS.from && offset < PORTS.to) {
-            if (op !== 0x36)
-              throw new Error(`a port of the 3D chip written with instruction ${op.toString(16)}`);
-            // the address and the value are on the stack
-            pieces.push(
-              wasm.subarray(from, at),
-              Uint8Array.from([0x41, ...signedLeb(offset), 0x10, ...leb(portWriter)]),
-            );
-            from = r.at;
-          } else {
-            if (check === undefined) throw Error("Untracked store");
-            pieces.push(wasm.subarray(from, at), checks(align, offset, check));
-            from = r.at;
-          }
-          divisorIsKnown = false;
-          continue;
-        }
-        if (isChecked && op >= 0x28 && op <= 0x35) {
-          const align = r.u();
-          const offset = r.u();
-          if (align) {
+          if (offset >= 0x04000280 && offset < 0x040002c0)
+            throw Error("Unexpected math register access. Use the fixed-point functions.");
+          if (op >= 0x36) {
+            if (offset >= 0x04000400 && offset < 0x04000600)
+              throw Error("Unexpected geometry register write. Submit a complete drawing operation.");
+            if (!privateStores.has(imported + i)) {
+              const check = stores.get(op);
+              if (check === undefined) throw Error("Untracked store");
+              pieces.push(wasm.subarray(from, at), checks(align, offset, check));
+              from = r.at;
+            }
+          } else if (isChecked && align) {
             // The check hands the address on to the load itself.
             pieces.push(wasm.subarray(from, at), checks(align, offset, checkedLoad));
             from = at;

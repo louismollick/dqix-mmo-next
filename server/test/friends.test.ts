@@ -355,37 +355,6 @@ test("only Visit members can continue a blocked turn, once and only for the curr
   expect(continued).toHaveLength(1);
 });
 
-test("an early preview upgrade keeps the chosen Heroes and account protections", () => {
-  const w = world(),
-    a = w.connect("A"),
-    b = w.connect("B"),
-    other = w.connect("Other", a.account);
-  w.db.exec(`DROP TRIGGER retire_friends;
- DROP TABLE friends;
- DROP TABLE protections;
- CREATE TABLE friends(sender TEXT,recipient TEXT,src TEXT,dst TEXT,accepted INTEGER,PRIMARY KEY(sender,recipient));
- CREATE INDEX incoming ON friends(recipient);
- CREATE TABLE protections(owner TEXT,target TEXT,hero TEXT,mode TEXT,PRIMARY KEY(owner,target));`);
-  w.db.query("INSERT INTO friends VALUES(?,?,?,?,1)").run(a.account.id, b.account.id, a.id, b.id);
-  w.db.query("INSERT INTO protections VALUES(?,?,?,'mute')").run(b.account.id, a.account.id, a.id);
-  w.restart();
-  expect(a.roster().friends[0]).toMatchObject({ state: "friend", id: b.id });
-  expect(b.roster().protections).toEqual([{ id: a.id, name: "A", mode: "mute" }]);
-  expect(other.roster().friends).toEqual([]);
-  other.send({ type: "request", id: b.id });
-  b.send({ type: "friend", action: "accept", id: other.id });
-  w.restart();
-  expect(b.roster().friends).toHaveLength(2);
-  a.close();
-  w.db.query("UPDATE heroes SET deleted=1 WHERE id=?").run(a.id);
-  w.restart();
-  expect(b.roster().friends).toEqual([{ id: other.id, name: "Other", state: "friend", online: true }]);
-  expect(w.db.query("SELECT COUNT(*) AS n FROM friends").get()).toEqual({ n: 1 });
-  expect(b.roster().protections).toEqual([{ id: a.id, name: "A", mode: "mute" }]);
-  b.send({ type: "protect", id: a.id, mode: "allow" });
-  expect(b.roster().protections).toEqual([]);
-});
-
 test("eight-character legacy codes stay out of chat and whispers without censoring ordinary words", () => {
   const w = world(),
     a = w.connect("A"),

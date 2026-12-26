@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Graphics/LightingManager.h"
@@ -6,7 +7,6 @@
 #include "World/Zone3DTypes.h"
 #include "Resource/Brightness.h"
 #include "NitroSDK/Graphics3D/Graphics3D.h"
-
 
 struct Struct_0203dde0_2;
 struct Struct_02057a10;
@@ -87,8 +87,8 @@ extern "C" ARM void DrawField3D_ov017_02195bbc(Struct_ov017_02195bbc* gameResour
         return;
     }
 
-    GXFIFO_MATRIX_MODE = 3;
-    GXFIFO_MATRIX_IDENTITY = 0;
+    Draw::mode(3);
+    Draw::identity();
 
     if (GetGameMode_0200fb9c((char*)gameState) != 6 && GetTitleState_0201201c(gameState) != 5 &&
         TestFlags04((GameResources*)(gameResources->unknown_0_), 8) == 0) {

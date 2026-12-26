@@ -8,7 +8,7 @@ async function enter(s: Preview, p: Player, save: string) {
   return name;
 }
 
-async function meet(s: Preview, a: Player, b: Player) {
+export async function meet(s: Preview, a: Player, b: Player) {
   const [host, guest] = await Promise.all([enter(s, a, "f0"), enter(s, b, "f1")]);
   const guestCard = a.page.getByRole("button", { name: `Hero card for ${guest}` });
   const hostCard = b.page.getByRole("button", { name: `Hero card for ${host}` });
@@ -19,7 +19,7 @@ async function meet(s: Preview, a: Player, b: Player) {
     30,
     () => Promise.all([a.press("a"), b.press("a")]),
   );
-  return { host, guest, guestCard };
+  return { host, guest, guestCard, hostCard };
 }
 
 export async function chat(s: Preview, a: Player, b: Player) {

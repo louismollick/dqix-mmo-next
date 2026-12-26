@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "Filesystem/BackgroundLoader.h"
 #include "Graphics/BGLayer.h"
@@ -282,7 +281,6 @@ extern "C" ARM void DrawDefeatedMonsterPage_ov014_02185c90(struct Struct_ov000_0
                 for (int i = 0; i < bgFileCount; i++) {
                     void* bgFileData = GetFileInPACByIndex((void*)((PacEntry_02020aec*)bgPacData), i, (const char**)(&fileName), (unsigned int*)(&bgFileSize));
                     if (bgFileData) {
-                        host_copy(bgFileData, monsterPage->unknown_0_[i], bgFileSize);
                         memcpy(monsterPage->unknown_0_[i], bgFileData, bgFileSize);
                         ((BGLayer*)(&bgLayer))->StageGraphicsFileBuffer2((const void*)(monsterPage->unknown_0_[i]));
                     }

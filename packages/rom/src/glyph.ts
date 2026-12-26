@@ -44,7 +44,21 @@ export function glyphOrigin(font: number, style: number) {
   return -(1 + font + faces.length * style);
 }
 
-export function glyphTextures(rom: Rom, face: (typeof faces)[number]) {
+// The encoder and message staging use the same immutable texture sheets.
+type Face = (typeof faces)[number];
+const sheets = new WeakMap<Rom, Partial<Record<Face, Uint8Array[]>>>();
+
+export function glyphTextures(rom: Rom, face: Face) {
+  let fonts = sheets.get(rom);
+  if (!fonts) {
+    fonts = {};
+    sheets.set(rom, fonts);
+  }
+  fonts[face] ??= buildTextures(rom, face);
+  return fonts[face];
+}
+
+function buildTextures(rom: Rom, face: Face) {
   const glyphs = readFont(rom.file(`data/pack_lv5/fi_${face}.bin`), rom.file(`data/pack_lv5/fd_${face}.bin`));
   const size = glyphs.length * GLYPH_SIZE;
   const plain = new Uint8Array(size);

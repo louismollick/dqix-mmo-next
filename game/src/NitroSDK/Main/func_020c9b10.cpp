@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "NitroSDK/Input.h"
 
 struct Struct_020c9b10
 {
@@ -14,13 +15,9 @@ struct Struct_020c9b10
     unsigned short unknown_394_;
     char unknown_396_[2];
     unsigned short unknown_398_;
-    char unknown_39a_[0x3aa - 0x39a];
-    unsigned char touchData_3aa_[4];
 };
 
 #define SYSTEM_WORK ((const Struct_020c9b10*)0x027ffc00)
-#define BUTTONS_XY (*(volatile unsigned short*)0x027fffa8)
-#define KEYINPUT (*(volatile unsigned short*)0x04000130)
 extern "C" unsigned int GeometrySeedBits();
 #define VCOUNT (*(volatile unsigned short*)0x04000006)
 
@@ -46,6 +43,6 @@ extern "C" ARM void GatherRandomSeed_020c9b10(unsigned long* seed)
     seed[3] = *(unsigned long*)&systemInfo->dateTime_1e8_[0];
     seed[4] = *(unsigned long*)&systemInfo->dateTime_1e8_[4];
     seed[5] = ((unsigned long)systemInfo->unknown_394_ << 16) ^ systemInfo->unknown_390_;
-    seed[6] = (unsigned long)((*(unsigned short*)&systemInfo->touchData_3aa_[0] << 16) | *(unsigned short*)&systemInfo->touchData_3aa_[2]);
-    seed[7] = (unsigned long)((systemInfo->unknown_398_ << 16) | (KEYINPUT | BUTTONS_XY));
+    seed[6] = TouchSeed();
+    seed[7] = (systemInfo->unknown_398_ << 16) | (ComputeCurrentKeys() ^ 0x2fff);
 }

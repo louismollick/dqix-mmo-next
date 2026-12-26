@@ -28,6 +28,6 @@ bun game/tools/build.ts --checked --debug
 DQIX_BUILD="$PWD/game/build/checked" bun test --timeout 600000
 ```
 
-For game coverage set `DQIX_ROM` to the local USA ROM, `DQIX_BASE_SAVE` to the reference postgame save, `DQIX_PARTY_SAVES` to the private multiplayer fixture directory and `DQIX_MOVIE_SCREENS` to the local movie references. Check the skipped count. Tests without fixtures cover only the independent parts. The multiplayer tests describe the required starting positions in `server/src/party.test.ts`.
+For game coverage set `DQIX_ROM` to the local USA ROM, `DQIX_BASE_SAVE` to the reference postgame save, `DQIX_PARTY_SAVES` to the private multiplayer fixture directory, `DQIX_MOVIE_SCREENS` to the local movie references and `DQIX_CARTRIDGE` to the RAM dumps taken from the original cartridge. Check the skipped count. Tests without fixtures cover only the independent parts. The multiplayer tests describe the required starting positions in `server/src/party.test.ts`.
 
 For visible changes run the local app in a muted headless browser, check desktop and phone layouts against the same state on the original app, and exercise a reconnect. For progress changes compare continuous play, restart and the saved game. Use two or more independent clients for shared play. Keep hosted Actions manual.

@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "Graphics/GlyphMetrics.h"
 
@@ -17,7 +18,7 @@ extern "C" ARM int func_02029384(int arg0, int arg1, int arg2, int arg3) {
 
     *(volatile unsigned short*)0x4000060 = (*(volatile unsigned short*)0x4000060 & ~0x3000) | 0x4;
     *(volatile unsigned short*)0x4000340 = 0;
-    *(volatile unsigned int*)0x40004a8 = 0x900000;
+    Draw::texture(0x900000);
 
     func_02029470(0, 1, 3, 0x3b, 0x12, 0);
 

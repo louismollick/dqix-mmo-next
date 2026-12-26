@@ -1,14 +1,51 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
+import { COMMANDS, DRAW_GLYPH } from "@dqix/wire/commands";
 import { REGIONS } from "@dqix/wire/picture";
-import { Decoder, Encoder } from "@dqix/wire/stream";
+import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { BUTTONS, loadProgram } from "../src/console.ts";
 import { Game } from "../src/game.ts";
 import { shownBy } from "../src/picture.ts";
 
-const { DQIX_ROM = "", DQIX_BASE_SAVE = "" } = process.env;
+const { DQIX_ROM = "", DQIX_BASE_SAVE = "", DQIX_PARTY_SAVES = "" } = process.env;
+test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
+  "overworld menus keep the field across reconnect and clear it on return",
+  async () => {
+    const db = openDatabase(":memory:");
+    try {
+      const program = loadProgram(DQIX_ROM);
+      const save = readFileSync(join(DQIX_PARTY_SAVES, "f0.sav"));
+      const accounts = new Accounts(db);
+      const { id } = accounts.provision(save);
+      const hero = accounts.list(id)[0]?.id;
+      if (!hero) throw new Error("Missing Hero");
+      const open = () => Game.open(db, program, hero, save);
+      let game = await open();
+      for (let i = 0; i < 2000 && !game.console.game.party_ready(0); i++)
+        game.advance({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
+      const press = (buttons: number) => {
+        for (let i = 0; i < 90; i++) game.advance({ buttons: i < 4 ? buttons : 0 });
+      };
+      press(0);
+      press(BUTTONS.x);
+      press(BUTTONS.down);
+      press(BUTTONS.a);
+      game = await open();
+      expect(shownBy(game.console, game.frame).scene.overlays[0]).toBe(5);
+      expect(game.background()?.scene.place).toBe(20002);
+      press(BUTTONS.b);
+      expect(game.console.game.party_ready(0)).toBe(1);
+      expect(game.background()).toBeNull();
+    } finally {
+      db.close();
+    }
+  },
+  20000,
+);
+
 test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
   "reconnect in Equip restores the field behind both pages",
   async () => {
@@ -23,10 +60,15 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       // Include the transitional menu graphics that have already disappeared
       // by the time the player reconnects on the equipment screen.
       let live = new Encoder(program.art);
-      const through = (end: number, buttons = 0) => {
+      let decoder: Decoder | undefined;
+      let displayed: Uint32Array | undefined;
+      const through = (end: number, buttons = 0, touch?: { x: number; y: number }) => {
         while (game.frame < end) {
-          game.advance({ buttons });
-          if (game.frame >= 795) live.encode(shownBy(game.console, game.frame), [], 0);
+          game.advance({ buttons, touch });
+          if (game.frame >= 795) {
+            const packet = live.encode(shownBy(game.console, game.frame), [], 0);
+            displayed = decoder?.decode(packet).drawing;
+          }
         }
       };
       const tap = (frame: number, buttons: number) => {
@@ -47,7 +89,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       if (!background) throw new Error("Missing field");
       expect(background.scene.place).toBe(100);
       live = new Encoder(program.art);
-      const decoder = new Decoder(new ArtReader(program.rom));
+      decoder = new Decoder(new ArtReader(program.rom));
       const field = decoder.decode(live.background(background));
       expect(field.frame).toBe(0);
       expect(field.input).toBe(0);
@@ -59,12 +101,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       const menu = decoder.decode(live.encode(shown, [], 0));
       expect(menu.scene.overlays[0]).toBe(5);
       expect(menu.frame).toBe(1101);
-      expect(
-        Buffer.compare(
-          new Uint8Array(menu.drawing.buffer),
-          new Uint8Array(shown.drawing.buffer, shown.drawing.byteOffset, shown.drawing.byteLength),
-        ),
-      ).toBe(0);
+      displayed = menu.drawing;
       for (const [start, size] of REGIONS) {
         const region = new Uint8Array(size);
         for (const picture of [field, menu])
@@ -72,8 +109,29 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
             if (address >= start && address < start + size) region.set(data, address - start);
         expect(Buffer.compare(region, shown.memory.subarray(start, start + size))).toBe(0);
       }
-      tap(1140, BUTTONS.b);
-      through(1210);
+      // The server selects and colours the row. The browser builds the
+      // letters for that choice, including the single-row item view.
+      function highlight() {
+        const raw = shownBy(game.console, game.frame).drawing;
+        const { drawing, commands } = decodeDrawing(raw);
+        expect(displayed).toEqual(drawing);
+        const first = commands.find(
+          ({ at, kind }) => kind === COMMANDS[DRAW_GLYPH] && raw[at + 6] === 0xf0a,
+        )?.at;
+        return first === undefined ? undefined : raw[first + 2];
+      }
+      expect(highlight()).toBe(6);
+      tap(1120, BUTTONS.down);
+      through(1170);
+      expect(highlight()).toBe(30);
+      through(1176, 0, { x: 196, y: 85 });
+      through(1240);
+      expect(highlight()).toBe(28);
+      tap(1240, BUTTONS.b);
+      through(1310);
+      expect(highlight()).toBe(78);
+      tap(1310, BUTTONS.b);
+      through(1380);
       expect(game.background()).toBeNull();
     } finally {
       db.close();

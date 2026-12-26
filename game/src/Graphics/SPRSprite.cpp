@@ -1,54 +1,16 @@
 #include "NitroSDK/Memory.h"
 #include "Graphics/SPRSprite.h"
 #include "Graphics/VRAMStaging.h"
-#include "NitroSDK/HWRegisters.h"
 #include "NitroSDK/VRAMAllocation.h"
 #include "Filesystem/BackgroundLoader.h"
 #include "Filesystem/FileIO.h"
 
 
-extern "C"
-{
-    // submit x-rotation to fifo
-    void func_020311f0(fix32_t);
-    // submit y-rotation to fifo
-    void func_02031234(fix32_t);
-    // submit z-rotation to fifo
-    void func_02031278(fix32_t);
-
-    // gets the staging buffer used by textmanager
-    void* func_020429d4();
-}
+// Staging buffer shared with the text manager.
+extern "C" void* func_020429d4();
 
 extern bool data_02114e00;
 extern int data_02114e50; // frame counter
-
-static inline void WriteVertex(fix32_t x, fix32_t y, fix32_t z)
-{
-    GXFIFO_VERTEX_16 = (unsigned short)x | ((unsigned short)y << 16);
-    GXFIFO_VERTEX_16 = (unsigned short)z;
-}
-
-static inline void WriteTexCoords(fix32_t x, fix32_t y)
-{
-    short xFixed4 = x >> 8;
-    short yFixed4 = y >> 8;
-    GXFIFO_VERTEX_TEXCOORD = (unsigned short)xFixed4 | ((unsigned short)yFixed4 << 16);
-}
-
-static inline void WriteTranslate(fix32_t x, fix32_t y, fix32_t z)
-{
-    GXFIFO_MATRIX_TRANSLATE = x;
-    GXFIFO_MATRIX_TRANSLATE = y;
-    GXFIFO_MATRIX_TRANSLATE = z;
-}
-
-static inline void WriteScale(fix32_t x, fix32_t y, fix32_t z)
-{
-    GXFIFO_MATRIX_SCALE = x;
-    GXFIFO_MATRIX_SCALE = y;
-    GXFIFO_MATRIX_SCALE = z;
-}
 
 void SPRSprite::Reset()
 {
@@ -103,157 +65,6 @@ void SPRSprite::Update()
     currentFrameIdx_ = frame->nextFrameIdx;
     frameStartTimestamp_ = data_02114e50;
     currentFrameDuration_ = frame->duration;
-}
-
-void SPRSprite::DrawAnimatedWithRotation(bool transparent0)
-{
-    if (!initialized_ || !unknown_84_1_ || alpha_ <= 0)
-        return;
-
-    SpriteAnimation* animation = &animations_[animationIdx_];
-    Frame* frame = &animation->frames[currentFrameIdx_];
-    GXFIFO_MATRIX_PUSH = 0;
-    WriteTranslate(position_.x, position_.y, position_.z);
-    WriteScale(scale_.x, scale_.y, scale_.z);
-
-    if (rotation_.z != 0)
-        func_02031278(rotation_.z);
-    if (rotation_.y != 0)
-        func_02031234(rotation_.y);
-    if (rotation_.x != 0)
-        func_020311f0(rotation_.x);
-
-    DrawTextureScaleRotateTranslate(frame->textureIndex, transparent0);
-    GXFIFO_MATRIX_POP = 1;
-}
-
-void SPRSprite::DrawAnimatedNoRotation(bool transparent0)
-{
-    if (!initialized_ || !unknown_84_1_ || alpha_ <= 0 || animations_ == NULL)
-        return;
-
-    SpriteAnimation* animation = &animations_[animationIdx_];
-    Frame* frame = &animation->frames[currentFrameIdx_];
-    GXFIFO_MATRIX_PUSH = 0;
-    DrawTextureScaleTranslate(frame->textureIndex, transparent0);
-    GXFIFO_MATRIX_POP = 1;
-}
-
-void SPRSprite::DrawTextureScaleRotateTranslate(int index, bool transparent0)
-{
-    if (!initialized_ || !unknown_84_1_ || alpha_ <= 0)
-        return;
-
-    Texture* sub8 = &textures_[index];
-
-    if (sub8->pieces == NULL || sub8->numPieces == 0)
-        return;
-
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_DIFFUSE_AMBIENT = 0x7fffffff;
-    GXFIFO_SPECULAR_EMISSION = 0x4210;
-    fix32_t x = position_.x - (sub8->width >> 1) * scale_.x;
-    WriteTranslate(x, position_.y, position_.z);
-    func_02031234(rotation_.y);
-    WriteScale(scale_.x, scale_.y, scale_.z);
-
-    TexturePiece* image = sub8->pieces;
-    for (int i = 0; i < sub8->numPieces; i++, image++)
-    {
-        DrawTexturePiece(image, transparent0);
-    }
-    GXFIFO_MATRIX_POP = 1;
-}
-
-void SPRSprite::DrawTextureScaleTranslate(int index, bool transparent0)
-{
-    if (!initialized_ || !unknown_84_1_ || alpha_ <= 0)
-        return;
-
-    Texture* sub8 = &textures_[index];
-
-    if (sub8->pieces == NULL || sub8->numPieces == 0)
-        return;
-
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_DIFFUSE_AMBIENT = 0x7fffffff;
-    GXFIFO_SPECULAR_EMISSION = 0x4210;
-    fix32_t y = position_.y + sub8->height * scale_.y;
-    WriteTranslate(position_.x, y, position_.z);
-    WriteScale(scale_.x, -scale_.y, scale_.z);
-
-    TexturePiece* image = sub8->pieces;
-    for (int i = 0; i < sub8->numPieces; i++, image++)
-    {
-        DrawTexturePiece(image, transparent0);
-    }
-    GXFIFO_MATRIX_POP = 1;
-}
-
-void SPRSprite::DrawTextureStatic(int index, bool transparent0)
-{
-    if (!initialized_ || !unknown_84_1_ || alpha_ <= 0)
-        return;
-
-    Texture* texture = &textures_[index];
-
-    if (texture->pieces == NULL || texture->numPieces == 0)
-        return;
-
-    GXFIFO_MATRIX_PUSH = 0;
-    GXFIFO_DIFFUSE_AMBIENT = 0x7fffffff;
-    GXFIFO_SPECULAR_EMISSION = 0x4210;
-    fix32_t value = texture->width << 12;
-    WriteTranslate(-value >> 1, 0, 0);
-
-    TexturePiece* image = texture->pieces;
-    for (int i = 0; i < texture->numPieces; i++, image++)
-    {
-        DrawTexturePiece(image, transparent0);
-    }
-    GXFIFO_MATRIX_POP = 1;
-}
-
-void SPRSprite::DrawTexturePiece(TexturePiece *image, bool transparent0)
-{
-    GXFIFO_MATRIX_PUSH = 0;
-    int logWidth = image->logDimensions & 0xf;
-    int logHeight = (image->logDimensions & 0xf0) >> 4;
-    fix32_t width = 8 << (logWidth + 12);
-    fix32_t height = 8 << (logHeight + 12);
-    fix32_t posX = (image->position & 0xff) << 12;
-    fix32_t posY = ((image->position & 0xff00) >> 8) << 12;
-    int textureFormat = textureFormat_;
-    textureFormat <<= 26;
-    GXFIFO_TEXIMAGE_PARAMS = (image->vramOffset >> 3) | 
-        textureFormat | (logWidth << 20) | (logHeight << 23) | (transparent0 << 29);
-    GXFIFO_PALETTE_BASE = paletteVRAMOffset_ >> (4 - (textureFormat_ == 2));
-    // show front & back face, enable fog
-    int alphaMask = (alpha_ & 0x1f);
-    alphaMask <<= 16;
-    GXFIFO_POLYGON_ATTRIBUTES = 0x80c0 | (polygonID_ << 24) | alphaMask;
-
-    WriteTranslate(posX, posY, 0);
-    WriteScale(width, height, 1 << 12);
-
-    GXFIFO_POLYGON_BEGIN = 1;
-    GXFIFO_VERTEX_COLOR = tint_;
-
-    GXFIFO_VERTEX_TEXCOORD = 0;
-    WriteVertex(0, 1 << 12, 0);
-
-    WriteTexCoords(width, 0);
-    WriteVertex(1 << 12, 1 << 12, 0);
-
-    WriteTexCoords(width, height);
-    WriteVertex(1 << 12, 0, 0);
-
-    WriteTexCoords(0, height);
-    WriteVertex(0, 0, 0);
-
-    GXFIFO_POLYGON_END = 0;
-    GXFIFO_MATRIX_POP = 1;
-
 }
 
 void SPRSprite::SetAnimation(int idx)

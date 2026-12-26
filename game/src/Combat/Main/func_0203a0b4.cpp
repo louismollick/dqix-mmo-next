@@ -1,9 +1,8 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "NitroSDK/Graphics.h"
 #include "Graphics/SPRSprite.h"
-
-
 
 struct Struct_02015ef4 { unsigned int unknown_0_[3]; };
 
@@ -100,9 +99,9 @@ extern "C" ARM void DrawBattleNumberPopups_0203a0b4(struct Struct_0203a0b4* popu
                     SetSPRSpritePosition_0203a46c(&popups->digitSprites_0_[kind].sprite_0_, boostOffsetX + (digitX << 12), boostOffsetY + ((screenY - 8) << 12), boostOffsetZ + (digitDepth << 12));
                     popups->digitSprites_0_[kind].alpha_82_ = alpha;
                     SetSPRSpriteScale_0203a47c((unsigned int*)&popups->digitSprites_0_[kind], digitScale, digitScale, 0x1000);
-                    GXFIFO_MATRIX_PUSH = 0;
+                    Draw::push();
                     ((SPRSprite*)(&popups->digitSprites_0_[kind]))->DrawTextureScaleTranslate(remainingNumber % 10, 1);
-                    GXFIFO_MATRIX_POP = 1;
+                    Draw::pop(1);
                 }
                 remainingNumber = remainingNumber / 10;
                 screenX -= 8;
@@ -117,9 +116,9 @@ extern "C" ARM void DrawBattleNumberPopups_0203a0b4(struct Struct_0203a0b4* popu
                 SetSPRSpritePosition_0203a46c(&popups->frameSprites_2a8_[kind].sprite_0_, frameX << 12, frameY << 12, 0);
                 SetSPRSpriteScale_0203a47c((unsigned int*)&popups->frameSprites_2a8_[kind], popups->popups_550_[popupIndex].frameScale_a_, popups->popups_550_[popupIndex].frameScale_a_, 0x1000);
                 popups->frameSprites_2a8_[kind].alpha_82_ = alpha;
-                GXFIFO_MATRIX_PUSH = 0;
+                Draw::push();
                 ((SPRSprite*)(&popups->frameSprites_2a8_[kind]))->DrawTextureScaleTranslate(0, 1);
-                GXFIFO_MATRIX_POP = 1;
+                Draw::pop(1);
             }
         }
         popupIndex++;

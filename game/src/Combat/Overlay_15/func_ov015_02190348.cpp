@@ -1,8 +1,8 @@
+#include "Graphics/Draw.h"
 #define R(j,u) (u)
 #include <globaldefs.h>
 #include "GameState/Field3b0.h"
 #include "GameState/GameState.h"
-
 
 extern "C" void func_ov015_0218f22c(void* arg0);
 
@@ -22,20 +22,16 @@ struct Struct_ov015_02190348_3 {
 // USA: func_ov015_02190348
 extern "C" ARM void func_ov015_02190348(struct Struct_ov015_02190348_3* arg0) {
     if (arg0->unknown_19d_) {
-        *(volatile unsigned int*)0x040004a4 = 0x1f00c0;
-        *(volatile unsigned int*)0x04000444 = 0;
-        *(volatile unsigned int*)0x04000500 = 1;
-        *(volatile unsigned int*)0x04000480 = 0x5294;
-        *(volatile unsigned int*)0x0400048c = 0x3000;
-        *(volatile unsigned int*)0x0400048c = 0x3000;
-        *(volatile unsigned int*)0x0400048c = 0x3000;
-        *(volatile unsigned int*)0x0400048c = 0xd000;
-        *(volatile unsigned int*)0x0400048c = 0xd000;
-        *(volatile unsigned int*)0x0400048c = 0xd000;
-        *(volatile unsigned int*)0x0400048c = 0xd000;
-        *(volatile unsigned int*)0x0400048c = 0x3000;
-        *(volatile unsigned int*)0x04000504 = 0;
-        *(volatile unsigned int*)0x04000448 = 1;
+        Draw::polygon(0x1f00c0);
+        Draw::push();
+        Draw::begin(1);
+        Draw::colour(0x5294);
+        Draw::vertex(0x3000, 0x3000);
+        Draw::vertex(0x3000, 0xd000);
+        Draw::vertex(0xd000, 0xd000);
+        Draw::vertex(0xd000, 0x3000);
+        Draw::end();
+        Draw::pop(1);
     }
     if (arg0->unknown_19c_) {
         GameState* var0 = GameState::GetInstance();

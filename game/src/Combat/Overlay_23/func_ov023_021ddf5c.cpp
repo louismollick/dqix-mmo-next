@@ -1,4 +1,5 @@
 #include <globaldefs.h>
+#include "Combat/Main/PackedStats.h"
 #include "Resource/StringList.h"
 
 struct Struct_0201099c_3;
@@ -21,6 +22,7 @@ extern "C" void func_ov023_021db3c0(void* arg0, int arg1, short arg2, float arg3
 extern "C" void SetLayoutGroupNumber_ov023_021e24b0(void* layout, int groupId, int number, unsigned char fontSize, unsigned char colorIndex, unsigned char isRightAligned, unsigned char digitCount, unsigned char hasPlusSign, unsigned char isZeroPadded);
 extern "C" void DrawLayoutElements_ov023_021e257c(void* layout);
 extern "C" void* SetLayoutGroupPosition_ov023_021db544(void* layout, void* groupId, int x, int y);
+extern "C" int GetItemDataId_020de56c(void* itemData);
 extern "C" int IsItemEquippedByPartyMember_020dd718(int memberIndex, int itemId);
 extern "C" int GetEquipRestrictions_020dd4c4(int memberIndex, void* item);
 extern "C" int LoadTextWindowToItemInfoPanelBG_ov023_021ddc98(void* textWindow, int characterDataOffset, unsigned short paletteIndex, int isMainBG1);
@@ -51,29 +53,11 @@ extern const short gCompareCurrentStatElementIds_ov023_021fd60e[];
 extern const short gCompareArrowElementIds_ov023_021fd616[];
 extern const short gCompareNewStatElementIds_ov023_021fd61e[];
 
-struct Struct_ov023_021ddf5c {
-    int unknown_0_;
-    int unknown_4_;
-    int attack_8_0_ : 10;
-    int defense_9_2_ : 10;
-    unsigned int mpAbsorptionRate_a_4_ : 10;
-    unsigned int blockChance_c_0_ : 10;
-    unsigned int evasionChance_d_2_ : 10;
-    unsigned int unknown_e_4_ : 12;
-    int deftness_10_0_ : 10;
-    int agility_11_2_ : 10;
-    int magicalMight_12_4_ : 10;
-    int magicalMending_14_0_ : 10;
-    int maxHP_15_2_ : 10;
-    int maxMP_16_4_ : 10;
-};
 
 struct Struct_ov023_021ddf5c_2 {
-    struct Struct_ov023_021ddf5c* pEquipData_0_;
+    struct PackedEquipData* pEquipData_0_;
     int unknown_4_;
     unsigned int category_8_0_ : 4;
-    char unknown_9_[0x18 - 0xc];
-    short itemId_16_;
 };
 
 struct Struct_ov023_021ddf5c_3 {
@@ -195,7 +179,7 @@ extern "C" ARM void DrawItemInfoPanelStats_ov023_021ddf5c(struct Struct_ov023_02
         FlushList(panel, textWindow);
         SetLayoutGroupPosition_ov023_021db544(panel->layout_cc_, (void*)0xb, groupX, groupY);
         SetEntryOff(panel, 0xb);
-    } else if (IsItemEquippedByPartyMember_020dd718(panel->memberIndex_77a_, panel->pItemData_4c_->itemId_16_)) {
+    } else if (IsItemEquippedByPartyMember_020dd718(panel->memberIndex_77a_, GetItemDataId_020de56c(panel->pItemData_4c_))) {
         short rowGroupId;
         int statStringId;
         float statValue;
@@ -312,21 +296,21 @@ extern "C" ARM void DrawItemInfoPanelStats_ov023_021ddf5c(struct Struct_ov023_02
         GetEquipStatValues_ov023_021dbc58((void*)memberIndex, (Struct_ov023_021dbc58_2*)currentStats, (int)0);
         __clear(candidateStats, 0x30);
         GetEquipStatValues_ov023_021dbc58((void*)memberIndex, (Struct_ov023_021dbc58_2*)candidateStats, (int)itemData);
-        struct Struct_ov023_021ddf5c* equipData = 0;
+        struct PackedEquipData* equipData = 0;
         __clear(isStatShown, 0xc);
-        if (itemData && itemData->itemId_16_ > 0) equipData = itemData->pEquipData_0_;
+        if (itemData && GetItemDataId_020de56c(itemData) > 0) equipData = itemData->pEquipData_0_;
         if (equipData) {
-            if (equipData->attack_8_0_) isStatShown[0] = 1;
-            if (equipData->defense_9_2_) isStatShown[1] = 1;
-            if ((float)equipData->mpAbsorptionRate_a_4_ / 10.0f != 0.0f) isStatShown[2] = 1;
-            if ((float)equipData->blockChance_c_0_ / 10.0f != 0.0f) isStatShown[3] = 1;
-            if ((float)equipData->evasionChance_d_2_ / 10.0f != 0.0f) isStatShown[4] = 1;
-            if (equipData->deftness_10_0_) isStatShown[6] = 1;
-            if (equipData->agility_11_2_) isStatShown[7] = 1;
-            if (equipData->magicalMight_12_4_) isStatShown[8] = 1;
-            if (equipData->magicalMending_14_0_) isStatShown[9] = 1;
-            if (equipData->maxHP_15_2_) isStatShown[10] = 1;
-            if (equipData->maxMP_16_4_) isStatShown[11] = 1;
+            if (equipData->attackDefenseAndMPAbsorption_8_.attack_0_0_) isStatShown[0] = 1;
+            if (equipData->attackDefenseAndMPAbsorption_8_.defense_1_2_) isStatShown[1] = 1;
+            if ((float)equipData->attackDefenseAndMPAbsorption_8_.mpAbsorption_2_4_ / 10.0f != 0.0f) isStatShown[2] = 1;
+            if ((float)equipData->chances_c_.unknown_0_0_ / 10.0f != 0.0f) isStatShown[3] = 1;
+            if ((float)equipData->chances_c_.unknown_1_2_ / 10.0f != 0.0f) isStatShown[4] = 1;
+            if (equipData->deftnessAgilityAndMagicalMight_10_.unknown_0_0_) isStatShown[6] = 1;
+            if (equipData->deftnessAgilityAndMagicalMight_10_.unknown_1_2_) isStatShown[7] = 1;
+            if (equipData->deftnessAgilityAndMagicalMight_10_.unknown_2_4_) isStatShown[8] = 1;
+            if (equipData->magicalMendingMaxHPAndMaxMP_14_.unknown_0_0_) isStatShown[9] = 1;
+            if (equipData->magicalMendingMaxHPAndMaxMP_14_.unknown_1_2_) isStatShown[10] = 1;
+            if (equipData->magicalMendingMaxHPAndMaxMP_14_.unknown_2_4_) isStatShown[11] = 1;
             if (itemData->category_8_0_ == 1) {
                 if (currentStats[3] || candidateStats[3]) isStatShown[3] = 1;
             }

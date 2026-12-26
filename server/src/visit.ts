@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
+import { readSnapshot } from "./checkpoint.ts";
 import type { Input, Program } from "./console.ts";
-import { Game, type GameRecord, readSnapshot } from "./game.ts";
+import { Game, type GameRecord } from "./game.ts";
 import { Party } from "./party.ts";
 import { SHOP_END, SHOP_ROWS, shopWeek } from "./shop.ts";
 
@@ -106,7 +107,7 @@ export class Visit {
         this.host.db.query("DELETE FROM visits WHERE host=?").run(this.host.hero);
         this.host.checkpoint();
         this.seats.clear();
-      } else if (changed || this.host.frame % 3600 === 0) this.save();
+      } else if (changed || this.host.frame % 3600 === this.host.phase % 3600) this.save();
       return firsts;
     })();
   }

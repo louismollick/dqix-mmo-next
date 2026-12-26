@@ -1,0 +1,316 @@
+import { Geometry } from "../client/src/render/geometry.ts";
+import { ArtReader } from "../packages/wire/src/art.ts";
+import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "../packages/wire/src/ghost.ts";
+import type { ClientMessage } from "../packages/wire/src/messages.ts";
+import { type Drawing, ModelResources } from "../packages/wire/src/model/drawing.ts";
+import { Decoder, type DisplayGhost, decodeDrawing } from "../packages/wire/src/stream.ts";
+import { TextureReader, textureBytes } from "../packages/wire/src/textures.ts";
+import { BUTTONS, type Program } from "../server/src/console.ts";
+import type { Game } from "../server/src/game.ts";
+import type { Socket } from "../server/src/main.ts";
+import { shownBy } from "../server/src/picture.ts";
+import { probe } from "./load-probe.ts";
+
+export function direction(phase: number, index: number) {
+  return (phase + index * 7) % 48 < 24 ? BUTTONS.right : BUTTONS.left;
+}
+
+// Compare the meshes and materials actually referenced, in draw order. Camera,
+// joint matrices and mesh addresses differ between local and remote drawings.
+export function appearance(picture: Drawing, texture: (key: number, size: number) => Uint8Array | undefined) {
+  let hash = 0n,
+    meshes = 0;
+  function add(data: Uint8Array | undefined, size: number) {
+    if (!data || !size || data.length < size) throw Error("Incomplete appearance");
+    hash = Bun.hash(data.subarray(0, size), hash);
+  }
+  for (const draw of new Geometry().run(picture).meshes) {
+    if (!draw) continue;
+    const { mesh, image, palette } = draw;
+    hash = Bun.hash(JSON.stringify([mesh.vertices, mesh.corners]), hash);
+    meshes++;
+    const format = formatOf(image);
+    const size = (widthOf(image) * heightOf(image) * (BITS[format] ?? 0)) / 8;
+    if (size) add(texture((image & 0xffff) << 3, size), size);
+    const length = (COLOURS[format] ?? 0) * 2;
+    if (length) add(texture(PALETTES + (palette << (format === 2 ? 3 : 4)), length), length);
+  }
+  if (!meshes) throw Error("No visible meshes");
+  return hash;
+}
+
+// Read each fixture's own local picture before any peer visibility or projection.
+export function localLook({ console: c, frame }: Game, picture = shownBy(c, frame)) {
+  const { scene, drawing } = picture;
+  if (!scene.hero) return;
+  const hero = decodeDrawing(drawing.subarray(...scene.hero)).drawing;
+  const reader = new ArtReader(c.models.program.rom);
+  const models = new ModelResources(reader).resolve(hero);
+  const textures = new TextureReader(reader);
+  const local = c.textures.bindings().map((s) => textures.resolve(s));
+  return appearance({ drawing: hero, models }, (key, size) => textureBytes(local, key, size));
+}
+
+export function checkActors(
+  expected: ReadonlyMap<string, bigint>,
+  ids: readonly string[],
+  ghosts: readonly DisplayGhost[],
+) {
+  if (ids.length !== expected.size || ghosts.length !== ids.length) throw Error("Missing or extra actor");
+  const seen = new Set<string>();
+  for (const [i, id] of ids.entries()) {
+    const model = ghosts[i];
+    if (!model || seen.has(id) || !expected.has(id)) throw Error("Duplicate or unauthorized actor");
+    seen.add(id);
+    const look = appearance(model, (key, size) => textureBytes(model.textures, key, size));
+    if (look !== expected.get(id)) throw Error(`Wrong appearance at slot ${i}`);
+  }
+}
+
+export function looks(
+  games: Game[],
+  groupSize: number,
+  mixed: boolean,
+  expected: ReadonlyMap<string, bigint>,
+) {
+  const counts = [];
+  const places = new Set<number>();
+  const town = expected.size > 0;
+  for (let offset = 0; offset < games.length; offset += groupSize) {
+    const variants = new Set<bigint>();
+    const group = games.slice(offset, offset + groupSize);
+    let place: number | undefined;
+    for (const [i, game] of group.entries()) {
+      const picture = shownBy(game.console, game.frame);
+      place ??= picture.scene.place;
+      if (town && (!place || places.has(place) || picture.scene.place !== place)) throw Error("Wrong town");
+      const look = localLook(game, picture);
+      if (look === undefined) {
+        if (town) throw Error("Missing town Hero");
+        continue;
+      }
+      if (i < 5) variants.add(look);
+      if (town && expected.get(game.hero) !== look) throw Error("Warmup appearance does not match fixture");
+    }
+    if (mixed && town && variants.size !== Math.min(groupSize, 5))
+      throw Error("Missing expected town appearances");
+    if (place) places.add(place);
+    counts.push(variants.size);
+  }
+  return counts;
+}
+
+// A separate pass. Gate the same deterministic edges on receipt over real
+// sockets, and let both sampled viewers per town consume every delta in order.
+export async function validate({
+  url,
+  program,
+  users,
+  groupSize,
+  mixed,
+  size,
+  frames,
+  expected,
+}: {
+  url: URL;
+  program: Program;
+  users: { hero: string; token: string }[];
+  groupSize: number;
+  mixed: boolean;
+  size: number;
+  frames: () => number[];
+  expected: ReadonlyMap<string, bigint>;
+}) {
+  const Client = WebSocket as typeof WebSocket &
+    (new (
+      url: string,
+      options: Bun.WebSocketOptions,
+    ) => WebSocket);
+  const start = frames();
+  const warmup = 480;
+  let peers: ReadonlyMap<string, Socket> = new Map();
+  let tick = 0,
+    limit = 0,
+    failure: unknown;
+  let hidden = false,
+    reconnecting = false;
+  let appearances: number[] = [];
+  let decoded = 0,
+    transitionFrames = 0,
+    actors = 0;
+  function connect(i: number) {
+    const user = users[i];
+    if (!user) throw Error("Missing fixture");
+    const { hero, token } = user;
+    const decoder = i % groupSize < 2 ? new Decoder(new ArtReader(program.rom)) : undefined;
+    if (decoder) probe.sampled.set(hero, -1);
+    const socket = new Client(`${url.origin.replace("http", "ws")}/game?hero=${hero}`, {
+      headers: { origin: url.origin, cookie: `session=${token}` },
+    });
+    const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
+    const player = { hero, socket, send, held: 0, number: 0, ack: 0, received: tick, audience: "", decoder };
+    let firstPicture = true;
+    socket.binaryType = "arraybuffer";
+    socket.onopen = () => send({ type: "online" });
+    socket.onmessage = ({ data }: MessageEvent<ArrayBuffer | string>) => {
+      if (failure) return;
+      try {
+        if (typeof data === "string") {
+          const event = JSON.parse(data);
+          if (event.type === "roster") player.audience = event.audience;
+          return;
+        }
+        if (!player.decoder) return;
+        const update = player.decoder.decode(new Uint8Array(data));
+        const background = firstPicture && update.frame === 0;
+        firstPicture = false;
+        if (background) {
+          checkActors(new Map(), update.scene.ghosts ?? [], update.ghosts);
+          if (update.input) throw Error("Unexpected background acknowledgement");
+          return;
+        }
+        player.received++;
+        if (
+          player.received !== tick ||
+          update.frame !== (start[i] ?? 0) + tick ||
+          update.input !== player.ack
+        )
+          throw Error(
+            `Unexpected frame or input acknowledgement (${update.frame}, ${update.input} vs ${player.ack})`,
+          );
+        if (tick < warmup) return;
+        const visible = new Map<string, bigint>();
+        const offset = i - (i % groupSize);
+        for (let j = offset; j < offset + groupSize; j++) {
+          if (i === j || (hidden && (i === 0 || j === 0))) continue;
+          const other = users[j]?.hero;
+          const look = other && expected.get(other);
+          if (!other || typeof look !== "bigint") throw Error("No fixture appearance");
+          visible.set(other, look);
+        }
+        checkActors(visible, update.scene.ghosts ?? [], update.ghosts);
+        if (update.ghosts.length !== probe.sampled.get(hero)) throw Error("Actor count mismatch");
+        probe.sampled.set(hero, -1);
+        if (tick <= warmup || tick > warmup + size) {
+          transitionFrames++;
+          return;
+        }
+        decoded++;
+        actors += update.ghosts.length;
+      } catch (error) {
+        failure = Error(`Viewer ${i + 1}, tick ${tick}: ${error}`);
+      }
+    };
+    return player;
+  }
+  const players = users.map((_, i) => connect(i));
+  const ready = () => players.every((p) => peers.get(p.hero)?.data.online && peers.get(p.hero)?.data.game);
+  const caughtUp = () => players.every((p) => !p.decoder || p.received === tick);
+  probe.tick = (connected, advance) => {
+    peers = connected;
+    if (failure || tick >= limit || !ready() || !caughtUp()) return;
+    try {
+      if (tick < warmup + size) {
+        for (const [i, p] of players.entries()) {
+          const buttons = direction(tick, i);
+          if (p.held !== buttons) {
+            p.held = buttons;
+            p.send({ type: "input", number: ++p.number, buttons });
+          }
+        }
+        if (players.some((p) => probe.received.get(p.hero) !== p.number)) return;
+        // The server holds the first edge for two frames, even if a reversal arrives immediately.
+        if (tick !== 1) for (const p of players) p.ack = p.number;
+      }
+      advance();
+      tick++;
+      if (tick === warmup) {
+        const games = players.map((p) => {
+          const game = peers.get(p.hero)?.data.game;
+          if (!game) throw Error("Missing game");
+          return game;
+        });
+        appearances = looks(games, groupSize, mixed, expected);
+        probe.reset();
+      }
+    } catch (error) {
+      failure = error;
+    }
+  };
+  async function until(done: () => boolean) {
+    let last = tick,
+      since = performance.now(),
+      heartbeat = since;
+    for (;;) {
+      if (failure) throw failure;
+      if (players.some((p, i) => p.socket.readyState >= WebSocket.CLOSING && !(reconnecting && i === 0)))
+        throw Error("Disconnected during validation");
+      if (done()) return;
+      const now = performance.now();
+      if (last !== tick) {
+        last = tick;
+        since = now;
+      }
+      if (now - since > 120000) throw Error(`No progress at validation tick ${tick}`);
+      if (now - heartbeat > 2000) {
+        for (const p of players) if (p.socket.readyState === WebSocket.OPEN) p.send({ type: "heartbeat" });
+        heartbeat = now;
+      }
+      await Bun.sleep(5);
+    }
+  }
+  async function run(to: number) {
+    limit = to;
+    await until(() => tick === limit && caughtUp());
+  }
+  try {
+    await run(warmup + size);
+    if (frames().some((f, i) => f !== (start[i] ?? 0) + tick)) throw Error("Unexpected committed frames");
+    probe.checkSaves(
+      users.map((u) => u.hero),
+      size,
+      true,
+    );
+    const { checkpoints, quickSaves } = probe;
+    const sampled = probe.sampled.size * size;
+    if (decoded !== sampled || actors !== sampled * (groupSize - 1)) throw Error("Incomplete validation");
+    const first = players[0];
+    if (!first) throw Error("Missing viewer");
+    first.send({ type: "privacy", audience: "nobody" });
+    await until(() => first.audience === "nobody");
+    hidden = true;
+    await run(tick + 1);
+    // Reopen with empty decoder history and reset input numbering.
+    reconnecting = true;
+    first.socket.close();
+    await until(() => !peers.has(first.hero));
+    players[0] = connect(0);
+    reconnecting = false;
+    await run(tick + 1);
+    players[0].send({ type: "privacy", audience: "everyone" });
+    await until(() => players[0]?.audience === "everyone");
+    hidden = false;
+    await run(tick + 1);
+
+    console.log(
+      JSON.stringify({
+        validation: true,
+        players: users.length,
+        groupSize,
+        mixed,
+        appearances,
+        warmup,
+        ticks: size,
+        decoded,
+        transitionFrames,
+        actors,
+        checkpoints,
+        quickSaves,
+        reconnected: true,
+        privacy: true,
+      }),
+    );
+  } finally {
+    for (const p of players) p.socket.close();
+  }
+}

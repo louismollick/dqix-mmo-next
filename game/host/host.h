@@ -1,7 +1,7 @@
 /**
  * What stands in for the DS: a clock that only runs while the game waits, the
- * interrupts that end a wait, and the calls out to the server (all of them
- * are listed here).
+ * interrupts that end a wait, and shared calls out to the server.
+ * Model and sound imports live with their callers.
  */
 #pragma once
 
@@ -42,19 +42,17 @@ void ReadInput();
 /** An overlay's code and data are in memory now. */
 void OverlayLoaded(int overlayId);
 
-/** One picture's 3D: commands of the DS's 3D chip, each a word (its number, and from bit 8 how many words follow). */
+/** One frame of geometry. Each header stores the operation and its argument count from bit 8. */
 struct DrawList { unsigned int length, words[0x20000]; };
-#define DRAW_FROM_MEMORY 0xf0 // our own command: a list at an address, of so many bytes
-void DrawFromMemory(const void* list, unsigned int length);
-/** A write to one of the 3D chip's ports. */
-extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned int offset);
-
+void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top);
 /** The numbered lines to the ARM7. */
 enum Channel { CLOCK = 5, TOUCH = 6, SOUND = 7, POWER = 8, MICROPHONE = 9, WIRELESS = 10, SAVE = 11, RESET = 12, CARTRIDGE_SLOT = 13, CARD = 14 };
 /** An answer of the ARM7, for when the game next takes interrupts. */
 void Reply(unsigned int channel, unsigned int argument);
-/** A list of sound commands, as the game made it. */
-void RunSoundCommands(const void* list);
+/** Run pending sound commands in order before the game reuses their files. */
+extern "C" void FlushSoundCommands();
+unsigned int CurrentSoundBatch();
+bool SoundBatchDone(unsigned int batch);
 /** Sends the answers of the sound alarms that are due. */
 void PassSoundAlarms();
 
@@ -110,13 +108,19 @@ extern "C"
     __attribute__((import_module("env"), import_name("host_glyph"))) void host_glyph(void* dst, const void* glyph, int font, int style);
     /** A module's code and data land in memory: the server puts its function pointers right. */
     __attribute__((import_module("env"), import_name("host_module_loaded"))) void host_module_loaded(int overlayId);
-    /** Prints a line on the server, for debugging. */
-    __attribute__((import_module("env"), import_name("host_log"))) void host_log(const char* text, int a = 0, int b = 0);
     /** The game stopped for good. */
     __attribute__((import_module("env"), import_name("host_halt"), noreturn)) void host_halt(int reason);
 
     /** The save chip's 64 KB. */
     extern unsigned char gSaveMemory[0x10000];
+}
+
+// Pulse and fade colours are additive tints of the window's black ink.
+// Only the drawing routines call this, never the generic upload path.
+inline void host_window_tint(void* slot, unsigned short colour)
+{
+    host_canvas_palette(slot, 1);
+    host_tint(slot, slot, 2, colour);
 }
 
 extern "C" __attribute__((import_module("env"), import_name("host_party"))) int host_party(void* records);

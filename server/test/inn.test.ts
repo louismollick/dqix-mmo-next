@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
 import { packPicture, unpackPicture } from "@dqix/wire/picture";
 import { Decoder, Encoder } from "@dqix/wire/stream";
+import { Geometry } from "../../client/src/render/geometry.ts";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { BUTTONS, Console, loadProgram, type Program } from "../src/console.ts";
 import { Game } from "../src/game.ts";
@@ -257,7 +258,9 @@ withInn(
       const lounge = walk(BUTTONS.left);
       expect(lounge.guests.length).toBe(6);
       expect(
-        lounge.guests.every((m) => m.drawing.length > 0 && m.lists.size > 0 && m.textures.size > 0),
+        lounge.guests.every(
+          (m) => m.drawing.length > 0 && new Geometry().run(m).meshes.some(Boolean) && m.textures.length > 0,
+        ),
       ).toBe(true);
       if (stage === 1) {
         const same = decoder.decode(encoder.encode(shownBy(c, frame), [], 0));

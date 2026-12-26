@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "Filesystem/BackgroundLoader.h"
 #include "NitroSDK/Cache.h"
@@ -112,6 +113,8 @@ extern "C" ARM void func_ov003_021737e4(Struct_ov003_021737e4_2* arg0) {
             var35 = 3;
         }
         unsigned short* var36 = (unsigned short*)GetSubBG0ScreenBase();
+        int row = (arg0->unknown_d4_ - 1) * 0x100;
+        host_tile_run(var36 + row, 0x100, (0x80 + row) | (var35 << 12), true);
         for (int var37 = 0; var37 < 0x100; var37++) {
             *(var36 + var37 + (arg0->unknown_d4_ - 1) * 0x100) =
                 (unsigned short)(var37 + 0x80 + (arg0->unknown_d4_ - 1) * 0x100) | (unsigned short)(var35 << 12);

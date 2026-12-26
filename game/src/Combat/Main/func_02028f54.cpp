@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "Graphics/GlyphBitmapContext.h"
 #include "Graphics/GlyphMetrics.h"
@@ -17,6 +18,7 @@ extern "C" ARM void func_02028f54(void) {
         memset(glyphBitmapContext.pBitmap_0_, 0, 256 * 192 / 2);
     }
     unsigned short* var0 = static_cast<unsigned short*>(glyphBitmapContext.pBitmap_0_);
+    host_tile_run(var0, 32 * 24, 0, true);
     unsigned short var1 = 0;
     int var2;
     int var3;

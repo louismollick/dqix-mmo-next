@@ -38,3 +38,27 @@ test("clearing a private table requires the Clang table and callback and no impo
   obj.data = [];
   expect(check()).toBeUndefined();
 });
+
+test("direct drawing calls retire only their unused dispatch slots", () => {
+  for (const [table, from, to] of [
+    ["s_materialBindProcs", 0x020f1d18, 0x020b45e0],
+    ["s_meshDrawProcs", 0x020f1d28, 0x020b4b18],
+    ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce0, 0x020b99b0],
+    ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce4, 0x020b9a6c],
+    ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce8, 0x020ba264],
+    ["matrixCompositionProcs$756", 0x020f1e88, 0x020b9c80],
+    ["matrixCompositionProcs$1072", 0x020f1eb4, 0x020ba9e8],
+    ["matrixCompositionProcs$1261", 0x020f1ee4, 0x020bb278],
+  ] as const) {
+    const build = { compiled: new Map(), symbols: new Map(), usedData: new Set<string>() };
+    const slot = { module: "main", from, to, isCall: false };
+    const check = (target: number) => clearedPointer("main", { ...slot, to: target }, "", build);
+    expect(check(to)).toBeDefined();
+    expect(check(to + 4)).toBeUndefined();
+    build.usedData.add(table);
+    expect(check(to)).toBeUndefined();
+    build.usedData.clear();
+    build.usedData.add(`data_${from.toString(16).padStart(8, "0")}`);
+    expect(check(to)).toBeUndefined();
+  }
+});

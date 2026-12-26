@@ -1,3 +1,4 @@
+#include "Graphics/Draw.h"
 #include <globaldefs.h>
 #include "NitroSDK/Graphics3D/RenderConfig.h"
 
@@ -17,10 +18,10 @@ extern "C" ARM void func_ov015_0218ecd8(void* arg0) {
         Nitro3DRenderConfig::SubmitToFifo();
         func_0208b5b4(var0, var1, 0, 0x7fff);
     }
-    *(volatile unsigned int*)0x04000444 = 0;
+    Draw::push();
     _ZN8Object3D4DrawEb(*(void**)((char*)arg0 + 0x24), false);
     Nitro3DRenderConfig::SubmitToFifo();
-    *(volatile unsigned int*)0x04000448 = 1;
+    Draw::pop(1);
     *(unsigned short*)((char*)arg0 + 0x34) = *(unsigned short*)((char*)arg0 + 0x36) = 0;
     void* var2 = *(void**)((char*)arg0 + 0x24);
     var2 = *(void**)((char*)var2 + 8);

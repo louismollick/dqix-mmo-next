@@ -52,7 +52,8 @@ export type Route = {
   map: number;
   monster: number;
   previousDefeats?: number;
-  next?: Pick<Route, "monster" | "command" | "delay" | "approach">;
+  useHerb?: boolean;
+  next?: Pick<Route, "monster" | "command" | "delay" | "approach" | "useHerb">;
   aftermathTicks?: number;
   command: (active: number, hp: number, mp: number, round: number) => number[];
   after: number;
@@ -103,6 +104,7 @@ export async function fight(game: Session, name: string, route: Route) {
 
   // Adapt the remaining controls to the server's dialogue and turn timing.
   route.approach?.(keys);
+  let usedHerb = false;
   for (const stage of route.next ? [route, route.next] : [route]) {
     if (stage === route.next) {
       hold(stage.delay ?? 0);
@@ -116,6 +118,10 @@ export async function fight(game: Session, name: string, route: Route) {
     for (;;) {
       const status = party();
       if (!status) throw Error(`Missing battle status at server frame ${game.frame}`);
+      if (status.members.every((m) => m.hp === 0))
+        throw Error(
+          `${name} (monster ${stage.monster}) party defeated on round ${round} at server frame ${game.frame}`,
+        );
       if (!status.battle) break;
       if (game.frame - start > 24000) throw Error(`${name} stalled on round ${round}`);
       const member = status.members[status.active];
@@ -131,7 +137,12 @@ export async function fight(game: Session, name: string, route: Route) {
         round++;
       }
       previous = status.active;
-      press(...stage.command(status.active, member.hp, member.mp, round));
+      // In the late-game saves the Hero has one medicinal herb in slot two.
+      // None of these four vocations knows a healing spell.
+      if (stage.useHerb && !usedHerb && status.active === 0 && member.hp <= 0.45 * member.hpMax) {
+        press(right, down, a, down, a, a);
+        usedHerb = true;
+      } else press(...stage.command(status.active, member.hp, member.mp, round));
     }
     expect(round).toBeGreaterThan(1);
   }
@@ -190,7 +201,7 @@ export function journey(
         if (!hero) throw Error("Missing imported Hero");
         const game = await Game.open(db, program, hero.id, save);
         // Long battles can complete correctly while the encoder would disconnect
-        // a real player. Check both browser paths on every committed tick.
+        // a real player. Compare tracked and full packets and play the models every tick.
         const viewers = comparePictures(program);
         const session: Session = {
           console: game.console,
@@ -242,6 +253,10 @@ export function journey(
   );
 }
 
+// Cover the Gladiator with Whipping Boy, then reuse the menu cursor.
+export const cover = (round: number) =>
+  round === 1 ? [right, a, right, a, down, a] : [right, a, a, down, a];
+
 // Training moved Egg On to the last page and unlocked Double Up.
 // Raise the Gladiator's attack before building tension for Falcon Slash.
 const finish = falconStrike();
@@ -256,4 +271,14 @@ export const doubleUp: Route["command"] = (active, hp, mp, round) => {
     if (active === 1) return [right, a, up, up, a]; // Psyche Up
   }
   return finish(active, hp, mp, round);
+};
+
+// Strike on the second turn instead of spending it on Psyche Up. Keep
+// building tension and lowering defence while the Gladiator attacks.
+export const earlyStrike: Route["command"] = (active, hp, mp, round) => {
+  if (round === 1) return doubleUp(active, hp, mp, round);
+  if (active === 0) return [right, a, a, a]; // Egg On
+  if (active === 1) return round === 2 ? [right, a, left, a] : [right, a, a]; // Falcon Slash
+  if (active === 2) return round === 2 ? [down, a, down, a] : [down, a, a]; // Sap
+  return [a];
 };

@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { decodeDrawing } from "@dqix/wire/stream";
 import { BUTTONS, Console, type Input, type Language, loadProgram, type Program } from "./console.ts";
 import { Party } from "./party.ts";
+import { shownBy } from "./picture.ts";
 import { hasQuickSave, SLOT, storable, summarize } from "./save.ts";
 
 // Single-Hero saves from make-test-save, players 0..3. f0..f3 start
@@ -229,12 +232,19 @@ withSaves(
     party.join(second.player);
     for (; frame < 160; frame++) party.frame([]);
     expect(second.player.memory[0x020f8af9]).toBeLessThan(3);
+    // The local map marker exists before the rebuilt party panel does.
+    const joining = shownBy(second.player, frame).scene;
+    expect(joining.vitals).toBeNull();
+    expect(joining.mapHero).toBe(2);
     advance(600);
     expect(hero(second.player).slot).toBe(2);
+    for (const [slot, player] of party.players) {
+      expect(shownBy(player, frame).scene.mapHero ?? 0).toBe(slot);
+    }
     advance(1204, (f) => walkInput(f - 600));
     expect(host.player.memory[0x02108ea8 + 4]).toBe(1);
     advance(1400, fightInput);
-    advance(1704, fightInput);
+    advance(1812, fightInput);
     // The battle owner gets the award two frames before the other players.
     expect(hero(first.player).gold).toBeGreaterThan(first.home.gold);
     expect(hero(second.player).gold).toBe(second.home.gold);
@@ -243,6 +253,7 @@ withSaves(
     replay((visit) => visit.leave(1));
     expect([...party.players.keys()]).toEqual([0, 2]);
     advance(frame + 20);
+    expect(shownBy(second.player, frame).scene.mapHero).toBe(2);
     replay((visit) => {
       visit.leave(2);
       visit.frame([]);
@@ -312,7 +323,8 @@ withSaves(
 
     const restored = Party.restore(program, party.checkpoint());
     for (const run of [party, restored]) {
-      for (let f = 0; f < 60; f++) run.frame([]);
+      // Start the recording after the attack script's additional 96 ticks.
+      for (let f = 0; f < 156; f++) run.frame([]);
       for (const player of run.players.values()) {
         // Defend, the monster's attack and passive HP recovery. No other Hero action.
         expect(battle(player)).toEqual({
@@ -325,7 +337,25 @@ withSaves(
           ],
         });
       }
-      for (let f = 0; f < 500; f++) run.frame([]);
+      // Compare the absent host's popup animation and the single-picture target
+      // cursor with the original sprite commands, including their display ticks.
+      const host = run.players.get(0);
+      if (!host) throw Error("missing host");
+      const sprites = createHash("sha256");
+      let previous = -1;
+      const sample = (tick: number) => {
+        const { drawing, drawingNumber } = shownBy(host, tick);
+        if (previous === drawingNumber) return;
+        previous = drawingNumber;
+        for (let i = 0; i < drawing.length; i += 1 + ((drawing[i] ?? 0) >>> 8)) {
+          if (drawing[i] === 0x7f5)
+            sprites.update(Uint32Array.of(tick)).update(decodeDrawing(drawing.subarray(i, i + 8)).drawing);
+        }
+      };
+      for (let f = 1; f <= 500; f++) {
+        run.frame([]);
+        sample(f);
+      }
       for (const [slot, player] of run.players) {
         const original = players[slot];
         if (!original) throw new Error("unexpected seat");
@@ -334,7 +364,11 @@ withSaves(
       // Seat 2 and the returning host defend. Only the returning owner can win.
       defend(run, 0, 2);
       expect(run.canSuspend([1])).toBe(true);
-      confirm(run, 100, 1);
+      for (let f = 0; f < 100; f++) {
+        run.frame([{ buttons: 0 }, fightInput(f, 1)]);
+        sample(500 + 3 * 24 + f + 1);
+      }
+      expect(sprites.digest("hex")).toBe("af9e4b4f59f3e72448505fd4267a824cb510cf0f49c5073ebdca87cabd2e8f75");
       for (const player of run.players.values()) {
         expect(battle(player).turn).toBe(2);
         expect(battle(player).actions).toContainEqual([1, 1]);
@@ -375,7 +409,13 @@ for (const missing of [0, 1]) {
         expect(player.game.party_field_ready()).toBe(Number(slot === present || slot === 1));
         expect(hero(player)).toMatchObject({ slot, gold: home.gold + 20, xp: home.xp + 15 });
       }
-      confirm(party, 700, missing);
+      // The absent guest can already be back in the field. Further presses
+      // there can start another encounter while the host is reading results.
+      for (let f = 0; f < 700 && !players[missing]?.player.game.party_field_ready(); f++) {
+        const inputs: Input[] = [];
+        inputs[missing] = fightInput(f, missing);
+        party.frame(inputs);
+      }
       for (const [slot, { player, home }] of players.entries()) {
         expect(player.game.party_field_ready()).toBe(1);
         expect(hero(player)).toMatchObject({ slot, gold: home.gold + 20, xp: home.xp + 15 });

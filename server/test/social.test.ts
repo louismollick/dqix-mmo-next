@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
-import { DISPLAY_VERSION } from "@dqix/wire/messages";
 import type { SocialAction, SocialEvent } from "@dqix/wire/social";
 import { Decoder } from "@dqix/wire/stream";
+import { Geometry } from "../../client/src/render/geometry.ts";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { loadProgram, type Program } from "../src/console.ts";
 import { Game } from "../src/game.ts";
@@ -38,18 +38,15 @@ function clients(p: Program, accounts: Accounts, origin: string) {
     game.checkpoint();
     return { hero, cookie: `session=${accounts.signIn(code)}` };
   }
-  function connect({ hero, cookie }: { hero: string; cookie: string }, compact = false) {
-    const socket = new WebSocket(
-      `${origin.replace("http", "ws")}/game?hero=${hero}&display=${DISPLAY_VERSION}${compact ? "&poses=1" : ""}`,
-      {
-        headers: { origin, cookie },
-      },
-    );
+  function connect({ hero, cookie }: { hero: string; cookie: string }) {
+    const socket = new WebSocket(`${origin.replace("http", "ws")}/game?hero=${hero}`, {
+      headers: { origin, cookie },
+    });
     socket.binaryType = "arraybuffer";
     const events: SocialEvent[] = [];
     const send = (m: SocialAction) => socket.send(JSON.stringify(m));
     socket.onopen = () => send({ type: "online" });
-    const views: { frame: number; models: number; ids: string[]; pose: boolean }[] = [];
+    const views: { frame: number; models: number; ids: string[]; meshes: number }[] = [];
     const decoder = new Decoder(new ArtReader(p.rom));
     socket.onmessage = ({ data }) => {
       if (typeof data === "string") events.push(JSON.parse(data));
@@ -59,7 +56,7 @@ function clients(p: Program, accounts: Accounts, origin: string) {
           frame: picture.frame,
           models: picture.ghosts.length,
           ids: picture.scene.ghosts ?? [],
-          pose: !!picture.ghosts[0]?.pose,
+          meshes: picture.ghosts[0] ? new Geometry().run(picture.ghosts[0]).meshes.filter(Boolean).length : 0,
         });
       }
     };
@@ -101,7 +98,7 @@ function clients(p: Program, accounts: Accounts, origin: string) {
 }
 
 test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
-  "privacy and blocking remove both Heroes from every plain and compact view through reconnect",
+  "privacy and blocking remove both Heroes from both views through reconnect",
   async () => {
     const site = mkdtempSync(join(tmpdir(), "visibility-"));
     mkdirSync(join(site, "assets"));
@@ -123,71 +120,65 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       const hidden = db.query<{ frame: number }, [string]>(
         "SELECT frame FROM hidden WHERE hero=? ORDER BY frame",
       );
-      for (const [left, right] of [
-        [false, false],
-        [true, true],
-        [true, false],
-      ] as const) {
-        const pair = () => [connect(first, left), connect(second, right)] as const;
-        const visible = async (sockets: ReturnType<typeof pair>) => {
+      const pair = () => [connect(first), connect(second)] as const;
+      const visible = async (sockets: ReturnType<typeof pair>) => {
+        await Promise.all(
+          sockets.map(async (s, i) => {
+            const peer = i ? first : second;
+            await s.wait((e) => e.type === "roster" && e.nearby.some((x) => x.id === peer.hero));
+            await s.expectGhosts(1);
+            expect(s.views.at(-1)?.ids).toEqual([peer.hero]);
+            expect(s.views.at(-1)?.meshes).toBeGreaterThan(0);
+          }),
+        );
+      };
+      let playing = pair();
+      await visible(playing);
+      for (const block of [false, true]) {
+        const change = (hide: boolean): SocialAction =>
+          block
+            ? { type: "protect", id: second.hero, mode: hide ? "block" : "allow" }
+            : { type: "privacy", audience: hide ? "nobody" : "everyone" };
+        db.exec("DELETE FROM hidden");
+        for (const s of playing) s.events.length = 0;
+        playing[0].send(change(true));
+        const disappeared = async (sockets: ReturnType<typeof pair>) => {
           await Promise.all(
             sockets.map(async (s, i) => {
-              const peer = i ? first : second;
-              await s.wait((e) => e.type === "roster" && e.nearby.some((x) => x.id === peer.hero));
-              await s.expectGhosts(1);
-              expect(s.views.at(-1)?.ids).toEqual([peer.hero]);
-              expect(s.views.at(-1)?.pose).toBe(i ? right : left);
+              const roster = await s.wait((e) => e.type === "roster");
+              if (roster?.type !== "roster") throw new Error("Missing roster");
+              // The person who blocked must still have their own unblock control.
+              const { protections, ...publicRoster } = roster;
+              expect(protections.map((x) => x.id)).toEqual(block && !i ? [second.hero] : []);
+              expect(roster.nearby).toEqual([]);
+              expect(JSON.stringify(publicRoster)).not.toContain(i ? first.hero : second.hero);
+              await s.expectGhosts(0);
             }),
           );
         };
-        let playing = pair();
-        await visible(playing);
-        for (const block of [false, true]) {
-          const change = (hide: boolean): SocialAction =>
-            block
-              ? { type: "protect", id: second.hero, mode: hide ? "block" : "allow" }
-              : { type: "privacy", audience: hide ? "nobody" : "everyone" };
-          db.exec("DELETE FROM hidden");
-          for (const s of playing) s.events.length = 0;
-          playing[0].send(change(true));
-          const disappeared = async (sockets: ReturnType<typeof pair>) => {
-            await Promise.all(
-              sockets.map(async (s, i) => {
-                const roster = await s.wait((e) => e.type === "roster");
-                if (roster?.type !== "roster") throw new Error("Missing roster");
-                // The person who blocked must still have their own unblock control.
-                const { protections, ...publicRoster } = roster;
-                expect(protections.map((x) => x.id)).toEqual(block && !i ? [second.hero] : []);
-                expect(roster.nearby).toEqual([]);
-                expect(JSON.stringify(publicRoster)).not.toContain(i ? first.hero : second.hero);
-                await s.expectGhosts(0);
-              }),
-            );
-          };
-          await disappeared(playing);
-          // Let the server close the old sockets so queued frames drain before the close.
-          const fresh = pair();
-          await Promise.all(playing.map((s) => s.closed));
-          await disappeared(fresh);
-          fresh[0].send(change(false));
-          await visible(fresh);
-          for (const i of [0, 1] as const) {
-            const ticks = new Set(hidden.all(i ? second.hero : first.hero).map((row) => row.frame));
-            const received: number[] = [];
-            for (const s of [playing[i], fresh[i]]) {
-              const restricted = s.views.filter((v) => !v.frame || ticks.has(v.frame));
-              expect(restricted.some((v) => v.frame > 0)).toBe(true);
-              expect(restricted.filter((v) => v.models || v.ids.length)).toEqual([]);
-              received.push(...restricted.map((v) => v.frame).filter(Boolean));
-              // Only the removal and restoration rosters consumed above are expected.
-              expect(s.events.filter((e) => e.type === "roster")).toEqual([]);
-            }
-            expect(received).toEqual([...ticks]);
+        await disappeared(playing);
+        // Let the server close the old sockets so queued frames drain before the close.
+        const fresh = pair();
+        await Promise.all(playing.map((s) => s.closed));
+        await disappeared(fresh);
+        fresh[0].send(change(false));
+        await visible(fresh);
+        for (const i of [0, 1] as const) {
+          const ticks = new Set(hidden.all(i ? second.hero : first.hero).map((row) => row.frame));
+          const received: number[] = [];
+          for (const s of [playing[i], fresh[i]]) {
+            const restricted = s.views.filter((v) => !v.frame || ticks.has(v.frame));
+            expect(restricted.some((v) => v.frame > 0)).toBe(true);
+            expect(restricted.filter((v) => v.models || v.ids.length)).toEqual([]);
+            received.push(...restricted.map((v) => v.frame).filter(Boolean));
+            // Only the removal and restoration rosters consumed above are expected.
+            expect(s.events.filter((e) => e.type === "roster")).toEqual([]);
           }
-          playing = fresh;
+          expect(received).toEqual([...ticks]);
         }
-        await Promise.all(playing.map((s) => s.close()));
+        playing = fresh;
       }
+      await Promise.all(playing.map((s) => s.close()));
     } finally {
       await server.stop();
       db.close();
@@ -227,6 +218,20 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       await b.wait((e) => e.type === "roster");
       if (local?.type !== "roster") throw new Error("Missing map");
       await Promise.all([a.expectGhosts(1), c.expectGhosts(1), b.expectGhosts(0)]);
+      const peer = local.nearby.find((m) => m.id === other.hero);
+      if (!peer) throw Error("Missing peer");
+      // The first profile refresh after reopening the game can overwrite a
+      // synthetic level change before the next roster broadcast.
+      const firstFrame = c.frame;
+      for (let i = 0; i < 200 && c.frame < firstFrame + 30; i++) await Bun.sleep(20);
+      expect(c.frame).toBeGreaterThanOrEqual(firstFrame + 30);
+      const level = peer.level === 99 ? 98 : peer.level + 1;
+      const update = db.query("UPDATE profiles SET level=? WHERE hero=?");
+      update.run(level, other.hero);
+      const refreshed = await a.wait((e) => e.type === "roster" && e.nearby.some((m) => m.level === level));
+      if (refreshed?.type !== "roster") throw Error("Missing roster");
+      expect(refreshed.nearby).toEqual([{ ...peer, level }]);
+      update.run(peer.level, other.hero);
       c.send({ type: "inspect", id: host.hero });
       const card = await c.wait((e) => e.type === "card");
       if (card?.type !== "card" || !card.collection) throw new Error("Missing Hero card");
@@ -283,10 +288,27 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
         ).status,
       ).toBe(409);
       await c.close();
-      const before = b.frame;
+      // The absent host has no socket to close. A rollback in the guest's
+      // write must discard both in-memory games before the next reconnect.
+      const saved = db.query<{ frame: number }, [string]>("SELECT frame FROM games WHERE hero=?");
+      const hostTick = saved.get(host.hero)?.frame,
+        guestTick = saved.get(guest.hero)?.frame;
+      if (!hostTick || !guestTick) throw Error("Missing Visit");
+      db.exec(`CREATE TEMP TRIGGER fail_visit BEFORE UPDATE OF frame ON games WHEN OLD.hero='${guest.hero}'
+        BEGIN SELECT RAISE(ROLLBACK,'Visit rolled back'); END;`);
+      await b.closed;
+      expect(b.frame).toBe(guestTick);
+      expect(saved.get(host.hero)?.frame).toBe(hostTick);
+      expect(saved.get(guest.hero)?.frame).toBe(guestTick);
+      db.exec("DROP TRIGGER fail_visit");
+      b = connect(guest);
       a = connect(host);
-      await b.wait(together);
-      expect(b.frame).toBeGreaterThan(before);
+      await Promise.all([a.wait(together), b.wait(together)]);
+      // Either socket can wake the Visit while the other is still connecting.
+      expect(Math.min((a.views[0]?.frame ?? 0) - hostTick, (b.views[0]?.frame ?? 0) - guestTick)).toBe(1);
+      const advanced = (saved.get(host.hero)?.frame ?? 0) - hostTick;
+      expect(advanced).toBeGreaterThan(0);
+      expect(saved.get(guest.hero)?.frame).toBe(guestTick + advanced);
       await Promise.all([a.close(), b.close()]);
       await server.stop();
       db.close();
@@ -355,4 +377,50 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     }
   },
   35000,
+);
+
+test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
+  "a failed commit stops only its owner and publishes no uncommitted frame",
+  async () => {
+    const site = mkdtempSync(join(tmpdir(), "commit-"));
+    mkdirSync(join(site, "assets"));
+    const p = loadProgram(DQIX_ROM);
+    const db = openDatabase(join(site, "db"));
+    const accounts = new Accounts(db);
+    const server = start(p, accounts, { port: 0, site });
+    const { connect, provision } = clients(p, accounts, server.url.origin);
+    try {
+      const first = await provision("f0"),
+        second = await provision("f2");
+      const a = connect(first),
+        b = connect(second);
+      await Promise.all([a.expectGhosts(1), b.expectGhosts(1)]);
+      db.exec(`CREATE TEMP TABLE parents(id INTEGER PRIMARY KEY);
+        CREATE TEMP TABLE deferred(id INTEGER REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TEMP TRIGGER fail_commit AFTER UPDATE OF frame ON games WHEN NEW.hero='${second.hero}'
+        BEGIN INSERT INTO deferred VALUES(1); END;`);
+      await b.closed;
+      expect(db.inTransaction).toBe(false);
+      expect(db.query("SELECT frame FROM games WHERE hero=?").get(second.hero)).toEqual({ frame: b.frame });
+      const last = a.frame;
+      await a.expectGhosts(0);
+      expect(a.frame).toBeGreaterThan(last);
+      db.exec("DROP TRIGGER fail_commit");
+      const d = connect(second);
+      await Promise.all([a.expectGhosts(1), d.expectGhosts(1)]);
+      expect(d.views[0]?.frame).toBe(b.frame + 1);
+      db.exec(`CREATE TEMP TRIGGER fail_one BEFORE UPDATE OF frame ON games WHEN NEW.hero='${first.hero}'
+        BEGIN SELECT RAISE(ABORT,'one game failed'); END;`);
+      await a.closed;
+      const before = d.frame;
+      await d.expectGhosts(0);
+      expect(d.frame).toBeGreaterThan(before);
+      await d.close();
+    } finally {
+      await server.stop();
+      db.close();
+      rmSync(site, { recursive: true });
+    }
+  },
+  30000,
 );

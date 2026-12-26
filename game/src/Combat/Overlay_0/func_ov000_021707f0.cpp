@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include <GameState/GameState.h>
 #include <NitroSDK/Cache.h>
@@ -161,6 +162,7 @@ extern "C" ARM void DrawCoupDeGraceHighlight_ov000_021707f0(Struct_ov000_021707f
         }
     }
     CleanInvalidateCacheRange((const void*)(panel->highlightColors_430_), 4);
+    for (int i = 0; i < 2; i++) host_window_tint(&panel->highlightColors_430_[i], panel->highlightColors_430_[i]);
     LoadToSubObjStandardPalette(panel->highlightColors_430_, 0x142, 4);
     ((OBJSpriteSet*)(spriteSet))->DrawMetatile((OBJSpriteSet::Metatile*)(metatiles->highlightMetatile_320_));
 }

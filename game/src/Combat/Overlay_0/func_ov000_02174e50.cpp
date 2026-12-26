@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "std_library_functions.h"
@@ -24,6 +25,7 @@ extern "C" ARM void UpdateShakingPanelColor_ov000_02174e50(char* battleUI, int m
         if (3.14f <= angle) {
             unsigned short white = 0x7fff;
             memcpy(*(void**)(battleUI + 0x178), &white, 2);
+            host_canvas_palette(*(void**)(battleUI + 0x178), 10);
             ((BGLayer*)(battleUI + 0x8c4))->UploadPaletteData(memberIndex + 2, 0xf, (const void*)(*(void**)(battleUI + 0x178)), 2);
             panel->flags_24_ &= ~8;
             panel->flashAngle_40_ = 0.0f;
@@ -40,6 +42,7 @@ extern "C" ARM void UpdateShakingPanelColor_ov000_02174e50(char* battleUI, int m
             if (blue > 31) blue = 31;
             unsigned short flashColor = 0x1f | (green << 5) | (blue << 10);
             memcpy(*(void**)(battleUI + 0x178), &flashColor, 2);
+            host_window_tint(*(void**)(battleUI + 0x178), flashColor);
             ((BGLayer*)(battleUI + 0x8c4))->UploadPaletteData(memberIndex + 2, 0xf, (const void*)(*(void**)(battleUI + 0x178)), 2);
             panel->flashColor_80_ = flashColor;
         }

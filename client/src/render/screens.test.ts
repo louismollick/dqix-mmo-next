@@ -1,22 +1,26 @@
 import { expect, test } from "bun:test";
 import { readerLines, type TextBox } from "../game/reader-text";
-import { FlatPicture } from "./flat.ts";
+import { BRUSH, FlatPicture } from "./flat.ts";
 import { Polygons } from "./geometry.ts";
 import { Layout } from "./layout.ts";
 import { nameplate, portraitBox } from "./portrait.ts";
 import { backgroundCrop, classic, extraWidth, stylus } from "./screens.ts";
 
-function award(overlays: number[]) {
+function award(overlays: number[], panels = false) {
   const main = new FlatPicture();
   main.hasWorld = true;
   const second = new FlatPicture();
-  for (let y = 20; y < 90; y++) second.front.fill(0x0c0c0c, 256 * y + 40, 256 * y + 216);
+  for (let y = 17; y < 93; y++) {
+    second.layers.fill(16 << 2, 256 * y + 37, 256 * y + 219);
+    second.brushes.fill(BRUSH.BORDER, 256 * y + 37, 256 * y + 219);
+  }
+  if (panels) second.brushes[1] = BRUSH.SPRITE_TEXT;
   return new Layout(43).update({
     main,
     second,
     isMainOnTop: true,
     polygons: new Polygons(),
-    scene: { overlays, place: 1, map: "" },
+    scene: { overlays, place: 1, map: "", vitals: { battle: true, active: -1, members: [] } },
     movie: null,
   });
 }
@@ -24,6 +28,11 @@ function award(overlays: number[]) {
 test("a fresh display sees battle rewards without seeing a command first", () => {
   expect(award([0]).pieces.some((p) => p.solid === 0.7)).toBe(true);
   expect(award([3]).pieces.some((p) => p.solid === 0.7)).toBe(false);
+});
+test("party text keeps the last command window in place while the active member clears", () => {
+  const plan = award([0], true);
+  expect(plan.pieces.find((p) => p.solid === 0.85)?.part).toMatchObject({ x: 37, y: 17, w: 182, h: 76 });
+  expect(plan.pieces.some((p) => p.solid === 0.7)).toBe(false);
 });
 test("Classic keeps a full lower screen with a separate non-interactive upper screen", () => {
   for (const mainOnTop of [true, false]) {

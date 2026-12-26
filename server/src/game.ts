@@ -2,7 +2,8 @@ import type { Database } from "bun:sqlite";
 import type { HeroCollection, TitleId } from "@dqix/wire/collection";
 import type { Opening } from "@dqix/wire/messages";
 import { packPicture, unpackPicture } from "@dqix/wire/picture";
-import { readCollection, recordMaps } from "./collection.ts";
+import { readSnapshot, writeSnapshot } from "./checkpoint.ts";
+import { readCollection, recordProgress } from "./collection.ts";
 import { BUTTONS, Console, type Guest, type Input, type Language, type Program } from "./console.ts";
 import { takePicture } from "./picture.ts";
 import { hasAdventureLog, hasQuickSave, resumeSlot, SLOT, storable, summarize } from "./save.ts";
@@ -16,17 +17,32 @@ export type GameRecord = {
   checkpoint: number;
   held: string;
 };
-export function readSnapshot(db: Database, hero: string) {
-  const snapshot = db
-    .query<{ state: Uint8Array }, [string]>("SELECT state FROM snapshots WHERE hero=?")
-    .get(hero);
-  if (!snapshot) throw new Error("Missing game snapshot");
-  return Bun.zstdDecompressSync(snapshot.state);
-}
-
 // A solo session may have been opened before this Hero joined a Visit.
 // Frame alone cannot detect that change. Match the seat in the write itself.
 const ownership = "hero=? AND frame=? AND (SELECT host FROM seats WHERE hero=games.hero) IS ?";
+
+// Run before accepting connections. A Visit cannot replay with even one
+// incompatible seat. Deleting a game also clears its journal and snapshots.
+// Stored saves are never touched: only valid ones are ever written.
+export function resetIncompatibleGames(db: Database, version: string) {
+  const count = db.transaction(() => {
+    const games = db
+      .query<{ hero: string; host: string | null }, [string]>(`
+      SELECT g.hero,s.host FROM games g LEFT JOIN seats s ON s.hero=g.hero
+      WHERE g.version<>?1 OR s.host IN (
+        SELECT host FROM seats JOIN games USING(hero) WHERE version<>?1
+      )`)
+      .all(version);
+    const dissolve = db.query("DELETE FROM visits WHERE host=?");
+    const discard = db.query("DELETE FROM games WHERE hero=?");
+    for (const { hero, host } of games) {
+      if (host) dissolve.run(host);
+      discard.run(hero);
+    }
+    return games.length;
+  })();
+  if (count) console.info(`Game build changed. Reset ${count} Heroes to their last save or creation.`);
+}
 
 type Change = { frame: number; pressed: string };
 
@@ -50,7 +66,7 @@ async function boot(game: Console, pause: () => Promise<void>) {
 export class Game {
   frame = 0;
   #profile = "";
-  readonly #phase: number;
+  readonly phase: number;
   title: TitleId | null;
   #pressed = JSON.stringify({ buttons: 0 });
   #save: Uint8Array | null;
@@ -64,7 +80,7 @@ export class Game {
     // Heroes started together would otherwise all compress their snapshots
     // and export their Quick Saves during the same tick. The ID is stable
     // across reconnects and independent of the game's random state.
-    this.#phase = Number.parseInt(hero.slice(0, 6), 16) || 0;
+    this.phase = Number.parseInt(hero.slice(0, 6), 16) || 0;
     this.#save = save;
     this.title = (save && readCollection(save)?.titles[0]) ?? null;
   }
@@ -121,8 +137,7 @@ export class Game {
     if (db.query("SELECT 1 FROM seats WHERE hero=?").get(hero))
       throw new Error("Resume this Hero with its Visit");
     const record = db.query<GameRecord, [string]>("SELECT * FROM games WHERE hero=?").get(hero);
-    if (record && record.version !== program.version)
-      throw new Error("this Hero needs the previous game build");
+    if (record && record.version !== program.version) throw new Error("Incompatible game checkpoint");
     const game = new Console(program, {
       language,
       bootTime: Math.floor(Date.now() / 1000),
@@ -184,20 +199,20 @@ export class Game {
   }
 
   #snapshot(state: Uint8Array) {
-    this.db
-      .query("INSERT OR REPLACE INTO snapshots VALUES(?,?)")
-      .run(this.hero, Bun.zstdCompressSync(state, { level: 1 }));
+    writeSnapshot(this.db, this.hero, state);
     this.db.query("DELETE FROM inputs WHERE hero=?").run(this.hero);
   }
 
   checkpoint(state = this.console.state(), host: string | null = null) {
-    this.db.transaction(() => {
+    const write = () => {
       const result = this.db
         .query(`UPDATE games SET checkpoint=frame,held=? WHERE ${ownership}`)
         .run(this.#pressed, this.hero, this.frame, host);
       if (!result.changes) throw new Error("stale checkpoint");
       this.#snapshot(state);
-    })();
+    };
+    if (this.db.inTransaction) write();
+    else this.db.transaction(write)();
   }
 
   background() {
@@ -262,7 +277,7 @@ export class Game {
       // Guest cards come from other games and cannot be replayed from keys.
       // Take the first periodic snapshot 15–55 seconds into play, away
       // from boot and the first minute's export. Keep the 3600-tick period.
-      if (added || this.frame % 3600 === 900 + (this.#phase % 2400)) this.checkpoint();
+      if (added || this.frame % 3600 === 900 + (this.phase % 2400)) this.checkpoint();
       return firsts;
     })();
   }
@@ -270,7 +285,7 @@ export class Game {
   // Only solo play comes through advance(). Retry once a second when due,
   // even if the player closed the tab or spent the last minute in a battle.
   #autosave() {
-    if (this.frame < 60 || this.frame % 60 !== this.#phase % 60) return;
+    if (this.frame < 60 || this.frame % 60 !== this.phase % 60) return;
     if (this.#save) {
       const last = this.db
         .query<{ frame: number }, [string]>("SELECT frame FROM portable WHERE hero=?")
@@ -298,13 +313,14 @@ export class Game {
       .run(Number(automatic), save, Date.now(), this.hero);
     this.db.query("INSERT OR REPLACE INTO portable VALUES (?,?)").run(this.hero, this.frame);
     this.#save = save.slice();
-    this.title = readCollection(save)?.titles[0] ?? null;
-    return recordMaps(this.db, this.hero, save);
+    const { title, firsts } = recordProgress(this.db, this.hero, save);
+    this.title = title;
+    return firsts;
   }
 
   beforeFrame() {
-    // The field's overlay (3) hands control to the X menu (2) before the
-    // menu paints. Submenus can replace both screens for arbitrarily long.
+    // Both the overworld (0) and towns (3) hand control to the X menu (2)
+    // before it paints. Submenus can replace both screens for arbitrarily long.
     const overlay = this.console.memory[0x01ffd364];
     const writes = this.console.saveWrites;
     return { overlay, writes, page: this.#innPage() };
@@ -348,12 +364,14 @@ export class Game {
       !page &&
       this.#innPage() &&
       this.console.view.getUint32(0x04000050, true) === 0x10000158;
-    if ((overlay === 3 && next === 2) || openedBook) {
+    const openedMenu = (overlay === 0 || overlay === 3) && next === 2;
+    const returned = (next === 0 || next === 3) && overlay !== next;
+    if (openedMenu || openedBook) {
       const picture = takePicture(this.console);
       this.db
         .query("INSERT OR REPLACE INTO backgrounds VALUES (?,?)")
         .run(this.hero, Bun.zstdCompressSync(packPicture(picture)));
-    } else if (next === 3 && (overlay !== 3 || (page && !this.#innPage()))) {
+    } else if (returned || (next === 3 && page && !this.#innPage())) {
       this.db.query("DELETE FROM backgrounds WHERE hero=?").run(this.hero);
     }
     // A new Hero has a name long before the first church save. Show

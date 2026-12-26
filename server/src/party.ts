@@ -98,7 +98,7 @@ export class Party {
       // The winning action may already have been submitted. A legacy boss
       // also needs the host to finish the victory message to release rewards.
       const recaps = [...this.#players].filter(
-        ([slot, player]) => absent.includes(slot) && player.game.party_recap?.(0),
+        ([slot, player]) => absent.includes(slot) && player.game.party_recap(0),
       );
       if (recaps.length) return { recaps };
       return;
@@ -122,7 +122,7 @@ export class Party {
     const decision = this.#suspension(absent);
     if (!decision) return false;
     if (decision.recaps) {
-      for (const [, player] of decision.recaps) player.game.party_recap?.(1);
+      for (const [, player] of decision.recaps) player.game.party_recap(1);
       return true;
     }
     for (const player of this.#players.values()) player.game.party_suspend(decision.pending, decision.owner);

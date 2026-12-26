@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "NitroSDK/Cache.h"
@@ -33,6 +34,7 @@ extern "C" ARM void LoadPartyColorContrastColors_ov002_02161a8c() {
         int paletteEntry = (memberIndex + 9) * 16;
         CleanInvalidateCacheRange((const void*)(contrastColor), 2);
         paletteEntry += 13;
+        host_canvas_palette(contrastColor, contrastColor == contrastColors ? 2 : 10);
         LoadToMainObjStandardPalette(contrastColor, paletteEntry * 2, 2);
     }
 }

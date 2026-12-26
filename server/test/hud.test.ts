@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { FlatChip } from "../../client/src/render/flat.ts";
 import { readGlyphs } from "../../client/src/render/fonts.ts";
-import { LetterFinder } from "../../client/src/render/letters.ts";
+import { Fonts } from "../../client/src/render/letters.ts";
 import { Memory } from "../../client/src/render/memory.ts";
 import { BUTTONS, Console, loadProgram } from "../src/console.ts";
 import { takePicture } from "../src/picture.ts";
@@ -32,13 +32,13 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)("X menu and Everyday Items show the sa
 
   const { rom } = program;
   const glyphs = readGlyphs(rom.file("data/pack_lv5/fi_s7.bin"), rom.file("data/pack_lv5/fd_s7.bin"));
-  const finder = new LetterFinder([{ glyphs, family: "Nunito", weight: 600 }]);
+  const finder = new Fonts([{ glyphs, family: "Nunito", weight: 600 }]);
   const memory = new Memory();
   const main = new FlatChip(memory, memory.main, finder);
   const second = new FlatChip(memory, memory.second, finder);
   const row = (chip: FlatChip, y: number) => {
     chip.draw();
-    chip.findLetters();
+    chip.prepareLetters();
     return chip.picture.letters
       .filter((l) => l.y === y)
       .sort((a, b) => a.x - b.x)
@@ -49,7 +49,8 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)("X menu and Everyday Items show the sa
   // The game measures numbers before writing them into the tiles. A wrong width
   // can push the last digits and the gold symbol past the edge of the window.
   const checkHud = () => {
-    memory.load(takePicture(game).memory);
+    const picture = takePicture(game);
+    memory.load(picture.memory, picture.origins, program.rom);
     expect(row(main, 170)).toBe(`${gold}<G>`);
     expect(row(second, 179).split("Lv.")[1]).toBe(String(level));
   };

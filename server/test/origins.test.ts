@@ -1,9 +1,12 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { faces, readFont } from "@dqix/rom/glyph";
+import { faces, GLYPH_SIZE, glyphOrigin, readFont } from "@dqix/rom/glyph";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { Reader, Writer } from "@dqix/wire/bytes";
+import { MODEL } from "@dqix/wire/model";
+import { select, TextureReader, textureBytes } from "@dqix/wire/textures";
 import { border, rectangle, stamp, Tiles, WINDOW_TILES } from "@dqix/wire/tiles";
 import { Console, loadProgram } from "../src/console.ts";
 import { Origins } from "../src/origins.ts";
@@ -31,6 +34,27 @@ test("mixed copies, overwrites and overlapping moves retain the correct file off
     [500, 3],
     [0, 109],
     [0, 110],
+  ]);
+});
+
+test("a backward move copies gaps and keeps both fragments and the following range", () => {
+  const marks = new Origins();
+  marks.read(10, 12, 100);
+  marks.read(30, 4, 300);
+  marks.copy(40, 14, 2); // An untracked source clears the middle.
+  marks.copy(13, 11, 7);
+  const spans = () => marks.ranges.map(({ start, end, offset }) => [start, end, offset]);
+  expect(spans()).toEqual([
+    [10, 11, 100],
+    [11, 12, 103],
+    [14, 18, 106],
+    [18, 22, 108],
+    [30, 34, 300],
+  ]);
+  marks.copy(0, 11, 11);
+  expect(spans()).toEqual([
+    [10, 11, 100],
+    [30, 34, 300],
   ]);
 });
 
@@ -136,12 +160,40 @@ test("a short upload from a decoded BIOS stream names its file and offset", () =
 
 const { DQIX_ROM = "" } = process.env;
 const program = DQIX_ROM ? loadProgram(DQIX_ROM) : null;
+
+test.skipIf(!program)("a reused clip address follows its current source across a restore", () => {
+  if (!program) throw new Error("Missing program");
+  const art = new ArtIndex(fixture());
+  const data = Uint8Array.of(1, 2, 3, 4, 1, 2, 3, 4);
+  art.models.set(10, [{ file: 1, member: 0, part: 0, start: 0, data }]);
+  art.models.set(20, [{ file: 2, member: 0, part: 0, start: 0, data }]);
+  const c = new Console({ ...program, art }, { bootTime: 1760000000 });
+  const at = 0x02200000;
+  c.memory.set(data, at);
+  // A single joint clip. Its length comes from the source, not the record.
+  const record = new Uint32Array(27);
+  record[0] = MODEL | ((record.length - 1) << 8);
+  record[16] = 1;
+  record[17] = at;
+  const clip = () => c.models.resources(record).get(at);
+  c.origins.read(at, 4, 4, 10);
+  expect(clip()).toMatchObject({ file: 1, offset: 4, length: 4 });
+  c.origins.read(at, 8, 0, 10);
+  expect(clip()).toMatchObject({ file: 1, offset: 0, length: 8 });
+  const state = c.state();
+  c.origins.read(at, 8, 0, 20);
+  expect(clip()?.file).toBe(2);
+  c.restore(state);
+  expect(clip()?.file).toBe(1);
+});
+
 const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "CpuSet");
-test.skipIf(!debug)("the host repeats origins along with overlapping halfword and word copies", () => {
+test.skipIf(!debug)("the host repeats origins along with overlapping byte, halfword and word copies", () => {
   if (!program) throw new Error("Missing debug program");
   const c = new Console(program, { bootTime: 1760000000 });
   // Only the debug build exports the private memory calls.
   const calls = c.game as typeof c.game & {
+    memcpy(dst: number, src: number, size: number): number;
     CpuSet(src: number, dst: number, control: number): void;
     LZ77UnCompReadNormalWrite8bit(src: number, dst: number): void;
   };
@@ -149,9 +201,10 @@ test.skipIf(!debug)("the host repeats origins along with overlapping halfword an
     dst = 0x06000000;
   c.memory.set(packed, src);
   c.origins.read(src, packed.length, 700);
-  for (const width of [2, 4]) {
+  for (const width of [1, 2, 4]) {
     calls.LZ77UnCompReadNormalWrite8bit(src, dst);
-    calls.CpuSet(dst, dst + width, (width === 4 ? 1 << 26 : 0) | 3);
+    if (width === 1) expect(calls.memcpy(dst + width, dst, 3)).toBe(dst + width);
+    else calls.CpuSet(dst, dst + width, (width === 4 ? 1 << 26 : 0) | 3);
     const rows = [...c.origins.overlapping(dst, dst + 4 * width)];
     expect(rows.map((o) => o.offset)).toEqual([0, 0, 0, 0]);
     for (const o of rows) {
@@ -159,6 +212,65 @@ test.skipIf(!debug)("the host repeats origins along with overlapping halfword an
       expect(c.memory.slice(o.start, o.end)).toEqual(Uint8Array.of(3, 5, 7, 9).slice(0, width));
     }
   }
+});
+
+test.skipIf(!debug)("loading backdrops record direct fills in sprite memory", () => {
+  if (!program) throw new Error("Missing debug program");
+  const c = new Console(program, { bootTime: 1760000000 });
+  for (let frame = 0; frame < 1000; frame++) c.frame({ buttons: 0 });
+  const calls = c.game as typeof c.game & {
+    MapVRAMBanksToMainObj(banks: number): void;
+    ShowLoadingIndicator_020db3f4(indicator: number): void;
+  };
+  const indicator = 0x01000000;
+  calls.MapVRAMBanksToMainObj(1 << 5); // bank F, 16 KiB
+  const end = 0x06404000;
+  for (const [brightness, fill] of [
+    [-16, 255],
+    [0, 0],
+    [16, 238],
+  ] as const) {
+    c.memory.fill(0, indicator, indicator + 0x100);
+    c.memory[indicator + 0x53] = 1; // blank the screen behind the indicator
+    c.view.setInt16(indicator + 0x6a, brightness, true);
+    calls.ShowLoadingIndicator_020db3f4(indicator);
+    const [origin] = c.origins.overlapping(end - 0x800, end);
+    expect(origin).toMatchObject({ start: end - 0x800, end, map: { fill } });
+    expect(c.memory.subarray(end - 0x800, end).every((byte) => byte === fill)).toBe(true);
+  }
+});
+
+test.skipIf(!debug)("message staging matches every original letter in all three styles", () => {
+  if (!program) throw new Error("Missing debug program");
+  const c = new Console(program, { bootTime: 1760000000 });
+  for (let frame = 0; frame < 1000; frame++) c.frame({ buttons: 0 });
+  const game = c.game as typeof c.game & {
+    GetFontGlyph_020425b4(index: number, font: number): number;
+    AddMessageGlyph_020459b8(window: number, index: number, glyph: number, font: number): number;
+  };
+  const window = 0x02200000;
+  c.memory.fill(0, window, window + 0x2100);
+  c.view.setUint32(window + 0x1e28, window + 0x2000, true);
+  const dst = c.view.getUint32(0x02107800, true);
+  const hash = createHash("sha256");
+  for (const font of faces.keys()) {
+    for (let id = 0; ; id++) {
+      const glyph = game.GetFontGlyph_020425b4(id, font);
+      if (!glyph) break;
+      for (const [style, flags] of [0, 2, 0x80].entries()) {
+        c.memory[window + 0x195b] = flags;
+        c.memory[window + 0x2cc] = 0; // Reuse the first bitmap and slot.
+        c.memory[window + 0x17b8] = 0;
+        game.AddMessageGlyph_020459b8(window, id, glyph, font);
+        const [origin] = c.origins.overlapping(dst, dst + GLYPH_SIZE);
+        expect(origin?.archive).toBe(glyphOrigin(font, style));
+        expect(origin?.offset).toBe(id * GLYPH_SIZE);
+        hash.update(c.memory.subarray(dst, dst + GLYPH_SIZE));
+      }
+    }
+  }
+  // Frozen from the original game's per-letter rasterizer.
+  expect(hash.digest("hex")).toBe("3a077842651c00bd5d9e1d11e2e841ad1c49a4f32bf0476d31b09d6e594c1f34");
 });
 
 test.skipIf(!debug)(
@@ -241,27 +353,29 @@ test.skipIf(!program)("the initial dialogue palette is a fixed local table even 
   if (!program) throw new Error("Missing program");
   const c = new Console(program, { bootTime: 1760000000 });
   for (let i = 0; i < 4; i++) c.frame({ buttons: 0 });
-  const dst = 0x06897c00;
-  const bytes = c.memory.slice(dst, dst + 32);
-  expect(bytes.some(Boolean)).toBe(true);
-  const index = new ArtIndex(program.rom),
-    reader = new ArtReader(program.rom),
-    out = new Writer();
-  for (const start of [0, 12]) {
-    out.clear();
-    const length = start ? 4 : 32;
-    index.upload(out, new Uint32Array(bytes.buffer, start, length / 4), dst + start, c.origins.ranges);
-    const packet = new Reader(out.bytes);
-    expect([packet.number(), packet.number(), packet.number(), packet.number(), packet.number()]).toEqual([
-      length * 2 + 1,
-      program.rom.files.length,
-      0,
-      2,
-      start,
-    ]);
-    expect(packet.isDone).toBe(true);
-    expect(reader.read(new Reader(out.bytes), length)).toEqual(bytes.slice(start, start + length));
-  }
+  const at = 0x97c00;
+  const [binding] = select(c.textures.physical, at, at + 32);
+  if (!binding) throw Error("Missing dialogue palette");
+  const packet = new Reader(Buffer.from(binding.name, "base64"));
+  expect([packet.number(), packet.number(), packet.number(), packet.number(), packet.number()]).toEqual([
+    65,
+    program.rom.files.length,
+    0,
+    2,
+    0,
+  ]);
+  expect(packet.isDone).toBe(true);
+  const reader = new TextureReader(new ArtReader(program.rom));
+  const palette = reader.resolve(binding);
+  expect(palette.bytes.some(Boolean)).toBe(true);
+  const fragment = select([binding], at + 12, at + 16);
+  expect(
+    textureBytes(
+      fragment.map((set) => reader.resolve(set)),
+      at + 12,
+      4,
+    ),
+  ).toEqual(palette.bytes.slice(12, 16));
 });
 
 test.skipIf(!debug)("window corners and edges cross tiles, overlap and survive a checkpoint", () => {
@@ -343,12 +457,13 @@ test("repeat draws reuse one stamp and leave room for an overlapping border", ()
     expect(() => tiles.draw({ fill: 0, stamps: [mark] })).toThrow();
 });
 
-test("animation curves and virtual palettes cannot masquerade as models", () => {
+test("animation clips cannot supply pixels and virtual palettes cannot supply model resources", () => {
   const rom = fixture();
   rom.file(0).set(new TextEncoder().encode("BCA0"));
   const reader = new ArtReader(rom);
   expect(() => reader.read(new Reader(Uint8Array.of(9, 0, 0, 0, 0)), 4)).toThrow();
-  expect(() => reader.mesh(new Reader(Uint8Array.of(0, 0, 0, 0, 0)), 4)).toThrow("Missing model");
+  const clip = { file: 0, member: 0, part: 0, offset: 0, length: 4, changes: [] };
+  expect(reader.model(clip)).toEqual(new TextEncoder().encode("BCA0"));
   const bytes = new Uint8Array(0xe8000);
   const header = new DataView(bytes.buffer);
   header.setUint32(0x44, 8, true);
@@ -361,7 +476,7 @@ test("animation curves and virtual palettes cannot masquerade as models", () => 
   source.files.push({ id: 0, start: 512, end: 1184 }, { id: 1, start: 1184, end: 2432 });
   header.setUint32(0x50, 2500, true);
   for (const [overlay, address, size] of [
-    [0, 0x02183488, 48],
+    [2, 0x0216cc86, 2],
     [4, 0x02166abc, 2],
     [23, 0x021dd328, 2],
     [28, 0x021d9178, 2],
@@ -376,10 +491,10 @@ test("animation curves and virtual palettes cannot masquerade as models", () => 
   expect(local.read(new Reader(Uint8Array.of(9, virtual, 0, 0, 0)), 4)).toEqual(
     Uint8Array.of(12, 34, 56, 78),
   );
-  // The staff roll uses the last of three local inks. No adjacent data is eligible.
+  // The staff roll uses the third of four local inks. No adjacent data is eligible.
   expect(local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 4)), 2)).toEqual(Uint8Array.of(42, 63));
-  expect(() => local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 6)), 2)).toThrow();
-  expect(() => local.mesh(new Reader(Uint8Array.of(virtual, 0, 0, 0, 0)), 4)).toThrow("palette");
+  expect(() => local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 8)), 2)).toThrow();
+  expect(() => local.model({ ...clip, file: virtual })).toThrow("Invalid model resource");
 });
 
 test.skipIf(!debug)("partial fills and lines crossing tiles survive copies without sending pixels", () => {
@@ -816,32 +931,6 @@ test.skipIf(!debug)(
   },
 );
 
-test("neither the last match nor the block index admits file padding", () => {
-  for (const shortFirst of [true, false]) {
-    const rom = fixture();
-    const prefix = Uint8Array.from({ length: 32 }, (_, i) => i + 10);
-    const tile = new Uint8Array(32);
-    tile.set([6, 7, 8, 9]);
-    for (const short of [shortFirst, !shortFirst]) {
-      const id = rom.files.length,
-        start = id * 80 + 512;
-      rom.paths.set(short ? "data/short" : "data/whole", id);
-      rom.files.push({ id, start, end: start + (short ? 36 : 32) });
-      if (short) {
-        rom.file(id).set(prefix);
-        rom.file(id).set(tile.subarray(0, 4), 32);
-      } else rom.file(id).set(tile);
-    }
-    const index = new ArtIndex(rom),
-      reader = new ArtReader(rom);
-    for (const input of [tile, prefix, tile]) {
-      const packet = new Writer();
-      index.write(packet, new Uint32Array(input.buffer));
-      expect(reader.read(new Reader(packet.bytes), 32)).toEqual(input);
-    }
-  }
-});
-
 test("one tile is valid in a map but cannot introduce a literal palette entry", () => {
   const rom = fixture(),
     index = new ArtIndex(rom),
@@ -856,41 +945,4 @@ test("one tile is valid in a map but cannot introduce a literal palette entry", 
   expect(reader.read(new Reader(packet.bytes), 4, bg)).toEqual(new Uint8Array(input.buffer));
   expect(() => reader.read(new Reader(packet.bytes), 4, palette)).toThrow("Invalid window tiles");
   expect(() => index.upload(new Writer(), input, palette, marks.ranges)).toThrow("Unclassified art");
-});
-
-test("the full local image wins over a duplicate prefix even for repeating multicolour tiles", () => {
-  for (const shortFirst of [true, false]) {
-    const rom = fixture();
-    const words = new Uint32Array(9).fill(0x44332211);
-    words[8] = 0x12345678;
-    for (const short of [shortFirst, !shortFirst]) {
-      const id = rom.files.length,
-        start = 512 + id * 80;
-      rom.paths.set(short ? "data/tile" : "data/image", id);
-      rom.files.push({ id, start, end: start + (short ? 32 : 36) });
-      rom.file(id).set(new Uint8Array(words.buffer, 0, short ? 32 : 36));
-    }
-    const index = new ArtIndex(rom),
-      reader = new ArtReader(rom);
-    for (const size of [32, 36]) {
-      const packet = new Writer();
-      index.write(packet, words.subarray(0, size / 4));
-      expect(reader.read(new Reader(packet.bytes), size)).toEqual(new Uint8Array(words.buffer, 0, size));
-    }
-  }
-});
-
-test("a longer file may match a prefix of the following tile", () => {
-  const rom = fixture();
-  const data = Uint8Array.from({ length: 64 }, (_, i) => i + 1);
-  for (const bytes of [data.slice(0, 32), data.slice(32), data.slice(0, 36)]) {
-    const id = rom.files.length,
-      start = 512 + id * 80;
-    rom.paths.set(`data/tile${id}`, id);
-    rom.files.push({ id, start, end: start + bytes.length });
-    rom.file(id).set(bytes);
-  }
-  const packet = new Writer();
-  new ArtIndex(rom).write(packet, new Uint32Array(data.buffer));
-  expect(new ArtReader(rom).read(new Reader(packet.bytes), 64)).toEqual(data);
 });

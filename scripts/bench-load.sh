@@ -1,10 +1,12 @@
 #!/bin/bash
-# [--local|--large] solo|crowd|split|party|field PLAYERS DURATION [--ticks] [--mixed] [--plain]
-# solo and split support up to 100. split needs t0.sav and 0.sav on different,
-# encounter-free maps. One map supports 64 players (63 remote actors).
+# [--local|--large] [--disk] solo|crowd|split|party|field PLAYERS DURATION [--ticks] [--mixed] [--validate]
+# split needs t0.sav and 0.sav on different encounter-free maps.
 # --ticks interprets the duration as exact ticks per player (7200 includes two
 # periodic checkpoints). --local is an uncapped smoke test, not a capacity run.
+# Add --validate to a fixed crowd/split run to decode two viewers per map
+# through the same inputs, then hide, reconnect and reveal one. No timing claims.
 # --large keeps one CPU but gives the container 6 GiB including temporary files.
+# --disk keeps the disposable database on the host filesystem instead of tmpfs.
 set -euo pipefail
 umask 077
 cd "$(git rev-parse --show-toplevel)"
@@ -15,6 +17,8 @@ case ${1:-} in
   --local) local_run=true; shift ;;
   --large) memory=6144; shift ;;
 esac
+disk=false
+if [[ ${1:-} == --disk ]]; then disk=true; shift; fi
 stage=$(mktemp -d "${TMPDIR:-/tmp}/dqix-load.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 stage=$(cd "$stage" && pwd -P)
@@ -49,18 +53,34 @@ patch_copy() {
 }
 patch_copy online 'limit > 8)' 'limit > 100)'
 patch_copy main '      advance();' '      probe.tick(sockets, advance);'
-patch_copy main 'if (socket.send(packet, true)' 'probe.picture(ghosts); if (socket.send(packet, true)'
+patch_copy main 'data.lastMessage = now;' 'data.lastMessage = now; if (message?.type === "input") probe.received.set(data.hero, message.number);'
+patch_copy main 'const firsts = commitFrame(groups, ready);' 'const advancing = performance.now(); const firsts = commitFrame(groups, ready); probe.timings.add("advance", advancing);'
+patch_copy main 'firsts.push(...group.advance(inputs));' 'firsts.push(...group.advance(inputs)); probe.committed(games, performance.now());'
+patch_copy main 'if (news) firsts.push(...news);' 'probe.committed([game], performance.now()); if (news) firsts.push(...news);'
+patch_copy main 'const shown = shownBy(' 'let at = performance.now(); const shown = shownBy('
+patch_copy main 'const ghosts = data.online' 'probe.timings.add("drawing", at); at = performance.now(); const ghosts = data.online'
+patch_copy main 'const packet = data.encoder.encode(' 'probe.timings.add("visibility", at); at = performance.now(); const packet = data.encoder.encode('
+patch_copy main 'data.listen = false;' 'probe.timings.add("encode", at); probe.picture(game.hero, ghosts); at = performance.now(); data.listen = false;'
+patch_copy main 'throw new Error("Dropped frame");' 'throw new Error("Dropped frame"); probe.timings.add("send", at);'
+patch_copy main 'online.refresh();' 'const at = performance.now(); online.refresh(); probe.timings.add("roster", at);'
 patch_copy main 'else data.listen = true;' 'else { probe.backpressure++; data.listen = true; }'
 patch_copy main 'missingArt++;' 'missingArt++; probe.missingArt++;'
 patch_copy game 'Number.parseInt(hero.slice(0, 6), 16) || 0' 'probe.phase(hero)'
 patch_copy game 'bootTime: Math.floor(Date.now() / 1000)' 'bootTime: 1760000000'
-patch_copy game 'throw new Error("stale checkpoint");' 'throw new Error("stale checkpoint"); probe.checkpoints++;'
-patch_copy ghost 'drawing: reproject(target.words, model.drawing)' 'drawing: (probe.projections++, reproject(target.words, model.drawing))'
-for name in main game ghost; do
+patch_copy game 'throw new Error("stale checkpoint");' 'throw new Error("stale checkpoint"); probe.checkpoint(this.hero);'
+patch_copy game 'this.console.frame(input);' 'const sim = performance.now(); this.console.frame(input); probe.timings.add("simulation", sim);'
+patch_copy visit 'this.party.frame(inputs);' 'const sim = performance.now(); this.party.frame(inputs); probe.timings.add("simulation", sim);'
+patch_copy game 'this.checkpoint();' '{ const at = performance.now(); this.checkpoint(); probe.timings.add("checkpoint", at); }'
+patch_copy visit 'this.host.frame % 3600 === this.host.phase % 3600) this.save();' 'this.host.frame % 3600 === this.host.phase % 3600) { const at = performance.now(); this.save(); probe.timings.add("checkpoint", at); }'
+patch_copy game 'let save: Uint8Array | undefined;' 'const at = performance.now(); let save: Uint8Array | undefined;'
+patch_copy game 'if (save) return this.#store(save, true);' 'try { if (save) { probe.quickSave(this.hero); return this.#store(save, true); } } finally { probe.timings.add("quickSave", at); }'
+for name in main game visit; do
   echo 'import { probe } from "../../e2e/load-probe.ts";' >> "$stage/server/src/$name.ts"
 done
 cp game/build/game.{json,wasm} "$stage/game/build"
-cp e2e/{load,load-probe}.ts "$stage/e2e/"
+cp e2e/{load,load-probe,load-validation}.ts "$stage/e2e/"
+mkdir -p "$stage/client/src/render"
+cp client/src/render/{geometry,mesh}.ts "$stage/client/src/render/"
 for package in rom sound wire; do
   mkdir -p "$stage/packages/$package"
   cp -R "packages/$package/src" "packages/$package/package.json" "$stage/packages/$package"
@@ -76,8 +96,10 @@ if $local_run; then
   exit
 fi
 # A hundred distinct snapshots plus saves, WAL and checkpoint writes can fill 256 MiB.
+storage=(--tmpfs /tmp:rw,noexec,nosuid,size=512m -e DQIX_LOAD_STORAGE=tmpfs)
+if $disk; then storage=(-v "$stage/tmp:/tmp:rw" -e DQIX_LOAD_STORAGE=host); fi
 docker run --rm --cpus=1 --memory="${memory}m" --memory-swap="${memory}m" --network=none --read-only \
-  --tmpfs /tmp:rw,noexec,nosuid,size=512m --cap-drop=ALL --security-opt=no-new-privileges \
+  "${storage[@]}" --cap-drop=ALL --security-opt=no-new-privileges \
   --pids-limit=100 --user "$(id -u):$(id -g)" -v "$stage:/app:ro" -w /app \
   -e DQIX_LOAD_MIB="$memory" -e DQIX_ROM=/app/fixtures/game.nds -e DQIX_PARTY_SAVES=/app/fixtures \
   oven/bun:1.4.5-slim bun e2e/load.ts "$@"

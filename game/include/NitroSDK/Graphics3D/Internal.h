@@ -42,7 +42,6 @@ bool Nitro3Di_DefaultProcessVisibilityAnimations(int* output, Nitro3DAnimation* 
 
 
 
-extern void (*g_nitro3DSubmitBoneMatrixProcs[])(BoneMatrixRenderData*);
 extern void (*g_nitro3DPopulateBoneMatrixScalingProcs[])(BoneMatrixRenderData*, Nitro3DBoneMatrix::Scaling* boneMatrixScaleData, uint8_t* ip, int boneMatrixFlags);
 extern void (*g_nitro3DLoadMaterialTextureMatrixProcs[])(MaterialRenderData*);
 
@@ -83,8 +82,6 @@ extern "C"
     void func_020ca3ec(int value, void* dst, unsigned int len);
     // memcpy via u32 values
     void func_020ca408(const void* src, void* dst, unsigned int numBytes);
-    // repeatedly write u32s to dst (useful for hardware registers)
-    void func_020ca430(const void* src, volatile void* dst, unsigned int numBytes);
     // aligned 32-byte-looped memset
     void func_020ca458(int value, void* dst, unsigned int len);
     // zero-initialize matrix

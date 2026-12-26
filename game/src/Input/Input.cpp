@@ -1,12 +1,13 @@
 #include "Input/Input.h"
+#include "host.h"
 #include "NitroSDK/Input.h"
 #include "Resource/Brightness.h"
 #include <std_library_functions.h>
 
 
 
-unsigned short ComputeCurrentKeys();
-
+static unsigned short heldButtons;
+static unsigned int touchSeed;
 
 extern "C"
 {
@@ -20,8 +21,6 @@ extern "C"
     // get signed brightness
     int ReadBrightnessRegister_020c39c8(volatile unsigned short*);
 
-    // abort() or similar
-    void func_020c9be0();
 }
 
 extern TouchInput* data_020fb3cc;
@@ -47,21 +46,8 @@ KeyManager::KeyManager()
 
 void KeyManager::RefreshKeys()
 {
-    bool ignoreInput = false;
-    int subBrightness, mainBrightness;
-
-    if (!receivingInput_ || IsLidDown())
-        goto do_ignore;
-
-    subBrightness = ReadBrightnessRegister_020c39c8(&REG_MASTER_BRIGHT_SUB);
-    mainBrightness = ReadBrightnessRegister_020c39c8(&REG_MASTER_BRIGHT);
-    if (abs(mainBrightness) + abs(subBrightness) < 0x20)
-        goto dont_ignore;
-
-do_ignore:
-    ignoreInput = true;
-dont_ignore:
-    if (ignoreInput)
+    if (!receivingInput_ || abs(ReadBrightnessRegister_020c39c8(&REG_MASTER_BRIGHT_SUB)) +
+        abs(ReadBrightnessRegister_020c39c8(&REG_MASTER_BRIGHT)) >= 0x20)
     {
         previousKeys_ = 0;
         currentKeys_ = 0;
@@ -80,7 +66,7 @@ dont_ignore:
 
 unsigned short ComputeCurrentKeys()
 {
-    return ((REG_KEYINPUT | ARM7_KEYINDATA) ^ 0x2fff) & 0x2fff;
+    return heldButtons;
 }
 
 KeyManager::~KeyManager()
@@ -190,8 +176,6 @@ void KeyManager::SetInputEnabled(bool enabled)
     receivingInput_ = enabled;
 }
 
-void TouchInputMessageHandler(int type, unsigned char, unsigned char);
-
 TouchInput::TouchInput()
 {
 }
@@ -215,9 +199,6 @@ bool TouchInput::RefreshState()
         Pause();
     else if (paused_)
         Unpause();
-
-    if (IsLidDown())
-        return false;
 
     if (currentReading_.isHeld) // check the stale reading
     {
@@ -338,11 +319,6 @@ void TouchInput::Initialize()
     data_020fb3cc = this;
     InternalClearCurrentInput();
     enabled_ = true;
-    InitializeTouchSystem();
-    if (!GetTouchScreenCalibration(&calibration_))
-        func_020c9be0();
-
-    SaveTouchScreenCalibration(&calibration_);
     Unpause();
     paused_ = 0;
     savedTimeHeld_ = 0;
@@ -374,22 +350,18 @@ void TouchInput::Pause()
         savedPressX_ = pressX_;
     if (pressY_ >= 0)
         savedPressY_ = pressY_;
-    DisableTouchScreen();
-    WaitForTouchScreenOperations(4);
-    (void)GetTouchScreenErrors(4);
-    SetTouchScreenCallback(NULL);
+    gHost.isTouchSampled = false;
     InternalClearCurrentInput();
     paused_ = true;
 }
 
 void TouchInput::Unpause()
 {
-    SetTouchScreenCallback(&TouchInputMessageHandler);
     isSavedPressPointValid_ = true;
     InternalClearCurrentInput();
-    EnableTouchScreen(0, 1, sampleBuffer_, 4);
-    WaitForTouchScreenOperations(2);
-    (void)GetTouchScreenErrors(2);
+    sampleIndex_ = 0;
+    for (auto& sample : sampleBuffer_) sample.x = sample.y = sample.isHeld = 0;
+    gHost.isTouchSampled = true;
     paused_ = false;
     isRepeatValid_ = savedIsRepeatValid_;
     timeHeld_ = savedTimeHeld_;
@@ -402,7 +374,7 @@ void TouchInput::Unpause()
 
 bool TouchInput::UpdateCurrentReading()
 {
-    GetTouchScreenDataAsPixels(&currentReading_);
+    currentReading_ = sampleBuffer_[sampleIndex_];
     if (!isRepeatValid_)
     {
         if (currentReading_.isHeld)
@@ -506,10 +478,26 @@ void TouchInput::ClearCurrentInput()
     InternalClearCurrentInput();
 }
 
-void TouchInputMessageHandler(int type, unsigned char, unsigned char)
+// Browser coordinates are already in pixels. Preserve the most recent
+// sample during fades, including the release before a held tap can repeat.
+void ReadInput()
 {
-    if (type == 16)
-    {
-        data_020fb3cc->isSavedPressPointValid_ = false;
-    }
+    heldButtons = gInput.buttons & 0x2fff;
+    PassSoundAlarms();
+    if (!gHost.isTouchSampled) return;
+    auto& touch = *data_020fb3cc;
+    touch.sampleIndex_ = (touch.sampleIndex_ + 1) % 4;
+    auto& sample = touch.sampleBuffer_[touch.sampleIndex_];
+    sample.x = gInput.touchX;
+    sample.y = gInput.touchY;
+    sample.isHeld = gInput.isTouched;
+    sample.missingCoordFlags = gInput.isTouched ? 0 : 3;
+    touch.isSavedPressPointValid_ = false;
+
+    // The seed uses the last sample, including through a fade. Its two
+    // 16-bit halves appear in the opposite order in the seed.
+    unsigned raw = gInput.isTouched ? (sample.x * 16) | (0x200 + sample.y * 16) << 12 | 1 << 24 : 3 << 25;
+    touchSeed = (raw << 16) | (raw >> 16);
 }
+
+unsigned int TouchSeed() { return touchSeed; }

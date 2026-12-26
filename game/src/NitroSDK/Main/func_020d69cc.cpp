@@ -1,12 +1,11 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
 #include "NitroSDK/Cache.h"
 
 
-extern "C" int CheckWirelessState_020d424c(int, int, int);
 extern "C" void Memcpy16Bit_020ca3b8(int, void*, int);
 extern "C" void SetWirelessCommandCallback_020d404c(int command, int callback);
-extern "C" int SendWirelessCommand_020d40bc(int, int, void*, int, int, int, int);
 
 extern char gWirelessHostInfoBuffer_02114d80;
 

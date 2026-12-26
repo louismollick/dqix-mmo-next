@@ -3,13 +3,18 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
-import { Decoder, Encoder } from "@dqix/wire/stream";
+import { MODEL } from "@dqix/wire/model";
+import { type Drawing, ModelResources } from "@dqix/wire/model/drawing";
+import { REGIONS } from "@dqix/wire/picture";
+import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
+import { TextureReader, textureBytes } from "@dqix/wire/textures";
 import { Geometry } from "../../client/src/render/geometry.ts";
-import { Memory } from "../../client/src/render/memory.ts";
+import { JOINT_WORDS } from "../../client/src/render/mesh.ts";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
-import { FieldModels } from "./ghost.ts";
+import { FieldModels, fieldHero } from "./ghost.ts";
 import { shownBy, takePicture } from "./picture.ts";
 import { crc32, SLOT } from "./save.ts";
+import { texturePaletteSlots, textureSlots } from "./textures.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
 const withSaves = test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES);
@@ -28,6 +33,34 @@ function fixture(name: string, changeGear = false) {
   return save;
 }
 
+// Project the submitted palette independently of the vertex shader so
+// the camera comparison still checks each vertex, including blended bones.
+function projected(picture: Drawing) {
+  const polygons = new Geometry().run(picture);
+  const positions = [...polygons.positions.subarray(0, polygons.vertexCount * 4)];
+  const coordinates = polygons.meshes.flatMap((draw) => {
+    if (!draw) return [];
+    const { mesh, matrices: m } = draw;
+    for (const { x, y, z, joint } of mesh.vertices) {
+      for (let k = 0; k < 4; k++) {
+        const i = joint * JOINT_WORDS + k;
+        positions.push(
+          Math.floor((x * (m[i] ?? 0) + y * (m[i + 4] ?? 0) + z * (m[i + 8] ?? 0)) / 4096) + (m[i + 12] ?? 0),
+        );
+      }
+    }
+    return [
+      {
+        uv: mesh.vertices.map((v) => v.uv),
+        texture: draw.texture,
+        mode: draw.image >>> 30,
+        inherited: draw.inherited.slice(0, 4),
+      },
+    ];
+  });
+  return { positions, coordinates, vertexCount: positions.length / 4, polygons };
+}
+
 withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into the viewer's camera", () => {
   const program = loadProgram(DQIX_ROM);
   function open(name: string, changeGear = false) {
@@ -41,6 +74,18 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const player = (console: Console, hero = "other") => ({ console, hero });
   const openElsewhere = open("1.sav");
   expect(new FieldModels().visible(viewer, [player(viewer), player(openElsewhere)])).toEqual([]);
+  // A damaged checkpoint must not identify memory beyond the display buffer
+  // as part of the public drawing, even when both lengths agree.
+  const at = other.view.getUint32(other.game.gDrawn.value, true);
+  const buffer = new Uint32Array(other.memory.buffer, at, 1);
+  const capture = new Uint32Array(other.memory.buffer, other.game.DrawnHero(), 2);
+  const length = buffer.slice(),
+    originalSpan = capture.slice();
+  expect(fieldHero(other)).toBeDefined();
+  buffer[0] = capture[1] = 0x20001;
+  expect(!!fieldHero(other)).toBe(false);
+  capture.set(originalSpan);
+  buffer.set(length);
   const encoder = new Encoder(new ArtIndex(program.rom));
   const decoder = new Decoder(new ArtReader(program.rom));
   const view = shownBy(viewer, 1);
@@ -54,14 +99,18 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     const update = decoder.decode(packet);
     expect(update.memory).toEqual([]);
     // Physical addresses and source spans are private to the encoder.
-    expect(sent[0]?.source?.addresses.size).toBeGreaterThan(0);
-    expect(update.ghosts[0]?.lists).toEqual(sent[0]?.lists);
-    expect(update.ghosts[0]?.textures).toEqual(sent[0]?.textures);
+    expect(sent[0]?.textures.length).toBeGreaterThan(0);
+    expect(update.ghosts[0]?.models.size).toBeGreaterThan(0);
+    expect(update.ghosts[0]?.textures.map(({ bytes, glyphs, ...name }) => name)).toEqual([
+      ...(sent[0]?.textures ?? []),
+    ]);
     const [ghost] = update.ghosts;
     if (!ghost) throw new Error("Missing field Hero");
-    const polygons = new Geometry().run(ghost.drawing, ghost.lists);
-    const memory = new Memory();
-    memory.load(takePicture(other).memory);
+    const result = projected(ghost);
+    const { polygons } = result;
+    const reader = new TextureReader(new ArtReader(program.rom));
+    const physical = other.textures.physical.map((set) => reader.resolve(set));
+    const control = other.memory.subarray(0x04000240, 0x04000247);
     const seen = new Set<number>();
     for (let i = 0; i < polygons.count; i++) {
       const image = polygons.textures[i] ?? 0;
@@ -70,16 +119,16 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
       seen.add(image);
       const at = (image & 0xffff) << 3;
       const length = (widthOf(image) * heightOf(image) * (BITS[format] ?? 0)) >> 3;
-      const start = (memory.textureSlots()[at >> 17] ?? -1) + (at & 0x1ffff);
-      expect(ghost.textures.get(at)).toEqual(memory.banks.bytes.subarray(start, start + length));
+      const start = (textureSlots(control)[at >> 17] ?? -1) + (at & 0x1ffff);
+      expect(textureBytes(ghost.textures, at, length)).toEqual(textureBytes(physical, start, length));
       const palette = (polygons.palettes[i] ?? 0) << (format === 2 ? 3 : 4);
-      const colours = (memory.texturePaletteSlots()[palette >> 14] ?? -1) + (palette & 0x3fff);
-      expect(ghost.textures.get(PALETTES + palette)).toEqual(
-        memory.banks.bytes.subarray(colours, colours + (COLOURS[format] ?? 0) * 2),
+      const colours = (texturePaletteSlots(control)[palette >> 14] ?? -1) + (palette & 0x3fff);
+      expect(textureBytes(ghost.textures, PALETTES + palette, (COLOURS[format] ?? 0) * 2)).toEqual(
+        textureBytes(physical, colours, (COLOURS[format] ?? 0) * 2),
       );
     }
     expect(seen.size).toBe(8);
-    return polygons;
+    return result;
   }
   const idle = draw();
   for (let i = 0; i < 40; i++) other.frame({ buttons: BUTTONS.left });
@@ -87,8 +136,7 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const moving = draw();
   expect(moving.vertexCount).toBeGreaterThan(500);
   // Moving horizontally alone would leave every vertex at the same height.
-  const heights = (p: typeof moving) =>
-    p.positions.subarray(0, p.vertexCount * 4).filter((_, i) => i % 4 === 1);
+  const heights = (p: typeof moving) => p.positions.filter((_, i) => i % 4 === 1);
   expect(heights(moving)).not.toEqual(heights(idle));
   expect(takePicture(other).drawing).toEqual(source.drawing);
 
@@ -97,16 +145,22 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const span = other.game.DrawnHero();
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
-  const original = source.drawing.subarray(begin, end);
-  const native = new Geometry().run(original, source.lists);
+  function display(raw: Uint32Array) {
+    const { drawing } = decodeDrawing(raw);
+    return { drawing, models: new ModelResources(new ArtReader(program.rom)).resolve(drawing) };
+  }
+  const original = display(source.drawing.subarray(begin, end));
+  const native = projected(original);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
-  expect(native.vertexCount).not.toBe(new Geometry().run(reverse.drawing, reverse.lists).vertexCount);
+  expect(native.vertexCount).not.toBe(projected(display(reverse.drawing)).vertexCount);
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
-  const local = takePicture(viewer).drawing.subarray(localStart);
-  const dx = ((((local[31] ?? 0) | 0) - ((original[31] ?? 0) | 0)) * (original[3] ?? 0)) / 4096;
+  const local = display(takePicture(viewer).drawing.subarray(localStart));
+  const dx =
+    ((((local.drawing[31] ?? 0) | 0) - ((original.drawing[31] ?? 0) | 0)) * (original.drawing[3] ?? 0)) /
+    4096;
   expect(Math.abs(dx)).toBeGreaterThan(10000);
   let worst = 0;
   for (let i = 0; i < native.vertexCount * 4; i += 4) {
@@ -114,9 +168,72 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     worst = Math.max(worst, Math.abs((128 * error) / (native.positions[i + 3] ?? 0)));
   }
   expect(worst).toBeLessThan(0.1);
+
+  // The commands and bank mapping can stay identical while a texture changes.
+  const snapshot = () => new FieldModels().visible(viewer, [player(other)])[0];
+  const before = snapshot();
+  expect(snapshot()).toBe(before);
+  const texture = before?.textures[0];
+  if (!texture) throw Error("Missing texture");
+  const key = texture.start;
+  const reader = new TextureReader(new ArtReader(program.rom));
+  const read = (model: ReturnType<typeof snapshot>) =>
+    textureBytes(
+      (model?.textures ?? []).map((set) => reader.resolve(set)),
+      key,
+      4,
+    )[0] ?? 0;
+  const byte = read(before);
+  const bank = textureSlots(other.memory.subarray(0x04000240, 0x04000247))[key >> 17];
+  if (bank === undefined || bank < 0) throw Error("Unmapped texture");
+  const scratch = 0x02000000;
+  const saved = other.view.getUint32(scratch, true);
+  other.memory.fill(byte ^ 1, scratch, scratch + 4);
+  other.textures.upload(scratch, 0x06800000 + bank + (key & 0x1ffff), 4);
+  other.view.setUint32(scratch, saved, true);
+  const after = snapshot();
+  expect(after?.drawing).toEqual(before?.drawing);
+  expect(read(before)).toBe(byte);
+  expect(read(after)).toBe(byte ^ 1);
+  expect(snapshot()).toBe(after);
+
+  const words = fieldHero(other)?.words;
+  if (!words) throw Error("Missing Hero");
+  // The recorded model captures mesh changes at draw time. Later re-use of
+  // the source allocation must never change a queued snapshot.
+  let models = 0;
+  for (let i = 0; i < words.length; i += 1 + ((words[i] ?? 0) >>> 8)) {
+    if (((words[i] ?? 0) & 255) !== MODEL) continue;
+    const model = words[i + 1] ?? 0;
+    const first = other.view.getUint8(model);
+    other.view.setUint8(model, first ^ 1);
+    expect(snapshot()).toBe(after);
+    other.view.setUint8(model, first);
+    models++;
+  }
+  expect(models).toBeGreaterThan(1);
+  other.memory.fill(0, 0x04000244, 0x04000247);
+  expect(other.textures.bindings().some((set) => set.start < PALETTES)).toBe(true);
+  expect(snapshot()).toBeUndefined();
+  other.memory.fill(0, 0x04000240, 0x04000247);
+  expect(snapshot()).toBeUndefined();
 });
 
-withSaves("verified local poses match ordinary frames across motion, fallback and fresh streams", () => {
+// The palette of this armour stops after 48 of its format's 256 colours.
+withSaves("a Hero in armour with a short palette stays visible", () => {
+  const program = loadProgram(DQIX_ROM);
+  const save = fixture("f1.sav");
+  for (const at of [0, SLOT]) {
+    save.writeUInt16LE(13172, at + 488);
+    save.writeUInt32LE(crc32(save.subarray(at + 136, at + 28644)), at + 132);
+  }
+  const c = new Console(program, { save, bootTime: 1760000000 });
+  for (let i = 0; i < 1500; i++) c.frame({ buttons: i >= 600 && i % 200 < 5 ? BUTTONS.a : 0 });
+  expect(fieldHero(c)).toBeDefined();
+  expect(new FieldModels().get(c).ghost("other")).toBeDefined();
+});
+
+withSaves("field Heroes use the same commands across movement, camera turns, menus and reconnects", () => {
   const program = loadProgram(DQIX_ROM);
   function open(changeGear = false) {
     const save = fixture("t0.sav", changeGear);
@@ -129,157 +246,67 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
   const peers = [
     { hero: "regular", console: open() },
     { hero: "changed", console: open(true) },
-  ];
-  const connection = (compact = false) => ({
-    encoder: new Encoder(program.art, undefined, compact),
+  ] as const;
+  const connection = () => ({
+    encoder: new Encoder(program.art),
     decoder: new Decoder(new ArtReader(program.rom)),
   });
-  let compact = connection(true),
-    plain = connection();
-  const missing = connection();
-  let eligible = 0,
-    compactModels = 0;
+  const memory = REGIONS.map(([, size]) => new Uint8Array(size));
+  let live = connection();
   let previous: Uint32Array | undefined;
-  const fallbacks: [number, number][] = [];
+  let received = 0;
   for (let i = 0; i < 145; i++) {
     if (i === 51) {
-      compact = connection(true);
-      plain = connection();
+      live = connection();
     }
     for (const peer of peers)
       peer.console.frame({ buttons: i < 35 ? BUTTONS.left : i < 72 ? BUTTONS.right : 0 });
     viewer.frame({ buttons: i < 20 ? BUTTONS.r : i === 93 ? BUTTONS.x : i === 125 ? BUTTONS.b : 0 });
-    const shown = shownBy(viewer, i + 1);
-    const active = i === 36 ? [] : peers;
-    if (i === 110) expect(shown.scene.overlays).toContain(2);
-    if (i === 140) expect(shown.scene.overlays).not.toContain(2);
-    const models = new FieldModels(program.art).visible(viewer, active);
-    const vanilla = new FieldModels().visible(viewer, active);
-    // Force a conventional model between two successful poses.
-    if (i === 28 && models[0]) delete models[0].pose;
-    const count = i >= 93 && i < 133 ? 0 : active.length;
-    expect(models.map((m) => m.hero)).toEqual(peers.slice(0, count).map((m) => m.hero));
-    eligible += count;
-    const shared = new Map();
-    const message = compact.encoder.encode(shown, [], i, models, shared);
-    const expected = plain.decoder.decode(plain.encoder.encode(shown, [], i, vanilla, shared));
-    if (i < 28) missing.decoder.decode(missing.encoder.encode(shown, [], i));
-    if (i === 28) expect(() => missing.decoder.decode(message)).toThrow("Lost pose history");
-    const actual = compact.decoder.decode(message);
-    expect(actual.frame).toBe(i + 1);
+    const fields = new FieldModels();
+    if (i % 7 === 6 && i !== 20) continue;
+    const shown = shownBy(viewer, i + 1, fields);
+    const active = i === 36 ? [] : [...peers];
+    const models = fields.visible(viewer, active);
+    if (i === 133) {
+      const restored = shownBy(viewer.copy(), i + 1);
+      expect(restored.drawing).toEqual(shown.drawing);
+      expect(restored.scene.hero).toBeDefined();
+    }
+    const actual = live.decoder.decode(live.encoder.encode(shown, [], 0, models));
+    // Send just the 3D commands and actors to a fresh decoder, independent
+    // of both the live delta history and the current menu's video uploads.
+    const fresh = connection();
+    const entire = fresh.encoder.encode(
+      {
+        frame: 0,
+        drawingNumber: -2,
+        memory,
+        drawing: shown.drawing,
+        scene: shown.scene,
+        movie: null,
+      },
+      [],
+      0,
+      models,
+    );
+    const expected = fresh.decoder.decode(entire);
+    expect(Bun.deepEquals(actual.ghosts, expected.ghosts), `tick ${i}`).toBe(true);
     expect(actual.drawing).toEqual(expected.drawing);
-    expect(actual.ghosts).toHaveLength(count);
-    expect(expected.ghosts).toHaveLength(count);
-    for (const [slot, { pose, ...ghost }] of actual.ghosts.entries()) {
-      if (pose) compactModels++;
-      else fallbacks.push([i, slot]);
-      expect(Bun.deepEquals(ghost, expected.ghosts[slot]), `tick ${i}, slot ${slot}`).toBe(true);
-    }
+    expect(actual.models).toEqual(expected.models);
+    expect(actual.ghosts).toHaveLength(models.length);
+    received += actual.ghosts.length;
     const [regular, changed] = actual.ghosts;
-    if (i === 0) expect(regular?.lists).not.toEqual(changed?.lists);
+    if (i === 0) expect(regular?.models).not.toEqual(changed?.models);
     if (i === 20) {
-      // The viewer turned, the source camera did not.
-      expect(regular?.drawing[22]).not.toBe(models[0]?.drawing[22]);
-      expect(regular?.drawing[22]).toBe(shown.drawing[(shown.scene.hero?.[0] ?? 0) + 22]);
+      const [second] = fields.visible(peers[1].console, active);
+      expect(second).toBe(models[0]);
+      const local = fields.get(peers[0].console).hero;
+      expect(second?.drawing).toEqual(local?.words);
+      expect(regular?.drawing[22]).not.toBe(second?.drawing[18]);
+      expect(regular?.drawing[22]).toBe(actual.drawing[(actual.scene.hero?.[0] ?? 0) + 22]);
     }
-    // A one-tick delay must fail even after the viewer stops turning.
-    if (i === 30) expect(previous).not.toEqual(expected.ghosts[0]?.drawing);
+    if (i === 30) expect(previous).not.toEqual(regular?.drawing);
     previous = regular?.drawing;
   }
-  // Both actors briefly need full commands when we resume sampling after hiding or a menu.
-  expect(fallbacks).toEqual([
-    [28, 0],
-    [37, 0],
-    [37, 1],
-    [133, 0],
-    [133, 1],
-  ]);
-  expect(compactModels).toBe(eligible - 5);
+  expect(received).toBeGreaterThan(100);
 });
-
-withSaves(
-  "local Hero poses preserve the full drawing and Ghost camera through skipped frames and fallback",
-  () => {
-    const program = loadProgram(DQIX_ROM);
-    function open(gear: boolean) {
-      const c = new Console(program, { save: fixture("t0.sav", gear), bootTime: 1760000000, language: 1 });
-      for (let i = 0; i < 2000 && !c.game.party_ready(0); i++)
-        c.frame({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
-      for (let i = 0; i < 120; i++) c.frame({ buttons: 0 });
-      return c;
-    }
-    const viewer = open(true);
-    const peer = open(false);
-    const connection = (mode: boolean | "local") => ({
-      encoder: new Encoder(program.art, undefined, mode),
-      decoder: new Decoder(new ArtReader(program.rom)),
-    });
-    let plain = connection(false);
-    let compact = connection(true);
-    let local = connection("local");
-    let samples = 0,
-      delivered = 0,
-      localBytes = 0,
-      compactBytes = 0;
-    for (let i = 0; i < 180; i++) {
-      viewer.frame({
-        buttons: i < 40 ? BUTTONS.left : i < 80 ? BUTTONS.right | BUTTONS.r : i < 120 ? BUTTONS.l : 0,
-      });
-      peer.frame({ buttons: i < 80 ? BUTTONS.right : 0 });
-      if (i === 35 || i === 36 || i === 96) continue;
-      if (i === 63) {
-        plain = connection(false);
-        compact = connection(true);
-        local = connection("local");
-      }
-      const shown = shownBy(viewer, i + 1, program.art);
-      const others = [{ console: peer, hero: "other" }];
-      const projected = new FieldModels().visible(viewer, others);
-      const models = new FieldModels(program.art).visible(viewer, others);
-      const sample = shown.pose;
-      shown.pose = () => {
-        samples++;
-        return i >= 44 && i < 50 ? undefined : sample?.();
-      };
-      const before = samples;
-      const expected = plain.decoder.decode(plain.encoder.encode(shown, [], 0, projected));
-      const previous = compact.encoder.encode(shown, [], 0, models);
-      const old = compact.decoder.decode(previous);
-      expect(samples).toBe(before);
-      const packet = local.encoder.encode(shown, [], 0, models);
-      const current = local.decoder.decode(packet);
-      expect(current.drawing).toEqual(shown.drawing);
-      expect(current.drawing).toEqual(expected.drawing);
-      expect(current.lists).toEqual(expected.lists);
-      expect(current.ghosts[0]?.drawing).toEqual(expected.ghosts[0]?.drawing);
-      expect(Bun.deepEquals(old, current), `tick ${i}`).toBe(true);
-      if (i === 0 || i === 44 || i === 50) {
-        // Force a second drawing with no display memory changes. Its format
-        // follows the frame number, input and region terminator.
-        local.encoder.invalidateDrawing();
-        const again = local.encoder.encode(shown, [], 0, models);
-        expect(again[3]).toBe(i === 44 ? 4 : 12);
-        expect(local.decoder.decode(again).drawing).toEqual(shown.drawing);
-      }
-      if (i !== 0 && i !== 63) {
-        localBytes += packet.length;
-        compactBytes += previous.length;
-      }
-      delivered++;
-    }
-    expect(samples).toBeGreaterThan(60);
-    expect(samples).toBeLessThan(delivered);
-    expect(localBytes).toBeLessThan(compactBytes);
-
-    // Unchanged mesh addresses do not guarantee unchanged contents. Damage
-    // only a private picture, leaving the game's memory alone.
-    const picture = takePicture(viewer);
-    const mesh = picture.lists.values().next().value;
-    if (!mesh) throw Error("Missing field mesh");
-    const encoder = new Encoder(program.art, undefined, "local");
-    encoder.background(picture);
-    mesh[0] = 0xff;
-    encoder.invalidateDrawing();
-    expect(() => encoder.background(picture)).toThrow("Unknown model command");
-  },
-);

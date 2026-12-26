@@ -1,18 +1,17 @@
-/** bun e2e/capacity.ts [players=2] [seconds=15] [machineUSDPerHour] [--plain]
+/** bun e2e/capacity.ts [players=2] [seconds=15] [machineUSDPerHour]
  * Separate worlds on the same map, with nearby players enabled. No browser or rendering.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { Rom } from "../packages/rom/src/rom.ts";
 import { ArtReader } from "../packages/wire/src/art.ts";
-import { type ClientMessage, DISPLAY_VERSION, FRAME_MS } from "../packages/wire/src/messages.ts";
+import { type ClientMessage, FRAME_MS } from "../packages/wire/src/messages.ts";
 import { Decoder } from "../packages/wire/src/stream.ts";
 import { BUTTONS } from "../server/src/console.ts";
+import { clientEntry } from "../server/src/main.ts";
 import { DQIX_PARTY_SAVES, DQIX_ROM, Preview } from "./harness.ts";
 
 const args = Bun.argv.slice(2);
-const plain = args.at(-1) === "--plain";
-if (plain) args.pop();
 const [players = 2, seconds = 15, hourly] = args.map(Number);
 if (
   !Number.isInteger(players) ||
@@ -23,7 +22,7 @@ if (
   (hourly !== undefined && (!Number.isFinite(hourly) || hourly < 0)) ||
   args.length > 3
 )
-  throw new Error("Usage: bun e2e/capacity.ts [players 1-8] [whole seconds] [machine USD/hour] [--plain]");
+  throw new Error("Usage: bun e2e/capacity.ts [players 1-8] [whole seconds] [machine USD/hour]");
 if (!DQIX_ROM || !DQIX_PARTY_SAVES) throw new Error("Set DQIX_ROM and DQIX_PARTY_SAVES");
 
 const bytes = readFileSync(DQIX_ROM);
@@ -35,14 +34,14 @@ const ClientSocket = WebSocket as typeof WebSocket &
     options: Bun.WebSocketOptions,
   ) => WebSocket);
 
-function connect(index: number) {
+function connect(index: number, build: string) {
   const { id, code } = preview.account(`f${index % 4}`);
   const hero = preview.accounts.list(id)[0]?.id;
   const token = preview.accounts.signIn(code);
   if (!hero || !token) throw new Error("Could not provision a player");
   const origin = preview.url;
   const socket = new ClientSocket(
-    `${origin.replace("http", "ws")}/game?hero=${hero}&display=${DISPLAY_VERSION}&poses=${plain ? 0 : 1}`,
+    `${origin.replace("http", "ws")}/game?hero=${hero}&build=${encodeURIComponent(build)}`,
     {
       headers: { origin, cookie: `session=${token}` },
     },
@@ -138,8 +137,10 @@ const preview = new Preview();
 const clients: ReturnType<typeof connect>[] = [];
 try {
   await preview.start();
+  const build = clientEntry(await (await fetch(preview.url)).text());
+  if (!build) throw Error("Missing client build");
   const pid = String(preview.pid);
-  for (let i = 0; i < players; i++) clients.push(connect(i));
+  for (let i = 0; i < players; i++) clients.push(connect(i, build));
   const deadline = performance.now() + 90_000;
   while (!clients.every((c) => c.read().frames >= 120)) {
     if (performance.now() > deadline) throw new Error("Timed out warming up field play");
@@ -188,7 +189,6 @@ try {
     JSON.stringify(
       {
         players,
-        plain,
         seconds: round(elapsed),
         targetFps: round(1000 / FRAME_MS),
         totalFps: round(results.reduce((sum, p) => sum + p.frames, 0) / elapsed),

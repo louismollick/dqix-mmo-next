@@ -212,7 +212,6 @@ extern "C" ARM int RenderGameObjectToNPCSprite_0203e8f8(void* unused, Struct_020
             DrawPartyMember_ov017_0218eafc(resources, npc->pGameObject_1c_->unknown_4_);
         }
     }
-    Nitro3D_FlushFifoQueue();
     Swap3DBuffers_020d86d0(0, 0);
     // The DS captured these poses from its display, then quantized the
     // pixels into a sprite. The server has no display. Keep the model and

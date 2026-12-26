@@ -1,21 +1,28 @@
-import { faces, glyphOrigin, glyphTextures, SMALL_FONT, SMALL_GLYPHS, smallTiles } from "@dqix/rom/glyph";
+import {
+  faces,
+  GLYPH_SIZE,
+  glyphOrigin,
+  glyphTextures,
+  SMALL_FONT,
+  SMALL_GLYPHS,
+  smallTiles,
+} from "@dqix/rom/glyph";
 /**
  * Art goes over the wire as places in the ROM: which file, which member of
  * it, which part of that once unfolded, and which bytes. The server follows file loads, decompression
  * and bulk transfers and checks candidates against the current pixels. The
- * client reads matching bytes from the player's own copy. Meshes use verified references plus lighting
- * changes. An unknown image stops the frame before it reaches a player.
+ * client reads matching bytes from the player's own copy. Model bindings include any changes to
+ * the original words, including vertex colours. An unknown image stops the frame before it reaches a player.
  */
 import { PALETTE_ORIGIN, PALETTES, palettes } from "@dqix/rom/palettes";
 import type { Rom } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
 import type { Reader, Writer } from "./bytes.ts";
-import { MeshIndex, readMesh } from "./meshes.ts";
+import { Kept } from "./kept.ts";
+import type { ModelResource } from "./model.ts";
 import { Movies } from "./movies.ts";
 import { MAX_STAMPS, type Tile, Tiles } from "./tiles.ts";
 
-/** The words that are compared at once, and the shortest piece found without an origin. */
-const BLOCK = 8;
 /** A tile starts with a repeated byte (0..255) or 32 bytes from the player's file. */
 const FROM_FILE = 256;
 /** Files with nothing to see in them. */
@@ -46,6 +53,52 @@ export type Origin = {
     | { run: number; consecutive: boolean };
   tile?: Tile & { base?: { archive: number; offset: number } };
 };
+
+/** Only stamps and sheets contribute names to the browser's 2D layers.
+ * Map rows, tints and fills contribute pixels alone. */
+function samePaint(a: Origin, b: Origin) {
+  if (a === b) return true;
+  if (a.map) return !!b.map;
+  if (b.map || a.start !== b.start || a.end !== b.end || a.archive !== b.archive || a.offset !== b.offset)
+    return false;
+  const x = a.tile,
+    y = b.tile;
+  if (x === y) return true;
+  if (
+    !x ||
+    !y ||
+    x.fill !== y.fill ||
+    x.base?.archive !== y.base?.archive ||
+    x.base?.offset !== y.base?.offset ||
+    x.stamps.length !== y.stamps.length
+  )
+    return false;
+  for (let i = 0; i < x.stamps.length; i++) if (x.stamps[i] !== y.stamps[i]) return false;
+  return true;
+}
+
+/** Origin objects are immutable. Recheck only inserted, removed or split
+ * spans, even after a restore or a change of viewer. */
+export function markRepainted(
+  tiles: Set<number>,
+  before: Origin[],
+  after: Origin[],
+  i = 0,
+  end = before.length,
+) {
+  let j = 0;
+  while (i < end || j < after.length) {
+    const a = i < end ? before[i] : undefined,
+      b = after[j];
+    if (a && b && a.start === b.start && samePaint(a, b)) {
+      i++;
+      j++;
+      continue;
+    }
+    const o = !b || (a && a.start <= b.start) ? before[i++] : after[j++];
+    if (o && !o.map) for (let at = o.start & ~31; at < o.end; at += 32) tiles.add(at);
+  }
+}
 
 /** Private source key for a BIOS stream in a file or in a GPC member.
  * Cartridge positions fit in 28 bits and member offsets in 24. */
@@ -111,7 +164,7 @@ function mapTiles(data: Uint8Array, first: number, palette?: number) {
   return row;
 }
 
-type Part = { file: number; member: number; part: number; at: number; size: number };
+type Part = { file: number; member: number; part: number; data: Uint8Array };
 type Source = { start: number; end: number; part: Part };
 export class UnclassifiedArt extends Error {}
 
@@ -127,29 +180,19 @@ export function firstEndingAfter(spans: readonly { end: number }[], at: number) 
   return lo;
 }
 
-/** Everything in the ROM one after the other, and where each block of it is. The server's side. */
+/** Server-side lookup from recorded file and archive offsets to the player's art. */
 export class ArtIndex {
-  readonly meshes = new MeshIndex();
   readonly movies: Movies;
   readonly #tiles: Tiles;
-  /** The parts' words, each part from the start of a block. */
-  readonly #art: Uint32Array;
-  readonly #parts: Part[] = [];
   readonly #sources = new Map<number, Source[]>();
-  /** By hash: the number of a block, plus 1. */
-  readonly #blocks: Uint32Array;
-  readonly #mask: number;
-  /** All candidates with the same hash. A shared first tile need not
-   * imply that the images or even the file lengths are the same. */
-  readonly #links: Uint32Array;
-
   /** ROM archive offset to file and member IDs for field animation. */
-  readonly members = new Map<number, string>();
-  constructor(readonly rom: Rom) {
+  readonly models = new Map<
+    number,
+    { file: number; member: number; part: number; start: number; data: Uint8Array }[]
+  >();
+  constructor(rom: Rom) {
     this.movies = new Movies(rom);
     this.#tiles = new Tiles(rom);
-    const found: { at: number; data: Uint8Array }[] = [];
-    let at = 0;
     for (const [path, file] of rom.paths) {
       if (NOT_ART.test(path)) continue;
       const base = rom.files[file]?.start ?? 0;
@@ -163,24 +206,22 @@ export class ArtIndex {
           start: decodedOffset ?? start,
         });
       }).forEach((parts, member) => {
-        const refs = parts().map((data, part) => {
+        const dataParts = parts();
+        const refs = dataParts.map((data, part) => {
           if (isAnimation(data)) return undefined;
-          const ref = { file, member, part, at, size: data.length };
-          this.#parts.push(ref);
-          found.push({ at, data });
-          at += Math.ceil(data.length / (BLOCK * 4)) * BLOCK;
-          return ref;
+          return { file, member, part, data };
         });
         for (const location of locations) {
-          if (
-            location.archive &&
-            (path === "data/pack_lv5/chara_pc.gp2" || path === "data/pack_lv5/chara_mp.gp2")
-          )
-            this.members.set(location.archive, `${file}.${member}`);
+          const data = dataParts[location.part];
+          if (data && data[0] === 66) {
+            const models = this.models.get(location.archive) ?? [];
+            models.push({ file, member, part: location.part, start: location.start, data });
+            this.models.set(location.archive, models);
+          }
           const part = refs[location.part];
           if (!part) continue;
           const list = this.#sources.get(location.archive) ?? [];
-          list.push({ start: location.start, end: location.start + part.size, part });
+          list.push({ start: location.start, end: location.start + part.data.length, part });
           this.#sources.set(location.archive, list);
         }
         locations.length = 0;
@@ -192,11 +233,8 @@ export class ArtIndex {
       const file = rom.paths.get(`data/pack_lv5/fi_${face}.bin`);
       if (file === undefined) return;
       glyphTextures(rom, face).forEach((data, style) => {
-        const part = { file, member: 0, part: style + 1, at, size: data.length };
-        this.#parts.push(part);
-        found.push({ at, data });
+        const part = { file, member: 0, part: style + 1, data };
         this.#sources.set(glyphOrigin(font, style), [{ start: 0, end: data.length, part }]);
-        at += data.length / 4;
       });
     });
     const small = rom.paths.get(SMALL_FONT);
@@ -204,79 +242,29 @@ export class ArtIndex {
       const font = unfold(rom.file(small))[0]?.()[0];
       if (!font) throw new Error("Missing small font");
       const data = smallTiles(font);
-      const part = { file: small, member: 0, part: 1, at, size: data.length };
-      this.#parts.push(part);
-      found.push({ at, data });
+      const part = { file: small, member: 0, part: 1, data };
       this.#sources.set(SMALL_GLYPHS, [{ start: 0, end: data.length, part }]);
-      at += data.length / 4;
     }
     // Reserve the first unused file ID for the fixed palettes.
     const sources: Source[] = [];
     palettes(rom).forEach((data, i) => {
       const row = PALETTES[i];
       if (!row || row.size !== data.length) throw new Error("Missing UI palette");
-      const part = { file: rom.files.length, member: 0, part: i, at, size: data.length };
-      this.#parts.push(part);
-      found.push({ at, data });
+      const part = { file: rom.files.length, member: 0, part: i, data };
       sources.push({ start: row.offset, end: row.offset + row.size, part });
-      at += Math.ceil(data.length / (BLOCK * 4)) * BLOCK;
     });
     this.#sources.set(PALETTE_ORIGIN, sources);
     for (const list of this.#sources.values()) list.sort((a, b) => a.start - b.start);
-    this.#art = new Uint32Array(new SharedArrayBuffer(at * 4));
-    const bytes = new Uint8Array(this.#art.buffer);
-    for (const [i, { at, data }] of found.entries()) {
-      bytes.set(data, at * 4);
-      const { file, member, part } = this.#parts[i] as Part;
-      this.meshes.add(file, member, part, bytes.subarray(at * 4, at * 4 + data.length));
-    }
-    const size = 1 << (31 - Math.clz32(Math.max(1, at / BLOCK)));
-    this.#links = new Uint32Array(new SharedArrayBuffer((at / BLOCK) * 4));
-    this.#mask = size - 1;
-    this.#blocks = new Uint32Array(new SharedArrayBuffer(size * 4));
-    // Padding between members is not part of either file. Including it
-    // can hide a later real match with the same hash and bytes.
-    // Prepending in reverse order puts the longest possible run of
-    // repeated tiles in a file first.
-    for (let i = this.#parts.length - 1; i >= 0; i--) {
-      const part = this.#parts[i] as Part;
-      const count = Math.floor(part.size / (BLOCK * 4));
-      for (let block = part.at + (count - 1) * BLOCK; block >= part.at; block -= BLOCK) {
-        if (isPlain(this.#art, block)) continue;
-        const slot = hash(this.#art, block) & this.#mask;
-        this.#links[block / BLOCK] = this.#blocks[slot] ?? 0;
-        this.#blocks[slot] = block / BLOCK + 1;
-      }
-    }
   }
 
   /** Resolve even a short or unaligned upload by its recorded source.
    * Check every byte since the game can edit assets in place after loading. */
   upload(out: Writer, words: Uint32Array, address: number, origins: readonly Origin[]) {
-    const start = out.length;
-    try {
-      this.#upload(out, words, address, origins);
-    } catch (error) {
-      if (!(error instanceof UnclassifiedArt)) throw error;
-      // Reusing a buffer can leave a stale origin whose partial matches split
-      // a known texture. Retry the whole span against the verified ROM index.
-      out.cut(start);
-      this.write(out, words);
-    }
-  }
-
-  #upload(out: Writer, words: Uint32Array, address: number, origins: readonly Origin[]) {
     const bytes = new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
-    const art = new Uint8Array(this.#art.buffer);
     const end = address + bytes.length;
     let sent = 0;
     const gap = (to: number) => {
-      if (to <= sent) return;
-      const start = Math.min(to, (sent + 3) & ~3);
-      this.#solid(out, bytes.subarray(sent, start));
-      const aligned = Math.max(start, to & ~3);
-      if (aligned > start) this.write(out, words.subarray(start / 4, aligned / 4));
-      this.#solid(out, bytes.subarray(aligned, to));
+      if (to > sent) this.#solid(out, bytes.subarray(sent, to));
     };
     for (let i = firstEndingAfter(origins, address); i < origins.length; i++) {
       const o = origins[i];
@@ -317,8 +305,7 @@ export class ArtIndex {
           )
             continue;
           const start = offset - source.start;
-          const at = source.part.at * 4 + start;
-          const data = art.subarray(at, at + length);
+          const data = source.part.data.subarray(start, start + length);
           const row = isTint ? tinted(data, map.tint, map.scale) : mapTiles(data, first, palette);
           if (!row.every((b, i) => b === bytes[from + i])) continue;
           gap(from);
@@ -342,14 +329,14 @@ export class ArtIndex {
         const sources = base && this.#sources.get(base.archive);
         const source = base && sources?.[firstEndingAfter(sources, base.offset)];
         const start = source && base ? base.offset - source.start : 0;
-        if (base && (!source || start < 0 || start + 32 > source.part.size)) continue;
-        const pixels = source ? new Uint8Array(art.buffer, source.part.at * 4 + start, 32) : undefined;
-        const rendered = this.#tiles.draw(o.tile, pixels);
+        if (base && (!source || start < 0 || start + 32 > source.part.data.length)) continue;
+        const pixels = source?.part.data.subarray(start, start + 32);
+        const writers = o.tile.stamps.length > MAX_STAMPS ? new Uint32Array(64) : undefined;
+        const rendered = this.#tiles.draw(o.tile, pixels, writers);
         let matched = 0;
         while (matched < length && rendered[offset + matched] === bytes[from + matched]) matched++;
         if (matched !== length) continue;
         gap(from);
-        const writers = o.tile.stamps.length > MAX_STAMPS && this.#lastWriters(o.tile, pixels);
         for (let at = offset; at < offset + length; ) {
           const size = writers ? Math.min(MAX_STAMPS / 2, offset + length - at) : length;
           let stamps = o.tile.stamps;
@@ -357,7 +344,9 @@ export class ArtIndex {
             // Each byte holds two pixels, hence at most two contributing
             // stamps. Keep their drawing order and verify the clipped recipe.
             const used = writers.subarray(2 * at, 2 * (at + size));
-            stamps = stamps.filter((_, j) => used.includes(j));
+            stamps = stamps.filter((mark) => used.includes(mark));
+            // A slice with no writes only needs its base.
+            if (!stamps.length) stamps = o.tile.stamps.slice(0, 1);
             const part = this.#tiles.draw({ fill: o.tile.fill, stamps }, pixels);
             for (let j = at; j < at + size; j++)
               if (part[j] !== rendered[j]) throw new UnclassifiedArt("Invalid clipped tile");
@@ -387,12 +376,11 @@ export class ArtIndex {
         const offset = start - source.start;
         const from = base + start - address;
         const n = Math.min(hi, source.end) - start;
-        const index = part.at * 4 + offset;
         let at = 0;
         while (at < n) {
-          while (at < n && art[index + at] !== bytes[from + at]) at++;
+          while (at < n && part.data[offset + at] !== bytes[from + at]) at++;
           const match = at;
-          while (at < n && art[index + at] === bytes[from + at]) at++;
+          while (at < n && part.data[offset + at] === bytes[from + at]) at++;
           if (at === match) break;
           gap(from + match);
           this.#reference(out, part, offset + match, at - match);
@@ -401,24 +389,6 @@ export class ArtIndex {
       }
     }
     gap(bytes.length);
-  }
-
-  // Outlined text may need more than one packet span per tile. A stamp
-  // either overwrites a pixel or leaves it alone. For untouched pixels the
-  // first stamp (index zero) is harmless and keeps the recipe nonempty.
-  #lastWriters(tile: Tile, base?: Uint8Array) {
-    const writers = new Uint8Array(64);
-    let before = base ?? new Uint8Array(32).fill(tile.fill);
-    for (const [i, mark] of tile.stamps.entries()) {
-      const after = this.#tiles.draw({ fill: tile.fill, stamps: [mark] }, before);
-      for (let j = 0; j < 32; j++) {
-        const change = (before[j] ?? 0) ^ (after[j] ?? 0);
-        if (change & 15) writers[2 * j] = i;
-        if (change & 240) writers[2 * j + 1] = i;
-      }
-      before = after;
-    }
-    return writers;
   }
 
   #reference(out: Writer, part: Part, offset: number, length: number) {
@@ -446,112 +416,74 @@ export class ArtIndex {
       out.number(fill);
     }
   }
-
-  /** A verified span of a local file or a solid fill. No literal pixels. */
-  write(out: Writer, words: Uint32Array) {
-    let sent = 0;
-    for (let i = 0; i + BLOCK <= words.length; ) {
-      const match = this.#find(words, i, sent);
-      if (!match) {
-        i++;
-        continue;
-      }
-      const start = i - match.before;
-      if (start > sent) this.#plain(out, words.subarray(sent, start));
-      const overlap = Math.max(0, sent - start);
-      this.#reference(
-        out,
-        match.part,
-        match.offset + overlap * 4,
-        (match.before + match.after - overlap) * 4,
-      );
-      sent = i + match.after;
-      if (sent === words.length) return;
-      // The first file may end partway through the next tile. Search
-      // from its earliest possible start and send only its unsent tail.
-      i = sent - BLOCK + 1;
-    }
-    this.#plain(out, words.subarray(sent));
-  }
-
-  #plain(out: Writer, words: Uint32Array) {
-    this.#solid(out, new Uint8Array(words.buffer, words.byteOffset, words.byteLength));
-  }
-
-  /** Match within one member, including any preceding unaligned words.
-   * Keep the earliest start, then go as far as the verified bytes allow. */
-  #find(words: Uint32Array, i: number, sent: number) {
-    if (isPlain(words, i)) return;
-    let best: { part: Part; offset: number; before: number; after: number } | undefined;
-    const slot = hash(words, i) & this.#mask;
-    for (let block = this.#blocks[slot]; block; block = this.#links[block - 1]) {
-      const found = (block - 1) * BLOCK;
-      if (!isSame(this.#art, found, words, i)) continue;
-      const part = this.#parts[this.#partAt(found)] as Part;
-      let before = 0;
-      while (
-        i - before > sent &&
-        found - before > part.at &&
-        words[i - before - 1] === this.#art[found - before - 1]
-      )
-        before++;
-      if (best && before < best.before) continue;
-      const end = part.at + Math.floor(part.size / 4);
-      if (best && before === best.before && end - found <= best.after) continue;
-      let after = BLOCK;
-      while (i + after < words.length && found + after < end && words[i + after] === this.#art[found + after])
-        after++;
-      if (!best || before > best.before || after > best.after)
-        best = { part, offset: (found - before - part.at) * 4, before, after };
-      if (i - before <= sent && i + after === words.length) break;
-    }
-    return best;
-  }
-
-  /** The number of the part that a word of the art is in. */
-  #partAt(word: number): number {
-    let low = 0;
-    let high = this.#parts.length;
-    while (high - low > 1) {
-      const middle = (low + high) >> 1;
-      if ((this.#parts[middle]?.at ?? 0) <= word) low = middle;
-      else high = middle;
-    }
-    return low;
-  }
 }
+
+/** A 3D message letter and its offset in the named texture set. */
+export type MessageGlyph = { offset: number; font: number; glyph: number; style: number };
+type Sheet = { address: number; sheet: string; offset: number; length: number; base?: Uint32Array };
+export type Paint = Sheet | { address: number; writers: Uint32Array };
 
 /** Reads what ArtIndex wrote, with the player's ROM. The client's side. */
 export class ArtReader {
   readonly movies: Movies;
   readonly #tiles: Tiles;
-  get rom() {
-    return this.#rom;
-  }
   readonly #rom: Rom;
   readonly #artFiles = new Set<number>();
   /** Files taken apart, and their unfolded members by "file/member". */
   readonly #files = new Kept<number, ReturnType<typeof unfold>>(8);
-  readonly #members: Kept<string, Uint8Array[]>;
+  readonly #members = new Kept<string, Uint8Array[]>(12 << 20, (parts) =>
+    parts.reduce((sum, part) => sum + part.length, 0),
+  );
 
-  /** `most` is how many bytes of unfolded art to keep for the next time. */
-  constructor(rom: Rom, most = 12 << 20) {
+  constructor(rom: Rom) {
     this.movies = new Movies(rom);
     this.#tiles = new Tiles(rom);
     this.#rom = rom;
     for (const [path, id] of rom.paths) if (!NOT_ART.test(path)) this.#artFiles.add(id);
-    this.#members = new Kept(most, (parts) => parts.reduce((sum, part) => sum + part.length, 0));
   }
 
-  mesh(from: Reader, size: number) {
-    const file = from.number();
-    if (file === this.#rom.files.length) throw new Error("A palette is not a model");
-    const part = this.#member(file, from.number())[from.number()];
-    if (!part || isAnimation(part)) throw new Error("Missing model");
-    return readMesh(from, part, size);
+  /** Resolve a newly bound MODEL handle. A private copy keeps patches local
+   * to this instance and avoids pinning the entire archive in the player. */
+  model({ file, member, part, offset, length, changes }: ModelResource) {
+    if (file === this.#rom.files.length) throw Error("Invalid model resource");
+    const data = this.#member(file, member)[part];
+    if (
+      data?.[0] !== 66 ||
+      data[3] !== 48 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(length) ||
+      length <= 0 ||
+      length % 4 ||
+      offset + length > data.length ||
+      changes.length % 2
+    )
+      throw Error("Invalid model resource");
+    const result = new Uint8Array(data.subarray(offset, offset + length));
+    const words = new Uint32Array(result.buffer);
+    for (let i = 0; i < changes.length; i += 2) {
+      const index = changes[i],
+        value = changes[i + 1];
+      if (
+        index === undefined ||
+        value === undefined ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= words.length
+      )
+        throw Error("Invalid model patch");
+      words[index] = value;
+    }
+    return result;
   }
 
-  read(from: Reader, bytes: number, address = 0): Uint8Array<ArrayBuffer> {
+  read(
+    from: Reader,
+    bytes: number,
+    address = 0,
+    paint?: Paint[],
+    glyphs?: MessageGlyph[],
+  ): Uint8Array<ArrayBuffer> {
     const out = new Uint8Array(bytes);
     for (let at = 0; at < bytes; ) {
       const head = from.number();
@@ -582,7 +514,10 @@ export class ArtReader {
         const start = from.number(),
           length = from.number(),
           fill = from.number();
-        const base = fill === FROM_FILE ? this.#piece(from, 32) : undefined;
+        const base =
+          fill === FROM_FILE
+            ? this.#piece(from, 32, start || length !== 32 ? undefined : paint, address + at, true)
+            : undefined;
         const count = from.number();
         if (
           !length ||
@@ -594,24 +529,57 @@ export class ArtReader {
         )
           throw new Error("Invalid tile");
         const stamps = Array.from({ length: count }, () => from.number());
-        out.set(this.#tiles.draw({ fill, stamps }, base).subarray(start, start + length), at);
+        const writers = paint && new Uint32Array(64);
+        out.set(this.#tiles.draw({ fill, stamps }, base, writers).subarray(start, start + length), at);
+        if (writers && paint) {
+          paint.push({ address: address + at, writers: writers.subarray(start * 2, (start + length) * 2) });
+        }
         at += length;
         continue;
       }
       const length = head >>> 1;
       if (!length || at + length > bytes) throw new Error("Invalid art length");
       if (!(head & 1)) throw new Error("Literal art is not supported");
-      out.set(this.#piece(from, length), at);
+      out.set(this.#piece(from, length, paint, address + at, false, glyphs), at);
       at += length;
     }
     return out;
   }
 
-  #piece(from: Reader, length: number) {
-    const part = this.#member(from.number(), from.number())[from.number()];
+  #piece(
+    from: Reader,
+    length: number,
+    paint?: Paint[],
+    address = 0,
+    underInk = false,
+    glyphs?: MessageGlyph[],
+  ) {
+    const file = from.number(),
+      member = from.number(),
+      index = from.number();
+    const part = this.#member(file, member)[index];
     const start = from.number();
     if (!part || isAnimation(part) || start + length > part.length)
       throw new Error("a piece of art that isn't in the ROM");
+    if (paint && address >= 0x06000000 && address < 0x06800000 && length >= 32)
+      paint.push({
+        address,
+        sheet: `${file}/${member}/${index}`,
+        offset: start,
+        length,
+        ...(underInk && { base: new Uint32Array(part.slice(start, start + length).buffer) }),
+      });
+    if (glyphs && index && !member) {
+      const font = faces.findIndex((face) => this.#rom.paths.get(`data/pack_lv5/fi_${face}.bin`) === file);
+      if (font >= 0) {
+        for (
+          let at = Math.ceil(start / GLYPH_SIZE) * GLYPH_SIZE;
+          at + GLYPH_SIZE <= start + length;
+          at += GLYPH_SIZE
+        )
+          glyphs.push({ offset: address + at - start, font, glyph: at / GLYPH_SIZE, style: index - 1 });
+      }
+    }
     return part.subarray(start, start + length);
   }
 
@@ -629,53 +597,4 @@ export class ArtReader {
       return parts;
     });
   }
-}
-
-/** Things kept up to a total size; the one that wasn't needed for the longest goes first. */
-class Kept<Name, Thing> {
-  readonly #things = new Map<Name, Thing>();
-  #size = 0;
-
-  constructor(
-    private readonly most: number,
-    private readonly sizeOf: (thing: Thing) => number = () => 1,
-  ) {}
-
-  get(name: Name, make: () => Thing): Thing {
-    let thing = this.#things.get(name);
-    if (thing) this.#things.delete(name);
-    else {
-      thing = make();
-      this.#size += this.sizeOf(thing);
-    }
-    this.#things.set(name, thing);
-    for (const [old, its] of this.#things) {
-      if (this.#size <= this.most || old === name) break;
-      this.#things.delete(old);
-      this.#size -= this.sizeOf(its);
-    }
-    return thing;
-  }
-}
-
-/** Only a repeated byte can be sent as a solid fill. */
-function isPlain(words: Uint32Array, at: number): boolean {
-  const first = words[at] ?? 0;
-  if ((first & 255) * 0x01010101 !== first) return false;
-  for (let i = 1; i < BLOCK; i++) if (words[at + i] !== first) return false;
-  return true;
-}
-
-function isSame(a: Uint32Array, atA: number, b: Uint32Array, atB: number): boolean {
-  for (let i = 0; i < BLOCK; i++) if (a[atA + i] !== b[atB + i]) return false;
-  return true;
-}
-
-function hash(words: Uint32Array, at: number): number {
-  let h = 0;
-  for (let i = 0; i < BLOCK; i++) {
-    h = Math.imul(h ^ (words[at + i] ?? 0), 0x9e3779b1);
-    h ^= h >>> 15;
-  }
-  return h >>> 0;
 }

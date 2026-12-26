@@ -3,22 +3,14 @@
 #include "std_library_functions.h"
 #include "../Matrix.h"
 
-// Functionally similar to a uniform buffer in OpenGL etc., this provides 
-// various parameters to configure 3D rendering, notably world/view/projection
-// matrices and lighting settings. The data is interspersed with various magic
-// constants so that you can just send the whole thing over to the geometry
-// FIFO prior to rendering a model.
+// Preserve the original offsets for callers that address these fields directly.
+// SubmitModelConfig takes the values without the old FIFO headers.
 struct Nitro3DRenderConfig
 {
-    // holds 0x17101610 (set matrix mode, load 4x4, set matrix mode, load 4x3)
-    uint32_t magicCommands_0;
-    // holds 0 (parameter to set matrix mode, switches to projection mode)
-    uint32_t magicParam_4;
-    
+    uint32_t reserved_0[2];
     Matrix4x4 projectionMatrix;
 
-    // holds 2 (parameter to set matrix mode, switches to position+direction mode)
-    uint32_t magicParam_48;
+    uint32_t reserved_48;
 
     // the view matrix is the *inverse* of the camera's world matrix, i.e. it
     // transforms world coordinates into coordinates local to the camera. When
@@ -26,8 +18,7 @@ struct Nitro3DRenderConfig
     // in the negative z-direction
     Matrix4x3 viewMatrix;
 
-    // holds 0x32323232 (4x set light vector)
-    uint32_t magicCommands_7c;
+    uint32_t reserved_7c;
 
     // Each parameter describes the direction of one of the 4 lights, packed
     // as follows: x in bits 0-9, y in bits 10-19, z in bits 20-29, and light
@@ -36,9 +27,7 @@ struct Nitro3DRenderConfig
     // 0x1ff holds the maximum value of 0.998ish)
     uint32_t lightVectors[4];
 
-    // holds 0x60293130 (set diffuse/ambient colors, set specular colors, set
-    // polygon attributes, set viewport)
-    uint32_t magicCommands_90;
+    uint32_t reserved_90;
 
     uint32_t diffuseAmbientArg;
     uint32_t specularArg;
@@ -47,16 +36,14 @@ struct Nitro3DRenderConfig
     uint32_t polygonAttrArg;
     uint32_t viewportArg;
 
-    // holds 0x33333333 (4x set light color)
-    uint32_t magicCommands_a4;
+    uint32_t reserved_a4;
 
     // Each parameter holds the color of one of the 4 lights, packed as follows:
     // bits 0-4 hold red, 5-9 hold green, 10-14 hold blue, and bits 30-31 hold
     // the light index
     uint32_t lightColors[4];
 
-    // holds 0x2a1b19 (multiply by 4x3, multiply by scale matrix, set teximage params)
-    uint32_t magicCommands_b8;
+    uint32_t reserved_b8;
 
     // you can safely combine these into a 4x3 matrix representing rotation->translation
     Matrix4x3 objectRotationPosition;

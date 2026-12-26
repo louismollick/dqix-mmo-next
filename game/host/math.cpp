@@ -1,4 +1,4 @@
-// Matrix writes, and the DS's divider and square root registers.
+// Matrix writes and fixed-point math.
 #include "host.h"
 #include "NitroSDK/Matrix.h"
 
@@ -32,51 +32,92 @@ extern "C" void Mat4x4_ConvertTo4x3(const Matrix4x4* in, Matrix4x3* out)
 
 extern "C" unsigned int CountLeadingZeros_020c9a4c(unsigned int value) { return value ? __builtin_clz(value) : 32; }
 
-#define REGISTER(type, address) (*(volatile type*)(address))
+// Some callers start a calculation and read it later, sometimes at two
+// precisions. Only these two results survive a call, independently.
+static int64_t quotient = 0xffffffffLL; // initial 32-bit 0 / 0
+static uint32_t root;
 
-/** Fills the divider's result registers. */
-extern "C" void RunDivider()
+extern "C" int64_t _ll_sdiv(int64_t, int64_t);
+
+static int64_t divide(int64_t n, int64_t d)
 {
-    int mode = REGISTER(unsigned short, 0x04000280) & 3;
-    long long numerator = mode == 0 ? REGISTER(int, 0x04000290) : REGISTER(long long, 0x04000290);
-    long long denominator = mode == 2 ? REGISTER(long long, 0x04000298) : REGISTER(int, 0x04000298);
-    long long quotient, remainder;
-    if (denominator == 0)
-    {
-        quotient = numerator < 0 ? 1 : -1;
-        if (mode == 0) quotient ^= 0xffffffff00000000LL;
-        remainder = numerator;
-    }
-    else if (denominator == -1)
-    {
-        quotient = -(unsigned long long)numerator;
-        remainder = 0;
-    }
-    else
-    {
-        quotient = numerator / denominator;
-        remainder = numerator % denominator;
-    }
-    REGISTER(long long, 0x040002a0) = quotient;
-    REGISTER(long long, 0x040002a8) = remainder;
+    // The compiler helper wraps INT64_MIN / -1 but has a different zero case.
+    quotient = d ? _ll_sdiv(n, d) : (n < 0 ? 1 : -1);
+    return quotient;
 }
 
-/** Fills the square root's result register. */
-extern "C" void RunSquareRoot()
+extern "C" int FastIntDivide(int n, int d)
 {
-    unsigned long long left = REGISTER(unsigned short, 0x040002b0) & 1
-        ? REGISTER(unsigned long long, 0x040002b8) : REGISTER(unsigned int, 0x040002b8);
-    unsigned long long root = 0;
-    for (unsigned long long bit = 1ULL << 62; bit != 0; bit >>= 2)
+    divide(n, d);
+    // Only 32-bit division by zero inverts the upper word.
+    if (!d) quotient ^= 0xffffffff00000000ULL;
+    return (int)quotient;
+}
+
+extern "C" int FastIntModulus(int n, int d)
+{
+    FastIntDivide(n, d);
+    return (int)(n - quotient * d);
+}
+
+extern "C" void fix32_QueueComputeQuotient(int n, int d) { divide((int64_t)n * (1LL << 32), d); }
+extern "C" void fix32_QueueComputeReciprocal(int d) { fix32_QueueComputeQuotient(ONE, d); }
+extern "C" int64_t GetHardwareDividerResult() { return quotient; }
+extern "C" int fix32_GetDivisionResult() { return (int)((quotient + 0x80000) >> 20); }
+
+extern "C" int fix32_Divide(int n, int d)
+{
+    fix32_QueueComputeQuotient(n, d);
+    return fix32_GetDivisionResult();
+}
+
+static uint32_t squareRoot(uint64_t left)
+{
+    uint64_t value = 0;
+    for (uint64_t bit = 1ULL << 62; bit != 0; bit >>= 2)
     {
-        if (left >= root + bit)
+        if (left >= value + bit)
         {
-            left -= root + bit;
-            root = (root >> 1) + bit;
+            left -= value + bit;
+            value = (value >> 1) + bit;
         }
-        else root >>= 1;
+        else value >>= 1;
     }
-    REGISTER(unsigned int, 0x040002b4) = (unsigned int)root;
+    root = (uint32_t)value;
+    return root;
+}
+
+extern "C" int fix32_GetSqrtResult() { return (root + 0x200) >> 10; }
+
+extern "C" int fix32_Sqrt(int x)
+{
+    if (x <= 0) return 0;
+    squareRoot((uint64_t)x << 32);
+    return fix32_GetSqrtResult();
+}
+
+static uint64_t square(int x) { return (int64_t)x * x; }
+static uint64_t lengthSquared(const Vector3fix* v) { return square(v->x) + square(v->y) + square(v->z); }
+
+extern "C" int Vector3fix_Length(const Vector3fix* v)
+{
+    return (int)(squareRoot(lengthSquared(v) << 2) + 1) >> 1;
+}
+
+extern "C" int Vector3fix_Distance(const Vector3fix* a, const Vector3fix* b)
+{
+    Vector3fix difference = {a->x - b->x, a->y - b->y, a->z - b->z};
+    return Vector3fix_Length(&difference);
+}
+
+extern "C" void Vector3fix_Normalize(const Vector3fix* v, Vector3fix* out)
+{
+    uint64_t squared = lengthSquared(v);
+    int twiceLength = (int)squareRoot(squared << 2);
+    int64_t scale = divide(1LL << 56, (int64_t)squared) * twiceLength;
+    out->x = (int)((scale * v->x + (1LL << 44)) >> 45);
+    out->y = (int)((scale * v->y + (1LL << 44)) >> 45);
+    out->z = (int)((scale * v->z + (1LL << 44)) >> 45);
 }
 
 /** Vector3i's assignment, which the original has as a function of its own. */
