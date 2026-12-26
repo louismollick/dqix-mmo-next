@@ -234,6 +234,9 @@ withSaves(
     expect(second.player.memory[0x020f8af9]).toBeLessThan(3);
     advance(600);
     expect(hero(second.player).slot).toBe(2);
+    for (const [slot, player] of party.players) {
+      expect(shownBy(player, frame).scene.mapHero ?? 0).toBe(slot);
+    }
     advance(1204, (f) => walkInput(f - 600));
     expect(host.player.memory[0x02108ea8 + 4]).toBe(1);
     advance(1400, fightInput);
@@ -246,6 +249,7 @@ withSaves(
     replay((visit) => visit.leave(1));
     expect([...party.players.keys()]).toEqual([0, 2]);
     advance(frame + 20);
+    expect(shownBy(second.player, frame).scene.mapHero).toBe(2);
     replay((visit) => {
       visit.leave(2);
       visit.frame([]);
