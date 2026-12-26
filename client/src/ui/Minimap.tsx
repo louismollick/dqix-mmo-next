@@ -14,12 +14,19 @@ function draw(canvas: HTMLCanvasElement, source: OffscreenCanvas, map: MapImage)
   ctx.clearRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(source, 0, 0, size, size);
-  ctx.beginPath();
-  ctx.arc(size / 2, size / 2, Math.max(3, size / 48), 0, Math.PI * 2);
-  ctx.fillStyle = "#fff";
-  ctx.fill();
-  ctx.lineWidth = Math.max(1, size / 160);
-  ctx.stroke();
+  const dot = (x: number, y: number, color: string) => {
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(3, size / 48), 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, size / 160);
+    ctx.stroke();
+  };
+  const scale = size / DIAMETER;
+  for (const { x, y } of map.others) {
+    if (Math.hypot(x, y) < DIAMETER / 2) dot(size / 2 + x * scale, size / 2 + y * scale, "#7d7");
+  }
+  dot(size / 2, size / 2, "#fff");
 }
 
 type Props = { map: MapImage | null; windows: readonly Rect[]; talking: boolean };

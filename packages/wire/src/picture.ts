@@ -56,6 +56,8 @@ export type Scene = {
   place: number;
   vitals?: PartyVitals | null;
   dialogueNames?: string[];
+  /** A visiting player's dot on the field map, including while dialogue hides vitals. */
+  mapHero?: number;
 };
 
 export const OVERLAY = { BATTLE: 0, CUTSCENE: 1, ALCHEMY: 6, KEYBOARD: 21 } as const;

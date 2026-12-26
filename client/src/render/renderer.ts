@@ -66,6 +66,7 @@ export class Renderer {
   fieldMenu = false;
   showHud = false;
 
+  private mapHero = 0;
   private readonly fieldMap = new FieldMap();
 
   nameplates(labels: Picture["scene"]["ghosts"]) {
@@ -90,7 +91,7 @@ export class Renderer {
 
   minimap() {
     if (this.memory.mainOnTop || !this.shown.main.hasWorld) return null;
-    return this.fieldMap.read(this.second, this.memory);
+    return this.fieldMap.read(this.second, this.memory, this.mapHero);
   }
 
   /** Bounds in canvas pixels of game windows that can cover the HUD. */
@@ -171,6 +172,7 @@ export class Renderer {
   }: Omit<Picture, "memory"> &
     Drawing & { ghosts?: readonly Ghost[]; guests?: readonly Ghost[]; textures: Textures }) {
     this.showing = this.geometry;
+    this.mapHero = scene.mapHero ?? 0;
     this.ink?.language(scene);
     if (textures !== this.memory.textures) {
       this.memory.textures = textures;

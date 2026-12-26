@@ -68,3 +68,23 @@ test("a covered marker can move or disappear without changing the displayed laye
   dot[2] = 0x4140;
   expect(map.read(chip, memory)).toEqual(new FieldMap().read(chip, memory));
 });
+
+test("each visitor sees their own terrain and the other Heroes, without companions", () => {
+  const { chip, memory, dot, map } = field();
+  dot.set([0, 3, 0x7140], 4);
+  dot.set([2, 10, 0x5140], 16);
+  dot.set([4, 20, 0x6140], 20);
+  dot.set([0x200, 30, 0x7140], 24);
+  chip.mapLayer[6 * WIDTH + 14] = 0x801f;
+  const centre = (DIAMETER * DIAMETER + DIAMETER) / 2;
+  const guest = map.read(chip, memory, 1);
+  expect(guest?.terrain[centre]).toBe(0xff0000ff);
+  expect(guest?.others).toEqual([
+    { x: -10, y: -2 },
+    { x: 10, y: 2 },
+  ]);
+  dot[21] = 25;
+  expect(map.read(chip, memory, 1)?.others[1]).toEqual({ x: 15, y: 2 });
+  expect(map.read(chip, memory, 0)?.others[0]).toEqual({ x: 10, y: 2 });
+  expect(map.read(chip, memory, 3)).toBeNull();
+});

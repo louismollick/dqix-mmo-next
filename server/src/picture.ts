@@ -30,10 +30,12 @@ export function takePicture(game: Console): Picture {
 function sceneOf(console: Console, vitals = readVitals(console)): Scene {
   const { memory, view, game } = console;
   // A fresh connection inside dialogue has never seen the party panel.
-  const hidden = !vitals && readVitals(console, true);
+  const hidden = vitals ? null : readVitals(console, true);
+  const mapHero = (vitals ?? hidden)?.members.find((member) => member.hero)?.id;
   const map = view.getUint32(ZONE + 8, true);
   return {
     vitals,
+    ...(mapHero && { mapHero }),
     ...(hidden && { dialogueNames: hidden.members.map((m) => m.name) }),
     english: view.getUint32(game.gInput.value + 28, true) === 1,
     overlays: [...memory.subarray(OVERLAYS, OVERLAYS + 6)].filter((id) => id < 0x40),

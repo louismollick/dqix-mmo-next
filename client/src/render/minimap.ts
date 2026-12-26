@@ -7,20 +7,20 @@ export const PLATE_HEIGHT = 16;
 /** RGBA pixels for the page. The plate's width depends on the place and language. */
 export type MapImage = {
   terrain: Uint32Array<ArrayBuffer>;
+  others: { x: number; y: number }[];
   plate: Uint32Array<ArrayBuffer> | null;
 };
 
-/** The first of the four party dots on the second screen is the player's 8x8 sprite. */
-function heroMark(memory: Memory) {
-  const { second, spriteLists } = memory;
-  const control = second.registers.words[0] ?? 0;
-  if (!memory.isOn(second) || !(control & 0x1000) || control & 0x80) return null;
-  const at = (second.half + 88 * 8) >> 1;
-  const a = spriteLists.halves[at] ?? 0;
-  const b = spriteLists.halves[at + 1] ?? 0;
-  // Tile 0x140, palette 4. Story screens use the same sprite slot for other things.
-  if (a >= HEIGHT || b >= WIDTH || spriteLists.halves[at + 2] !== 0x4140) return null;
-  return { x: b + 4, y: a + 4 };
+// The host uses sprite 88. Companions occupy 89–91, visiting Heroes 92–94.
+function playerMark(memory: Memory, id: number) {
+  const sprite = id === 0 ? 88 : 91 + id;
+  const at = (memory.second.half + sprite * 8) >> 1;
+  const words = memory.spriteLists.halves;
+  const y = words[at] ?? HEIGHT;
+  const x = words[at + 1] ?? WIDTH;
+  // Story screens reuse these slots. Require the map dot and its player palette.
+  if (y >= HEIGHT || x >= WIDTH || words[at + 2] !== 0x4140 + id * 0x1000) return null;
+  return { x: x + 4, y: y + 4 };
 }
 
 /** The gold line inside the dark rim of the place name, in FlatPicture's six-bit channels. */
@@ -37,29 +37,37 @@ function plateWidth(front: Uint32Array) {
 /** Keep the same result while other sprites (party panels, etc.) change around the map. */
 export class FieldMap {
   private version = -1;
-  private marker: ReturnType<typeof heroMark> = null;
+  private markers = "";
   private image: MapImage | null = null;
 
-  read(chip: FlatChip, memory: Memory): MapImage | null {
+  read(chip: FlatChip, memory: Memory, hero = 0): MapImage | null {
     const { picture, mapLayer } = chip;
     if (!picture.isMap || picture.fade === -16) return null;
-    // Another sprite can cover the marker without changing any composed pixels.
-    const mark = heroMark(memory);
-    if (picture.version === this.version && mark?.x === this.marker?.x && mark?.y === this.marker?.y)
-      return this.image;
-    this.version = picture.version;
-    this.marker = mark;
-    if (!mark) {
-      this.image = null;
-      return null;
+    const control = memory.second.registers.words[0] ?? 0;
+    if (!memory.isOn(memory.second) || !(control & 0x1000) || control & 0x80) return null;
+    const mark = playerMark(memory, hero);
+    if (!mark) return null;
+    // A covered dot can move without changing any composed pixels.
+    const others = [];
+    let markers = `${mark.x},${mark.y}`;
+    for (let id = 0; id < 4; id++) {
+      if (id === hero) continue;
+      const dot = playerMark(memory, id);
+      if (!dot) continue;
+      others.push({ x: dot.x - mark.x, y: dot.y - mark.y });
+      markers += `;${dot.x},${dot.y}`;
     }
+    const moved = markers !== this.markers;
+    if (picture.version === this.version && !moved) return this.image;
+    this.version = picture.version;
+    this.markers = markers;
 
     const width = plateWidth(picture.front);
     const terrain = this.image?.terrain ?? new Uint32Array(DIAMETER * DIAMETER);
     let plate = this.image?.plate ?? null;
     if (width !== (plate?.length ?? 0) / PLATE_HEIGHT)
       plate = width ? new Uint32Array(width * PLATE_HEIGHT) : null;
-    let changed = plate !== this.image?.plate;
+    let changed = moved || plate !== this.image?.plate;
 
     // BG0 alone, without the parchment or any sprites. Expand 5-bit channels by repeating their high bits.
     for (let y = 0, i = 0; y < DIAMETER; y++) {
@@ -84,7 +92,7 @@ export class FieldMap {
         }
       }
     }
-    if (changed) this.image = { terrain, plate };
+    if (changed) this.image = { terrain, plate, others };
     return this.image;
   }
 }
