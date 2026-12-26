@@ -1,4 +1,3 @@
-#include "host.h"
 #include "Graphics/itcm/VRAMStaging.h"
 #include "NitroSDK/VRAM.h"
 #include "NitroSDK/LoadToVRAM.h"
@@ -319,7 +318,6 @@ int VRAMStagingManager::Stage(VRAMSubregion subregion, const void* data, unsigne
                         stagingSpace = NULL; // wtf?!
                     else
                     {
-                        host_copy(data, allocSpace, length);
                         memcpy(allocSpace, data, length);
                         allocSpaceData = GetStagingSpaceAllocation(allocSpace);
                         stagingSpace = allocSpace;

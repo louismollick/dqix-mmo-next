@@ -159,11 +159,12 @@ test("a short upload from a decoded BIOS stream names its file and offset", () =
 const { DQIX_ROM = "" } = process.env;
 const program = DQIX_ROM ? loadProgram(DQIX_ROM) : null;
 const debug = program && WebAssembly.Module.exports(program.code).some((e) => e.name === "CpuSet");
-test.skipIf(!debug)("the host repeats origins along with overlapping halfword and word copies", () => {
+test.skipIf(!debug)("the host repeats origins along with overlapping byte, halfword and word copies", () => {
   if (!program) throw new Error("Missing debug program");
   const c = new Console(program, { bootTime: 1760000000 });
   // Only the debug build exports the private memory calls.
   const calls = c.game as typeof c.game & {
+    memcpy(dst: number, src: number, size: number): number;
     CpuSet(src: number, dst: number, control: number): void;
     LZ77UnCompReadNormalWrite8bit(src: number, dst: number): void;
   };
@@ -171,9 +172,10 @@ test.skipIf(!debug)("the host repeats origins along with overlapping halfword an
     dst = 0x06000000;
   c.memory.set(packed, src);
   c.origins.read(src, packed.length, 700);
-  for (const width of [2, 4]) {
+  for (const width of [1, 2, 4]) {
     calls.LZ77UnCompReadNormalWrite8bit(src, dst);
-    calls.CpuSet(dst, dst + width, (width === 4 ? 1 << 26 : 0) | 3);
+    if (width === 1) expect(calls.memcpy(dst + width, dst, 3)).toBe(dst + width);
+    else calls.CpuSet(dst, dst + width, (width === 4 ? 1 << 26 : 0) | 3);
     const rows = [...c.origins.overlapping(dst, dst + 4 * width)];
     expect(rows.map((o) => o.offset)).toEqual([0, 0, 0, 0]);
     for (const o of rows) {

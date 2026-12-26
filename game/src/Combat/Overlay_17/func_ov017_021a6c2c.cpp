@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "Combat/ActorAction.h"
 #include <std_library_functions.h>
@@ -109,7 +108,6 @@ extern "C" ARM void UpdateStarflightBoardingTask_ov017_021a6c2c(Struct_ov017_021
         TextureVRAMArea_0203d028* textureVRAMArea = &inline_ov017_021a6c2c(gameResources)->effectTextureVRAMArea_c40_;
         ((TextureArena*)(textureVRAMArea))->Reset();
         void* fileData = task->allocator_30_.Allocate(fileSize);
-        host_copy(loadedFile, fileData, fileSize);
         memcpy(fileData, loadedFile, fileSize);
         CleanInvalidateCacheRange((const void*)(fileData), fileSize);
         AddEffectResource_02057e6c(effectManager, 13, &task->allocator_30_, fileData, fileSize, textureVRAMArea);

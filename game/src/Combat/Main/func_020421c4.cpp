@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 extern unsigned char g_fileScratchSpace[0x30000] __attribute__((aligned(4)));
 #include "Memory/SafeAllocator.h"
@@ -113,7 +112,6 @@ extern "C" ARM void CreateMessageWindow_020421c4(SafeAllocator* allocator) {
     tileDataSize = ((int)((BGLayer::CharacterData*)((struct Struct_020421c4_2*)&characterData))->GetVRAMSize());
     allocation = allocator->Allocate(tileDataSize);
     data_02107800.pWindowTiles_4_ = allocation;
-    host_copy((const char*)g_fileScratchSpace + 0x10, allocation, tileDataSize);
     memcpy(allocation, (void*)((int)g_fileScratchSpace + 0x10), tileDataSize);
 
     GPCReadPair* gpcReaderPointer = &gpcReader;

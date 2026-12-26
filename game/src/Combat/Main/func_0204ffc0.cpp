@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "NitroSDK/Cache.h"
 #include <std_library_functions.h>
@@ -37,7 +36,6 @@ extern "C" ARM void ShowTextWindowCursorMark_0204ffc0(TextWindow_0204ffc0_2* tex
     if (!characterBase)
         return;
     if (characterBase) {
-        host_copy((void*)(characterBase + textWindow->characterDataOffset_a0_), textWindow->pCharacterData_8_, textWindow->characterDataSize_a4_);
         memcpy(textWindow->pCharacterData_8_, (void*)(characterBase + textWindow->characterDataOffset_a0_), textWindow->characterDataSize_a4_);
     }
     textWindow->flags_c5_ |= 0x40;
