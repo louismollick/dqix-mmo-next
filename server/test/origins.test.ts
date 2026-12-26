@@ -426,12 +426,13 @@ test("repeat draws reuse one stamp and leave room for an overlapping border", ()
     expect(() => tiles.draw({ fill: 0, stamps: [mark] })).toThrow();
 });
 
-test("animation curves and virtual palettes cannot masquerade as models", () => {
+test("animation clips cannot supply pixels and virtual palettes cannot supply model resources", () => {
   const rom = fixture();
   rom.file(0).set(new TextEncoder().encode("BCA0"));
   const reader = new ArtReader(rom);
   expect(() => reader.read(new Reader(Uint8Array.of(9, 0, 0, 0, 0)), 4)).toThrow();
-  expect(() => reader.mesh(new Reader(Uint8Array.of(0, 0, 0, 0, 0)), 4)).toThrow("Missing model");
+  const clip = { file: 0, member: 0, part: 0, offset: 0, length: 4, changes: [] };
+  expect(reader.model(clip)).toEqual(rom.file(0).subarray(0, 4));
   const bytes = new Uint8Array(0xe8000);
   const header = new DataView(bytes.buffer);
   header.setUint32(0x44, 8, true);
@@ -462,7 +463,7 @@ test("animation curves and virtual palettes cannot masquerade as models", () => 
   // The staff roll uses the last of three local inks. No adjacent data is eligible.
   expect(local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 4)), 2)).toEqual(Uint8Array.of(42, 63));
   expect(() => local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 6)), 2)).toThrow();
-  expect(() => local.mesh(new Reader(Uint8Array.of(virtual, 0, 0, 0, 0)), 4)).toThrow("palette");
+  expect(() => local.model({ ...clip, file: virtual })).toThrow("Invalid model resource");
 });
 
 test.skipIf(!debug)("partial fills and lines crossing tiles survive copies without sending pixels", () => {
