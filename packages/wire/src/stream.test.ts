@@ -237,3 +237,26 @@ test("only opaque scene fades repeat the quad, even across a sparse opacity chan
   expect(show(2, 31).slice(5, 9)).toEqual(Uint32Array.of(0x31c, 0, 0, -0x80000));
   expect(() => show(3, 31)).toThrow("Invalid fade");
 });
+
+test("reject oversized browser drawings before sending, including a sparse change to opaque fades", () => {
+  const rom = new Rom(() => new Uint8Array(512));
+  const view: Picture = {
+    drawing: new Uint32Array(2049 * 9),
+    lists: new Map(),
+    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
+    scene: { place: 1, map: "", overlays: [] },
+    movie: null,
+  };
+  for (let i = 0; i < view.drawing.length; i += 9) view.drawing[i] = 0x8f3;
+  for (const mode of [false, "local"] as const) {
+    const encoder = new Encoder(new ArtIndex(rom), undefined, mode);
+    expect(() => encoder.background(view)).toThrow("Oversized drawing");
+  }
+  const encoder = new Encoder(new ArtIndex(rom), undefined, "local");
+  view.drawing = new Uint32Array(2500 * 4);
+  for (let i = 0; i < view.drawing.length; i += 4) view.drawing.set([0x3f6, 0, 0, 30], i);
+  encoder.background(view);
+  encoder.invalidateDrawing();
+  for (let i = 3; i < view.drawing.length; i += 4) view.drawing[i] = 31;
+  expect(() => encoder.background(view)).toThrow("Oversized drawing");
+});

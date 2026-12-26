@@ -23,7 +23,15 @@ import {
 } from "./commands.ts";
 import { type Ghost, PALETTES, type ProjectedGhost, reproject } from "./ghost.ts";
 import type { MovieCue } from "./movies.ts";
-import { COMMAND_WORDS, DRAW_FROM_MEMORY, type Movie, type Picture, REGIONS, type Scene } from "./picture.ts";
+import {
+  COMMAND_WORDS,
+  DRAW_FROM_MEMORY,
+  MAX_DRAWING,
+  type Movie,
+  type Picture,
+  REGIONS,
+  type Scene,
+} from "./picture.ts";
 import { expand, posed } from "./pose.ts";
 
 // Only the fixed display controls and sprite attributes carry direct words.
@@ -34,7 +42,6 @@ const isArt = (address: number) => address >= 0x05000000 && address < 0x07000000
 const PIECE = 8;
 /** 3D command lists that weren't drawn for this many pictures are forgotten, on both sides. */
 const KEPT = 600;
-const MAX_DRAWING = 0x20000;
 const MAX_GHOSTS = 99;
 
 // Zero keeps the current picture. Only negotiated local streams may set
@@ -102,7 +109,8 @@ class Lists {
 
 /** The lists that commands draw: [address, length]. */
 function* drawn(drawing: Uint32Array, begin = 0, end = 0, commands?: Command[]): Generator<[number, number]> {
-  if (drawing.length > MAX_DRAWING) throw new Error("Oversized drawing");
+  let expanded = drawing.length;
+  if (expanded > MAX_DRAWING) throw new Error("Oversized drawing");
   for (let i = 0; i < drawing.length; ) {
     const header = drawing[i++] ?? 0;
     const op = header & 255;
@@ -112,7 +120,12 @@ function* drawn(drawing: Uint32Array, begin = 0, end = 0, commands?: Command[]):
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
     if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
       throw Error("Local pose splits a command");
-    if (kind && commands) commands.push({ at: i - 1, kind, size: kind.size(drawing, i - 1) });
+    if (kind) {
+      const size = kind.size(drawing, i - 1);
+      expanded += size - count - 1;
+      if (expanded > MAX_DRAWING) throw Error("Oversized drawing");
+      commands?.push({ at: i - 1, kind, size });
+    }
     if (op === DRAW_FROM_MEMORY) yield [drawing[i] ?? 0, drawing[i + 1] ?? 0];
     i += count;
   }
@@ -366,7 +379,9 @@ export class Encoder {
   #encodeLists(memory: Uint8Array | Picture["lists"], drawing: Uint32Array, sparse: boolean) {
     // Sparse changes preserve every command header and mesh reference.
     // The bytes behind each address can still change.
-    if (!sparse) {
+    // Opacity can change the expanded size of a fade without changing its
+    // header. Below this threshold even all opaque fades (54/4) fit.
+    if (!sparse || drawing.length * 54 > MAX_DRAWING * 4) {
       this.#active.clear();
       for (const [address, length] of drawn(drawing)) {
         if (address < 0x02000000 || !length || length % 4 || address + length > 0x02400000)

@@ -297,10 +297,26 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
         ).status,
       ).toBe(409);
       await c.close();
+      // The absent host has no socket to close. A rollback in the guest's
+      // write must discard both in-memory games before the next reconnect.
+      const saved = db.query<{ frame: number }, [string]>("SELECT frame FROM games WHERE hero=?");
+      const hostTick = saved.get(host.hero)?.frame,
+        guestTick = saved.get(guest.hero)?.frame;
+      if (!hostTick || !guestTick) throw Error("Missing Visit");
+      db.exec(`CREATE TEMP TRIGGER fail_visit BEFORE UPDATE OF frame ON games WHEN OLD.hero='${guest.hero}'
+        BEGIN SELECT RAISE(ROLLBACK,'Visit rolled back'); END;`);
+      await b.closed;
+      expect(b.frame).toBe(guestTick);
+      expect(saved.get(host.hero)?.frame).toBe(hostTick);
+      expect(saved.get(guest.hero)?.frame).toBe(guestTick);
+      db.exec("DROP TRIGGER fail_visit");
       const before = b.frame;
+      b = connect(guest);
       a = connect(host);
       await b.wait(together);
       expect(b.frame).toBeGreaterThan(before);
+      expect(b.views[0]?.frame).toBe(guestTick + 1);
+      expect(a.views[0]?.frame).toBe(hostTick + 1);
       await Promise.all([a.close(), b.close()]);
       await server.stop();
       db.close();

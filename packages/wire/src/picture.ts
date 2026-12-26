@@ -24,6 +24,9 @@ export const REGIONS = [
   [0x07000000, 0x800], // sprite lists
 ] as const;
 
+/** Word capacity of one draw buffer, including the expanded browser copy. */
+export const MAX_DRAWING = 0x20000;
+
 /** Preserve the matrix slot and polygon state after the server tests a model. */
 export const MODEL_BOUNDS = 0xf7;
 

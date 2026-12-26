@@ -12,7 +12,7 @@ import {
   textureSlots,
   widthOf,
 } from "@dqix/wire/ghost";
-import { DRAW_FROM_MEMORY } from "@dqix/wire/picture";
+import { DRAW_FROM_MEMORY, MAX_DRAWING } from "@dqix/wire/picture";
 import type { Console } from "./console.ts";
 import type { Game } from "./game.ts";
 import { motion } from "./motion.ts";
@@ -31,7 +31,7 @@ export function fieldHero(c: Console, vitals = readVitals(c)) {
   const span = state ?? game.DrawnHero();
   const begin = view.getUint32(span, true);
   const end = view.getUint32(span + 4, true);
-  if (end <= begin || end > view.getUint32(at, true)) return;
+  if (end <= begin || end > MAX_DRAWING || end > view.getUint32(at, true)) return;
   const words = new Uint32Array(memory.buffer, at + 4 + 4 * begin, end - begin);
   if (state && words[0] !== MODEL_CONFIG) return;
   // Retained runtimes marked a range without identifying its camera.

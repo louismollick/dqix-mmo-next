@@ -370,7 +370,7 @@ async function measure({ host, origin, port }: URL) {
     probe.checkSaves(
       users.map((u) => u.hero),
       size,
-      town,
+      town || mode === "solo",
     );
   if (plain && probe.animated) throw Error("Unexpected compact models in plain mode");
   if (mode === "solo" && probe.ghosts) throw Error("Unexpected remote actors in solo");

@@ -8,7 +8,7 @@ import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
-import { FieldModels } from "./ghost.ts";
+import { FieldModels, fieldHero } from "./ghost.ts";
 import { shownBy, takePicture } from "./picture.ts";
 import { crc32, SLOT } from "./save.ts";
 
@@ -42,6 +42,18 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const player = (console: Console, hero = "other") => ({ console, hero });
   const openElsewhere = open("1.sav");
   expect(new FieldModels().visible(viewer, [player(viewer), player(openElsewhere)])).toEqual([]);
+  // A damaged checkpoint must not identify memory beyond the display buffer
+  // as part of the public drawing, even when both lengths agree.
+  const at = other.view.getUint32(other.game.gDrawn.value, true);
+  const buffer = new Uint32Array(other.memory.buffer, at, 1);
+  const capture = new Uint32Array(other.memory.buffer, other.game.DrawnHero(), 2);
+  const length = buffer.slice(),
+    originalSpan = capture.slice();
+  expect(fieldHero(other)).toBeDefined();
+  buffer[0] = capture[1] = 0x20001;
+  expect(!!fieldHero(other)).toBe(false);
+  capture.set(originalSpan);
+  buffer.set(length);
   const encoder = new Encoder(new ArtIndex(program.rom));
   const decoder = new Decoder(new ArtReader(program.rom));
   const view = shownBy(viewer, 1);

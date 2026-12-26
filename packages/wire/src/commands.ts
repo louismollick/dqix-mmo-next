@@ -1,4 +1,4 @@
-import type { Scene } from "./picture.ts";
+import { MAX_DRAWING, type Scene } from "./picture.ts";
 
 type Kind = {
   args: number;
@@ -73,7 +73,7 @@ export function expandCommands(raw: Uint32Array, commands: readonly Command[]) {
   if (!commands.length) return raw;
   let length = raw.length;
   for (const { kind, size } of commands) length += size - (1 + kind.args);
-  if (length > 0x20000) throw Error("Oversized drawing");
+  if (length > MAX_DRAWING) throw Error("Oversized drawing");
   const out = new Uint32Array(length);
   let from = 0,
     to = 0;
