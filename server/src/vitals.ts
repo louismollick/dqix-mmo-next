@@ -7,6 +7,11 @@ const ORDER = 0x020f8af5;
 const PLACE = 0x020fb3f0;
 const MESSAGE_WINDOW = 0x0210781c;
 
+// The local Hero already has a slot while a Visit is rebuilding the roster.
+export function heroSlot(view: DataView) {
+  return view.getUint32(STATE + 0x3ac, true);
+}
+
 /** The Enhanced status window. No party before a map loads, during field dialogue or mid-rebuild. */
 export function readVitals({ memory, view }: Console, includeDialogue = false): PartyVitals | null {
   const byte = (at: number) => view.getUint8(at);
@@ -46,7 +51,7 @@ export function readVitals({ memory, view }: Console, includeDialogue = false): 
     records[id] = at;
   }
 
-  const hero = word(STATE + 0x3ac);
+  const hero = heroSlot(view);
   const members: MemberVitals[] = [];
   for (let i = 0; i < count; i++) {
     const id = byte(ORDER + i);

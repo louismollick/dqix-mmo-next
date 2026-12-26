@@ -88,3 +88,13 @@ test("each visitor sees their own terrain and the other Heroes, without companio
   expect(map.read(chip, memory, 0)?.others[0]).toEqual({ x: 10, y: 2 });
   expect(map.read(chip, memory, 3)).toBeNull();
 });
+
+test("a fallen visitor keeps their map and remains visible to the host", () => {
+  const { chip, memory, dot, map } = field();
+  dot.set([2, 0x400a, 0x6141], 16);
+  expect(map.read(chip, memory, 1)?.others).toEqual([{ x: -10, y: -2 }]);
+  expect(map.read(chip, memory)?.others).toEqual([{ x: 10, y: 2 }]);
+  dot[16] = 0x202;
+  expect(map.read(chip, memory, 1)).toBeNull();
+  expect(map.read(chip, memory)?.others).toEqual([]);
+});

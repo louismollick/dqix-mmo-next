@@ -17,9 +17,12 @@ function playerMark(memory: Memory, id: number) {
   const at = (memory.second.half + sprite * 8) >> 1;
   const words = memory.spriteLists.halves;
   const y = words[at] ?? HEIGHT;
-  const x = words[at + 1] ?? WIDTH;
-  // Story screens reuse these slots. Require the map dot and its player palette.
-  if (y >= HEIGHT || x >= WIDTH || words[at + 2] !== 0x4140 + id * 0x1000) return null;
+  const attr = words[at + 1] ?? WIDTH;
+  // Fallen Heroes use a larger coffin sprite with the same map anchor.
+  const coffin = words[at + 2] === 0x6141;
+  const x = coffin ? attr - 0x4000 : attr;
+  if (y >= HEIGHT || x < 0 || x >= WIDTH) return null;
+  if (!coffin && words[at + 2] !== 0x4140 + id * 0x1000) return null;
   return { x: x + 4, y: y + 4 };
 }
 

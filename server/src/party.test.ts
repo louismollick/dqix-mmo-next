@@ -232,6 +232,10 @@ withSaves(
     party.join(second.player);
     for (; frame < 160; frame++) party.frame([]);
     expect(second.player.memory[0x020f8af9]).toBeLessThan(3);
+    // The local map marker exists before the rebuilt party panel does.
+    const joining = shownBy(second.player, frame).scene;
+    expect(joining.vitals).toBeNull();
+    expect(joining.mapHero).toBe(2);
     advance(600);
     expect(hero(second.player).slot).toBe(2);
     for (const [slot, player] of party.players) {
