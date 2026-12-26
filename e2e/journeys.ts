@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Browser } from "playwright-core";
+import { clientEntry } from "../server/src/main.ts";
 import { complete, hasQuickSave, SLOT, summarize } from "../server/src/save.ts";
 import { DQIX_PARTY_SAVES, DQIX_ROM, E2E_BROWSER, launch, Player, Preview } from "./harness.ts";
 import { chat, meet, visit } from "./social.ts";
@@ -142,6 +144,67 @@ test("save, reconnect and recover an open menu after a server crash", async () =
   expect(p.errors).toEqual([]);
 });
 
+test("a new client build reloads an open tab once and resumes the same Hero", async () => {
+  const p = await Player.open(browser, "new-build");
+  const { page } = p;
+  await p.signIn(server.url, server.account("f0").code);
+  await p.play();
+  const spot = await p.place();
+  const hero = page.url();
+  const site = join(server.dir, "next");
+  cpSync(join(import.meta.dirname, "../client/dist"), site, { recursive: true });
+  const index = join(site, "index.html");
+  const html = readFileSync(index, "utf8");
+  const old = clientEntry(html);
+  if (!old) throw Error("Missing built entry");
+  const next = "/assets/index-next.js";
+  cpSync(join(site, old), join(site, next));
+  writeFileSync(index, html.replace(old, next));
+  let loads = 0;
+  page.on("load", () => loads++);
+  await server.crash();
+  await page.getByText("Reconnecting…").waitFor();
+  await server.start(site);
+  expect((await fetch(server.url)).headers.get("cache-control")).toBe("no-cache");
+  await page.locator(`script[src="${next}"]`).waitFor({ state: "attached" });
+  await p.until("field after update", () => p.inField(), 20);
+  expect(page.url()).toBe(hero);
+  expect((await p.place()) === spot).toBe(true);
+  await p.until(
+    "menu after update",
+    async () => (await p.layout()) === "menu",
+    15,
+    () => p.press("x"),
+  );
+  expect(loads).toBe(1);
+  // A stale cache serves the old entry again on a manual refresh.
+  await page.route(hero, (route) => route.fulfill({ contentType: "text/html", body: html }));
+  await page.reload();
+  await page.getByText("The game has changed. Refresh the page to continue.").waitFor();
+  expect(loads).toBe(2);
+  expect(p.errors).toEqual([]);
+});
+
+// This runs in the game worker. Inject the bad packet before its next outgoing message.
+function breakPicture() {
+  const original = WebSocket.prototype.send;
+  WebSocket.prototype.send = function () {
+    WebSocket.prototype.send = original;
+    this.dispatchEvent(new MessageEvent("message", { data: new ArrayBuffer(0) }));
+  };
+}
+
+test.skipIf(E2E_BROWSER !== "chromium")("two broken first pictures stop automatic retries", async () => {
+  const p = await Player.open(browser, "unreadable");
+  await p.signIn(server.url, server.account("f0").code);
+  const sockets = gameSockets(p);
+  p.page.on("worker", (worker) => worker.evaluate(breakPicture));
+  await p.page.getByRole("button", { name: "Play", exact: true }).click();
+  await p.page.getByText("Couldn’t read the game picture. Refresh the page to retry.").waitFor();
+  expect(sockets).toHaveLength(2);
+  expect(p.errors).toEqual([]);
+});
+
 function gameSockets(player: Player) {
   const connections: string[] = [];
   player.page.on("websocket", (socket) => {
@@ -190,13 +253,7 @@ test.skipIf(E2E_BROWSER !== "chromium")(
     await p.hold(360, "r");
     const worker = p.page.workers().find((w) => w.url().includes("/assets/worker-"));
     if (!worker) throw new Error("Missing game worker");
-    await worker.evaluate(() => {
-      const original = WebSocket.prototype.send;
-      WebSocket.prototype.send = function () {
-        WebSocket.prototype.send = original;
-        this.dispatchEvent(new MessageEvent("message", { data: new ArrayBuffer(0) }));
-      };
-    });
+    await worker.evaluate(breakPicture);
     await p.until(
       "fresh picture",
       async () => connections.length > 1 && (await p.inField()) && (await together()),

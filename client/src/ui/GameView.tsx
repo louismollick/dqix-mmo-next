@@ -1,4 +1,4 @@
-import type { Opening } from "@dqix/wire/messages";
+import { type Opening, STALE_CLIENT } from "@dqix/wire/messages";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openingKeys, trackKeys } from "../game/input.ts";
 import { play } from "../game/play.ts";
@@ -83,6 +83,7 @@ export function GameView({ rom, hero, files, language, setLanguage, exit }: Prop
     };
   }, []);
   const failures = useRef(0);
+  const badStart = useRef(false);
   const [hud, setHud] = useState<Extract<ToPage, { type: "layout" }>>();
   const surface = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -90,12 +91,27 @@ export function GameView({ rom, hero, files, language, setLanguage, exit }: Prop
     if (!canvas) return;
     const url = new URL("/game", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const build = new URL(import.meta.url).pathname;
+    url.searchParams.set("build", build);
     url.searchParams.set("hero", hero);
     url.searchParams.set("language", String(typeof bootLanguage === "number" ? bootLanguage : 1));
     let stopRetry: (() => void) | undefined;
     function signIn() {
       setExpired(true);
       setMessage("Your session has ended.");
+    }
+    function refresh() {
+      setMessage("The game has changed. Refresh the page to continue.");
+      // A proxy can return the same old page. Only reload if we can record this attempt.
+      try {
+        const key = `reloaded:${build}`;
+        if (!sessionStorage.getItem(key)) {
+          sessionStorage.setItem(key, "1");
+          location.reload();
+        }
+      } catch {
+        // Private browsing may disable storage.
+      }
     }
     let closed = false;
     let opening: Opening | undefined;
@@ -110,6 +126,7 @@ export function GameView({ rom, hero, files, language, setLanguage, exit }: Prop
       if (m.type === "social") receiver.current?.(m.event);
       if (m.type === "layout") {
         failures.current = 0;
+        badStart.current = false;
         opening = m.skip;
         setAsking((stage) => (stage === m.skip ? stage : undefined));
         setMessage("");
@@ -126,12 +143,18 @@ export function GameView({ rom, hero, files, language, setLanguage, exit }: Prop
       setAsking(undefined);
       setControls(false);
       game.stop();
+      if (m.code === STALE_CLIENT) return refresh();
+      if (m.badStart) {
+        if (badStart.current) return setMessage("Couldn’t read the game picture. Refresh the page to retry.");
+        badStart.current = true;
+      }
       if (m.code === 1006 || m.code === 4000 || m.code === 1001) {
         setMessage("Reconnecting…");
         stopRetry = reconnect(
           hero,
           () => Math.min(8000, 500 * 2 ** Math.min(failures.current++, 4)),
-          (result) => {
+          (result, currentBuild) => {
+            if (result === "ready" && currentBuild && currentBuild !== build) return refresh();
             if (result === "ready") setAttempt((a) => a + 1);
             else if (result === "missing") setMessage("This Hero is no longer available.");
             else signIn();

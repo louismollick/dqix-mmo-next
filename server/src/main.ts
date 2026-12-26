@@ -1,6 +1,6 @@
-import { mkdirSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { treasureTables } from "@dqix/rom/treasure";
-import { FRAME_MS } from "@dqix/wire/messages";
+import { FRAME_MS, STALE_CLIENT } from "@dqix/wire/messages";
 import { Encoder, type ModelDeltas } from "@dqix/wire/stream";
 import type { ServerWebSocket } from "bun";
 import { Accounts, externalDatabase, openDatabase, SESSION_SECONDS } from "./accounts.ts";
@@ -17,6 +17,7 @@ import { identityProvider, type SignIn, sessionCookie } from "./signin.ts";
 import type { Visit } from "./visit.ts";
 
 type Connection = {
+  stale: boolean;
   language: Language;
   token: string;
   hero: string;
@@ -45,6 +46,11 @@ const cookie = (token: string, maxAge: number, secure: boolean) =>
       "Set-Cookie": sessionCookie(token, maxAge, secure),
     },
   });
+
+/** Vite changes the entry filename whenever the bundled client changes. */
+export function clientEntry(html: string) {
+  return /<script\b[^>]*\bsrc="(\/assets\/index-[\w-]+\.js)"/.exec(html)?.[1];
+}
 
 /** Loopback only. Public access needs the separate preview gate and a reviewed content stream. */
 export function start(
@@ -75,7 +81,9 @@ export function start(
     stopped = 0;
   let lastReport = performance.now();
   let lastTick = lastReport;
-  const files = new Map([["/", `${site}/index.html`]]);
+  const index = `${site}/index.html`;
+  const build = existsSync(index) && clientEntry(readFileSync(index, "utf8"));
+  const files = new Map([["/", index]]);
   if (options.illustration) files.set("/landing/party.jpg", options.illustration);
   for (const entry of readdirSync(`${site}/assets`, { withFileTypes: true }))
     if (entry.isFile() && /\.(?:js|css|woff2?|svg)$/.test(entry.name))
@@ -99,7 +107,11 @@ export function start(
         const file = files.get(path);
         if (file)
           return new Response(Bun.file(file), {
-            headers: { "X-Content-Type-Options": "nosniff", "X-Robots-Tag": "noindex" },
+            headers: {
+              "X-Content-Type-Options": "nosniff",
+              "X-Robots-Tag": "noindex",
+              ...(file === index && { "Cache-Control": "no-cache" }),
+            },
           });
         if (path === "/healthz") {
           if (performance.now() - lastTick > 2000) return error(503, "Game loop stalled");
@@ -151,6 +163,8 @@ export function start(
       if (path === "/api/heroes") {
         if (request.method === "GET") {
           const response = json(accounts.list(account));
+          // During a restart an old tab may no longer be able to fetch its worker.
+          if (build) response.headers.set("X-Client-Build", build);
           if (program.sales) response.headers.set("X-Dqvc-Restock", String(restock(shopWeek())));
           return response;
         }
@@ -167,13 +181,15 @@ export function start(
       const row = accounts.hero(account, hero);
       if (!row) return error(404, "Hero not found");
       if (path === "/game" && request.method === "GET") {
-        if (!online.admits(hero)) return error(503, "Server full");
+        const stale = !!build && build !== url.searchParams.get("build");
+        if (!stale && !online.admits(hero)) return error(503, "Server full");
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
           return error(400, "Expected WebSocket");
         const language = Number(url.searchParams.get("language") ?? 1);
         if (language !== 1 && language !== 2 && language !== 3 && language !== 4 && language !== 5)
           return error(400, "Unknown language");
         const data: Connection = {
+          stale,
           language,
           token,
           hero,
@@ -220,6 +236,7 @@ export function start(
       closeOnBackpressureLimit: true,
       perMessageDeflate: { compress: "32KB", decompress: false },
       async open(socket) {
+        if (socket.data.stale) return socket.close(STALE_CLIENT, "Update required");
         const { hero, token } = socket.data;
         const account = accounts.authenticate(token);
         const row = account && accounts.hero(account, hero);

@@ -8,6 +8,7 @@ import { ArtReader } from "../packages/wire/src/art.ts";
 import { type ClientMessage, FRAME_MS } from "../packages/wire/src/messages.ts";
 import { Decoder } from "../packages/wire/src/stream.ts";
 import { BUTTONS } from "../server/src/console.ts";
+import { clientEntry } from "../server/src/main.ts";
 import { DQIX_PARTY_SAVES, DQIX_ROM, Preview } from "./harness.ts";
 
 const args = Bun.argv.slice(2);
@@ -33,15 +34,18 @@ const ClientSocket = WebSocket as typeof WebSocket &
     options: Bun.WebSocketOptions,
   ) => WebSocket);
 
-function connect(index: number) {
+function connect(index: number, build: string) {
   const { id, code } = preview.account(`f${index % 4}`);
   const hero = preview.accounts.list(id)[0]?.id;
   const token = preview.accounts.signIn(code);
   if (!hero || !token) throw new Error("Could not provision a player");
   const origin = preview.url;
-  const socket = new ClientSocket(`${origin.replace("http", "ws")}/game?hero=${hero}`, {
-    headers: { origin, cookie: `session=${token}` },
-  });
+  const socket = new ClientSocket(
+    `${origin.replace("http", "ws")}/game?hero=${hero}&build=${encodeURIComponent(build)}`,
+    {
+      headers: { origin, cookie: `session=${token}` },
+    },
+  );
   // Application payload before WebSocket compression and framing, including text events.
   const stats = { frames: 0, withGhosts: 0, battle: 0, input: 0, sent: 0, received: 0 };
   const send = (message: ClientMessage) => {
@@ -133,8 +137,10 @@ const preview = new Preview();
 const clients: ReturnType<typeof connect>[] = [];
 try {
   await preview.start();
+  const build = clientEntry(await (await fetch(preview.url)).text());
+  if (!build) throw Error("Missing client build");
   const pid = String(preview.pid);
-  for (let i = 0; i < players; i++) clients.push(connect(i));
+  for (let i = 0; i < players; i++) clients.push(connect(i, build));
   const deadline = performance.now() + 90_000;
   while (!clients.every((c) => c.read().frames >= 120)) {
     if (performance.now() > deadline) throw new Error("Timed out warming up field play");
