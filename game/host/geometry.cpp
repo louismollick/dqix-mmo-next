@@ -632,17 +632,107 @@ extern "C" void DrawSkyGradient(unsigned outer, unsigned inner, int scale, int c
     write(center);
 }
 
-void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
+static bool spriteVisible(const SPRSprite& sprite)
+{
+    return sprite.initialized_ && sprite.unknown_84_1_ && sprite.alpha_ > 0;
+}
+
+// Even an animation with no loaded pieces saves the outer matrix. The
+// rotating path also applies Y a second time inside the texture placement.
+void SPRSprite::DrawAnimatedWithRotation(bool transparent0)
+{
+    if (!spriteVisible(*this)) return;
+    const auto& frame = animations_[animationIdx_].frames[currentFrameIdx_];
+    const int one = 1;
+    transform(0x11, nullptr);
+    const int position[] = { position_.x, position_.y, position_.z };
+    const int scale[] = { scale_.x, scale_.y, scale_.z };
+    transform(0x1c, position);
+    transform(0x1b, scale);
+    if (rotation_.z) transform(0x19, RotationMatrixZ(rotation_.z).entries);
+    if (rotation_.y) transform(0x19, RotationMatrixY(rotation_.y).entries);
+    if (rotation_.x) transform(0x19, RotationMatrixX(rotation_.x).entries);
+    DrawTextureScaleRotateTranslate(frame.textureIndex, transparent0);
+    transform(0x12, &one);
+}
+
+void SPRSprite::DrawAnimatedNoRotation(bool transparent0)
+{
+    if (!spriteVisible(*this) || !animations_) return;
+    const auto& frame = animations_[animationIdx_].frames[currentFrameIdx_];
+    const int one = 1;
+    transform(0x11, nullptr);
+    DrawTextureScaleTranslate(frame.textureIndex, transparent0);
+    transform(0x12, &one);
+}
+
+// Every piece pushes and pops the same placement. Save that slot once,
+// keeping a separate sprite command for each texture change.
+static void drawPieces(const SPRSprite& sprite, const SPRSprite::TexturePiece* pieces, int count, bool transparent0)
 {
     saveQuadMatrix();
-    write(0xf5 | 7 << 8);
-    write(image->vramOffset);
-    write(paletteVRAMOffset_);
-    write(image->logDimensions | image->position << 16);
-    write(textureFormat_ | transparent0 << 16);
-    write(polygonID_);
-    write(alpha_);
-    write(tint_);
+    for (int i = 0; i < count; ++i)
+    {
+        const auto& image = pieces[i];
+        write(0xf5 | 7 << 8);
+        write(image.vramOffset);
+        write(sprite.paletteVRAMOffset_);
+        write(image.logDimensions | image.position << 16);
+        write(sprite.textureFormat_ | transparent0 << 16);
+        write(sprite.polygonID_);
+        write(sprite.alpha_);
+        write(sprite.tint_);
+    }
+}
+
+void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
+{
+    drawPieces(*this, image, 1, transparent0);
+}
+
+template<typename Place>
+static void drawTexture(const SPRSprite& sprite, int index, bool transparent0, Place place)
+{
+    if (!spriteVisible(sprite)) return;
+    const auto& texture = sprite.textures_[index];
+    if (!texture.pieces || !texture.numPieces) return;
+
+    transform(0x11, nullptr);
+    const unsigned material[] = { 0x130, 0x7fffffff, 0x131, 0x4210 };
+    copyWords(material, 4);
+    place(texture);
+    drawPieces(sprite, texture.pieces, texture.numPieces, transparent0);
+    const int one = 1;
+    transform(0x12, &one);
+}
+
+void SPRSprite::DrawTextureScaleRotateTranslate(int index, bool transparent0)
+{
+    drawTexture(*this, index, transparent0, [this](const Texture& texture) {
+        const int offset[] = { position_.x - (texture.width >> 1) * scale_.x, position_.y, position_.z };
+        const int scale[] = { scale_.x, scale_.y, scale_.z };
+        transform(0x1c, offset);
+        if (rotation_.y) transform(0x19, RotationMatrixY(rotation_.y).entries);
+        transform(0x1b, scale);
+    });
+}
+
+void SPRSprite::DrawTextureScaleTranslate(int index, bool transparent0)
+{
+    drawTexture(*this, index, transparent0, [this](const Texture& texture) {
+        const int offset[] = { position_.x, position_.y + texture.height * scale_.y, position_.z };
+        const int scale[] = { scale_.x, -scale_.y, scale_.z };
+        transform(0x1c, offset);
+        transform(0x1b, scale);
+    });
+}
+
+void SPRSprite::DrawTextureStatic(int index, bool transparent0)
+{
+    drawTexture(*this, index, transparent0, [](const Texture& texture) {
+        const int offset[] = { -texture.width * 2048, 0, 0 };
+        transform(0x1c, offset);
+    });
 }
 
 struct WindowFrame
@@ -673,7 +763,7 @@ extern "C" void DrawWindowFrame_0202f404(WindowFrame* frame, int border, int)
     {
         auto& tile = frame->tiles[i];
         tile.tint_ = rect->tint;
-        if (!tile.initialized_ || !tile.unknown_84_1_ || tile.alpha_ <= 0) continue;
+        if (!spriteVisible(tile)) continue;
         const auto& texture = tile.textures_[0];
         if (!texture.pieces || !texture.numPieces) continue;
         visible |= 1 << i;
