@@ -61,6 +61,15 @@ static void ExecuteRenderCommands(Nitro3DRenderCommandHandler* handler)
     {
         handler->flags &= ~(1 << RCH_FLAG_6);
         uint8_t opcode = handler->instructionPointer[0];
+#ifdef MODEL_ONLY
+        // Only the hierarchy and scale can feed a later bone read.
+        switch (opcode & 31) {
+        case 4: case 5: handler->instructionPointer += 2; continue;
+        case 9: handler->instructionPointer += 3 + handler->instructionPointer[2] * 3; continue;
+        case 10: handler->instructionPointer += 9; continue;
+        case 12: case 13: handler->instructionPointer += 3; continue;
+        }
+#endif
         if (opcode == 4 && handler->instructionPointer[2] == 5 && handler->hooks[8] == func_020e2fc0)
         {
             // Static map batches repeat material + shape in draw order.
@@ -77,6 +86,9 @@ static void SetUpRenderCommandHandler(Nitro3DRenderCommandHandler* handler, Nitr
     func_020ca458(0, handler, sizeof(Nitro3DRenderCommandHandler));
     handler->boneMatrixBitfield[0] = 1;
     handler->flags = 1;
+#ifdef MODEL_ONLY
+    handler->flags |= 1 << RCH_FLAG_7;
+#endif
 
     uint8_t* commands = modelData->renderCommandList;
     if (commands == NULL)
@@ -137,6 +149,24 @@ static void PopulateBitfieldFromAnimData(unsigned int* bitfield, Nitro3DAnimatio
     }
 }
 
+#ifdef MODEL_ONLY
+extern "C" unsigned BeginModel(Nitro3DModel*, Nitro3DRenderContext*, int, int, int);
+extern int data_020ef0e8;
+static Nitro3DRenderContext* pending;
+bool evaluatingBones;
+void EvaluateBones(Nitro3DRenderContext* context)
+{
+    if (pending != context) return;
+    pending = nullptr;
+    Nitro3DRenderCommandHandler handler;
+    g_nitro3DActiveRenderCommandHandler = &handler;
+    evaluatingBones = true;
+    SetUpRenderCommandHandler(&handler, context);
+    evaluatingBones = false;
+    g_nitro3DActiveRenderCommandHandler = nullptr;
+}
+#endif
+
 #ifdef DUAL
 // Record before the first command. Keep the matching range even on an
 // early return (a transparent single-mesh draw can still change scale).
@@ -169,6 +199,18 @@ void Nitro3D_Render(Nitro3DRenderContext* renderData)
         renderData->flags &= ~0x10;
     }
 
+#ifdef MODEL_ONLY
+    BeginModel(renderData->model, renderData, -1, -1, 0);
+    pending = renderData;
+    // Tracking hooks read the live pose. The first upright billboard
+    // also supplies the axis shared by later models.
+    if (renderData->renderCommandHook &&
+        (renderData->renderCommandHookCommandID == 6 ||
+         (renderData->renderCommandHookCommandID == 8 && data_020ef0e8)))
+        EvaluateBones(renderData);
+    renderData->flags &= ~1;
+    return;
+#endif
 #ifdef DUAL
     ModelDraw draw(renderData->model, renderData);
 #endif
@@ -1081,6 +1123,10 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
 
 void Nitro3D_RenderMeshWithMaterial(Nitro3DModel* model, unsigned int materialIdx, unsigned int meshIdx, int bind)
 {
+#ifdef MODEL_ONLY
+    BeginModel(model, nullptr, materialIdx, meshIdx, bind);
+    return;
+#endif
 #ifdef DUAL
     ModelDraw draw(model, nullptr, materialIdx, meshIdx, bind);
 #endif

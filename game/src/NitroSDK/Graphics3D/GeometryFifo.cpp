@@ -30,6 +30,10 @@ bool Nitro3D_GetBonePosDirMatrices(Nitro3DRenderContext *context,
     unsigned int stackPos = ((unsigned int)boneMatrix->flags & 0xf800) >> 11;
     if (stackPos != 31)
     {
+#ifdef MODEL_ONLY
+        extern void EvaluateBones(Nitro3DRenderContext*);
+        EvaluateBones(context);
+#endif
         uint32_t arg = stackPos;
         SubmitModelCommand(GXFifoCommand_GetMatrix, &arg);
         if (outPos != NULL || outDir != NULL)

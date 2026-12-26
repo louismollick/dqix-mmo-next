@@ -272,14 +272,23 @@ extern "C" int func_020c552c(void* destination)
 
 // ---- what the game writes
 
+#ifdef MODEL_ONLY
+extern bool evaluatingBones;
+#endif
 static void write(unsigned int word)
 {
+#ifdef MODEL_ONLY
+    if (evaluatingBones) return;
+#endif
     if (gDrawing->length == sizeof gDrawing->words / 4) host_halt(5);
     gDrawing->words[gDrawing->length++] = word;
 }
 
 static void copyWords(const void* src, unsigned int count)
 {
+#ifdef MODEL_ONLY
+    if (evaluatingBones) return;
+#endif
     if (gDrawing->length + count > sizeof gDrawing->words / 4) host_halt(5);
     __builtin_memcpy(gDrawing->words + gDrawing->length, src, count * 4);
     gDrawing->length += count;
@@ -912,7 +921,7 @@ static void billboard(Nitro3DRenderCommandHandler* handler, bool free)
 extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler* handler) { billboard(handler, false); }
 extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler* handler) { billboard(handler, true); }
 
-#ifdef DUAL
+#if defined(DUAL) || defined(MODEL_ONLY)
 extern int data_020f2270;
 extern "C" __attribute__((import_module("env"), import_name("host_track"))) void host_track(unsigned, unsigned);
 unsigned DrawingLength() { return gDrawing->length; }

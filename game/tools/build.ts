@@ -33,8 +33,13 @@ if (!existsSync(join(LLVM, "wasm-ld")))
  * DQIX_BUILD=game/build/checked.
  */
 const CHECKED = process.argv.includes("--checked");
+/** Compare MODEL against original words, or test game state without drawing. */
+const MODEL_FLAGS = process.argv.includes("--dual")
+  ? ["-DDUAL"]
+  : process.argv.includes("--models")
+    ? ["-DMODEL_ONLY"]
+    : [];
 /** Debug: readable stacks, and every function exported. */
-const DUAL = process.argv.includes("--dual");
 const DEBUG = process.argv.includes("--debug");
 const OUT = join(GAME, CHECKED ? "build/checked" : "build");
 const OBJ = join(OUT, "obj");
@@ -125,7 +130,7 @@ async function compile(): Promise<Map<string, string>> {
   const common = hash(
     LLVM,
     FLAGS.join(" "),
-    ...(DUAL ? ["dual"] : []),
+    ...MODEL_FLAGS,
     text("tools/shifts.ts"),
     text("host/compat.h"),
     ...filesUnder("include", /\.h$/).map(text),
@@ -147,7 +152,7 @@ async function compile(): Promise<Map<string, string>> {
       const std = s.endsWith(".c") ? "-std=gnu99" : "-std=gnu++11";
       const clang = join(LLVM, "clang");
       const unoptimized = ["-Xclang", "-disable-llvm-passes", "-emit-llvm", "-S", "-o", "-"];
-      let r = await run(clang, [...FLAGS, ...(DUAL ? ["-DDUAL"] : []), std, join(GAME, s), ...unoptimized]);
+      let r = await run(clang, [...FLAGS, ...MODEL_FLAGS, std, join(GAME, s), ...unoptimized]);
       if (r.ok) r = await run(clang, [...IR_FLAGS, "-", "-o", `${o}.tmp`], armShifts(r.out));
       if (r.ok) renameSync(`${o}.tmp`, o);
       else {
