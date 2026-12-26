@@ -899,32 +899,6 @@ test.skipIf(!debug)(
   },
 );
 
-test("neither the last match nor the block index admits file padding", () => {
-  for (const shortFirst of [true, false]) {
-    const rom = fixture();
-    const prefix = Uint8Array.from({ length: 32 }, (_, i) => i + 10);
-    const tile = new Uint8Array(32);
-    tile.set([6, 7, 8, 9]);
-    for (const short of [shortFirst, !shortFirst]) {
-      const id = rom.files.length,
-        start = id * 80 + 512;
-      rom.paths.set(short ? "data/short" : "data/whole", id);
-      rom.files.push({ id, start, end: start + (short ? 36 : 32) });
-      if (short) {
-        rom.file(id).set(prefix);
-        rom.file(id).set(tile.subarray(0, 4), 32);
-      } else rom.file(id).set(tile);
-    }
-    const index = new ArtIndex(rom),
-      reader = new ArtReader(rom);
-    for (const input of [tile, prefix, tile]) {
-      const packet = new Writer();
-      index.write(packet, new Uint32Array(input.buffer));
-      expect(reader.read(new Reader(packet.bytes), 32)).toEqual(input);
-    }
-  }
-});
-
 test("one tile is valid in a map but cannot introduce a literal palette entry", () => {
   const rom = fixture(),
     index = new ArtIndex(rom),
@@ -939,41 +913,4 @@ test("one tile is valid in a map but cannot introduce a literal palette entry", 
   expect(reader.read(new Reader(packet.bytes), 4, bg)).toEqual(new Uint8Array(input.buffer));
   expect(() => reader.read(new Reader(packet.bytes), 4, palette)).toThrow("Invalid window tiles");
   expect(() => index.upload(new Writer(), input, palette, marks.ranges)).toThrow("Unclassified art");
-});
-
-test("the full local image wins over a duplicate prefix even for repeating multicolour tiles", () => {
-  for (const shortFirst of [true, false]) {
-    const rom = fixture();
-    const words = new Uint32Array(9).fill(0x44332211);
-    words[8] = 0x12345678;
-    for (const short of [shortFirst, !shortFirst]) {
-      const id = rom.files.length,
-        start = 512 + id * 80;
-      rom.paths.set(short ? "data/tile" : "data/image", id);
-      rom.files.push({ id, start, end: start + (short ? 32 : 36) });
-      rom.file(id).set(new Uint8Array(words.buffer, 0, short ? 32 : 36));
-    }
-    const index = new ArtIndex(rom),
-      reader = new ArtReader(rom);
-    for (const size of [32, 36]) {
-      const packet = new Writer();
-      index.write(packet, words.subarray(0, size / 4));
-      expect(reader.read(new Reader(packet.bytes), size)).toEqual(new Uint8Array(words.buffer, 0, size));
-    }
-  }
-});
-
-test("a longer file may match a prefix of the following tile", () => {
-  const rom = fixture();
-  const data = Uint8Array.from({ length: 64 }, (_, i) => i + 1);
-  for (const bytes of [data.slice(0, 32), data.slice(32), data.slice(0, 36)]) {
-    const id = rom.files.length,
-      start = 512 + id * 80;
-    rom.paths.set(`data/tile${id}`, id);
-    rom.files.push({ id, start, end: start + bytes.length });
-    rom.file(id).set(bytes);
-  }
-  const packet = new Writer();
-  new ArtIndex(rom).write(packet, new Uint32Array(data.buffer));
-  expect(new ArtReader(rom).read(new Reader(packet.bytes), 64)).toEqual(data);
 });

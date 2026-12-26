@@ -184,7 +184,7 @@ function assets(
     const address = source?.addresses.get(id);
     if (mesh) art.meshes.write(out, words);
     else if (source && address !== undefined) art.upload(out, words, address, source.origins);
-    else art.write(out, words);
+    else art.upload(out, words, 0, []);
   }
   if (old)
     for (const id of old.keys()) {
