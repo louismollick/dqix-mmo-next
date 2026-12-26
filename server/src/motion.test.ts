@@ -5,7 +5,7 @@ import { Rom } from "@dqix/rom/rom";
 import { PlayerModel } from "@dqix/wire/animation";
 import { expand, pack } from "@dqix/wire/pose";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
-import { fieldHero, modelOf } from "./ghost.ts";
+import { FieldModels, fieldHero, modelOf } from "./ghost.ts";
 import { motion } from "./motion.ts";
 
 const { DQIX_ROM = "", DQIX_PARTY_SAVES = "" } = process.env;
@@ -108,16 +108,17 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     for (let i = 0; i < 121; i++) c.frame({ buttons: 0 });
     const source = fieldHero(c);
     if (!source) throw Error("Missing field Hero");
-    const words = source.words.slice();
-    const pose = motion(c, program.art, words);
+    const words = source.words;
+    const sample = () => new FieldModels().get(c).pose(program.art);
+    const pose = sample();
     if (!pose) throw Error("Missing pose");
     pose.fill(0);
-    const verified = motion(c, program.art, words);
+    const verified = sample();
     if (!verified) throw Error("Missing cached pose");
-    expect(expand(program.rom, verified)).toEqual(words);
+    expect(expand(program.rom, verified)).toEqual(words.slice());
     // Perturb the camera without updating its dependent skin transforms.
     words[27] = (words[27] ?? 0) ^ 4096;
-    expect(motion(c, program.art, words)).toBeUndefined();
+    expect(sample()).toBeUndefined();
     expect(() => expand(program.rom, verified.subarray(0, 21))).toThrow("Truncated pose command");
     const invalid = verified.slice();
     for (let i = 20; i < invalid.length; i += 1 + ((invalid[i] ?? 0) >>> 8)) {

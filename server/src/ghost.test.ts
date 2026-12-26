@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { MODEL_CONFIG } from "@dqix/wire/commands";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
+import { DRAW_FROM_MEMORY } from "@dqix/wire/picture";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
@@ -133,6 +134,7 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   // The commands and bank mapping can stay identical while a texture changes.
   const snapshot = () => new FieldModels().visible(viewer, [player(other)], program.art)[0];
   const before = snapshot();
+  expect(snapshot()).toBe(before);
   const texture = before?.source?.addresses.entries().next().value;
   if (!texture) throw Error("Missing texture");
   const [key, address] = texture;
@@ -142,6 +144,26 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   expect(after?.drawing).toEqual(before?.drawing);
   expect(before?.textures.get(key)?.[0]).toBe(byte);
   expect(after?.textures.get(key)?.[0]).toBe(byte ^ 1);
+  expect(snapshot()).toBe(after);
+
+  const words = fieldHero(other)?.words;
+  if (!words) throw Error("Missing Hero");
+  let mesh = 0;
+  for (let i = 0; i < words.length; i += 1 + ((words[i] ?? 0) >>> 8)) {
+    if (words[i] === (0x200 | DRAW_FROM_MEMORY)) {
+      mesh = words[i + 1] ?? 0;
+      break;
+    }
+  }
+  if (!mesh) throw Error("Missing Hero mesh");
+  const first = other.view.getUint8(mesh);
+  other.view.setUint8(mesh, first ^ 1);
+  const changed = snapshot();
+  expect(changed?.drawing).toEqual(after?.drawing);
+  expect(after?.lists.get(1)?.[0]).toBe(first);
+  expect(changed?.lists.get(1)?.[0]).toBe(first ^ 1);
+  other.memory.fill(0, 0x04000240, 0x04000247);
+  expect(snapshot()).toBeUndefined();
 });
 
 withSaves("verified local poses match ordinary frames across motion, fallback and fresh streams", () => {
@@ -199,7 +221,13 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
     if (i === 140) expect(shown.scene.overlays).not.toContain(2);
     const models = fields.visible(viewer, active, program.art);
     const vanilla = fields.visible(viewer, active);
-    if (i === 28) expect(models[0]).toBe(vanilla[0]);
+    if (i === 28) {
+      expect(models[0]).toBe(vanilla[0]);
+      const copy = active[0]?.console;
+      if (!copy) throw Error("Missing copied Hero");
+      copy.origins.ranges = peers[0].console.origins.ranges;
+      expect(new FieldModels().visible(viewer, active, program.art)[0]?.pose).toBeDefined();
+    }
     const count = i >= 93 && i < 133 ? 0 : active.length;
     expect(models.map((m) => m.hero)).toEqual(peers.slice(0, count).map((m) => m.hero));
     eligible += count;

@@ -49,20 +49,25 @@ export function fieldHero(c: Console, vitals = readVitals(c)) {
   return { place, words, begin, end };
 }
 
-// Keep at most one set of immutable assets per console. Motion changes
-// frequently but every mesh and texture still has to match its live bytes.
-type Assets = Pick<Ghost, "lists" | "textures">;
-const previous = new WeakMap<Console, Assets>();
+type VisibleGhost = ProjectedGhost & { hero: string };
+type Drawing = {
+  commands: Uint8Array;
+  pose?: Uint32Array | undefined;
+  model?: Capture;
+};
+type Capture = {
+  spans: [number, Uint8Array][];
+  full: VisibleGhost;
+  compact?: VisibleGhost;
+};
+const previous = new WeakMap<Console, Drawing>();
 
-function snapshot(memory: Uint8Array, from: number, size: number, old?: Uint8Array) {
-  const bytes = memory.subarray(from, from + size);
-  return old && old.length === size && !Buffer.compare(bytes, old) ? old : bytes.slice();
-}
+type Snapshot = (from: number, size: number, old?: Uint8Array) => Uint8Array;
 
 /** Copy exactly the spans named by the Hero's materials, even across a
  * bank boundary. Do not send the other console's VRAM or bank registers. */
-function materials(memory: Uint8Array, old?: Assets) {
-  const control = memory.subarray(0x04000240, 0x04000247);
+function materials(snapshot: Snapshot, old?: Ghost) {
+  const control = snapshot(0x04000240, 7);
   const dots = textureSlots(control);
   const colours = texturePaletteSlots(control);
   const addresses = new Map<number, number>();
@@ -75,7 +80,7 @@ function materials(memory: Uint8Array, old?: Assets) {
       const span = Math.min(start + length - at, size - offset);
       const from = 0x06800000 + bank + offset;
       if ((textures.get(base + at)?.length ?? 0) < span) {
-        textures.set(base + at, snapshot(memory, from, span, old?.textures.get(base + at)));
+        textures.set(base + at, snapshot(from, span, old?.textures.get(base + at)));
         addresses.set(base + at, from);
       }
       at += span;
@@ -96,46 +101,81 @@ function materials(memory: Uint8Array, old?: Assets) {
   return { textures, addresses, add };
 }
 
-type VisibleGhost = ProjectedGhost & { hero: string };
-
 /** The local picture and every eligible viewer read the same post-movement drawing. */
 class Field {
   readonly vitals;
   readonly hero;
+  private drawing?: Drawing;
+  private assets?: Ghost;
   private verified?: Uint32Array | null;
-  private full?: VisibleGhost | null;
-  private compact?: VisibleGhost;
+  private model?: Capture | null;
 
   constructor(private readonly c: Console) {
     this.vitals = readVitals(c);
     this.hero = fieldHero(c, this.vitals);
   }
 
+  // A drawing often lasts two ticks. Compare once, only when someone needs
+  // a pose or Ghost. The game reuses the buffer even when the drawing changes.
+  private source(words: Uint32Array) {
+    if (this.drawing) return this.drawing;
+    const bytes = new Uint8Array(words.buffer, words.byteOffset, words.byteLength);
+    const old = previous.get(this.c);
+    if (old?.model) this.assets = old.model.full;
+    if (old && !Buffer.compare(bytes, old.commands)) this.drawing = old;
+    else {
+      this.drawing = { commands: bytes.slice() };
+      previous.set(this.c, this.drawing);
+    }
+    return this.drawing;
+  }
+
   pose(art: ArtIndex) {
     if (!this.hero) return;
-    // A failed verification also lasts for this tick.
-    if (this.verified === undefined) this.verified = motion(this.c, art, this.hero.words) ?? null;
+    if (this.verified === undefined) {
+      const drawing = this.source(this.hero.words);
+      // Keep failures for this tick only. Asset origins can become available later.
+      drawing.pose ??= motion(this.c, art, this.hero.words);
+      this.verified = drawing.pose?.slice() ?? null;
+    }
     return this.verified ?? undefined;
+  }
+
+  private capture(hero: string, words: Uint32Array): Capture | null {
+    const drawing = this.source(words);
+    // Even identical commands can refer to new meshes or remapped texture banks.
+    const old = drawing.model;
+    const { memory, origins } = this.c;
+    if (
+      old &&
+      old.full.hero === hero &&
+      old.full.source?.origins === origins.ranges &&
+      old.spans.every(([from, data]) => !Buffer.compare(memory.subarray(from, from + data.length), data))
+    )
+      return old;
+
+    const spans: Capture["spans"] = [];
+    const model = modelOf(words, this.c, this.assets, spans);
+    if (!model) return null;
+    drawing.model = { spans, full: { ...model, hero } };
+    return drawing.model;
   }
 
   ghost(hero: string, art?: ArtIndex) {
     if (!this.hero) return;
-    if (this.full === undefined) {
-      const model = modelOf(this.hero.words, this.c, previous.get(this.c));
-      if (model) previous.set(this.c, { lists: model.lists, textures: model.textures });
-      this.full = model ? { ...model, hero } : null;
-    }
-    if (!this.full || !art) return this.full;
-    if (!this.compact) {
+    if (this.model === undefined) this.model = this.capture(hero, this.hero.words);
+    const model = this.model;
+    if (!model || !art) return model?.full;
+    if (!model.compact) {
       // Only the Ghost pose uses sequential mesh IDs. Keep the local addresses intact.
       const pose = this.pose(art)?.slice();
-      if (!pose) return this.full;
+      if (!pose) return model.full;
       let id = 0;
       for (let i = 0; i < pose.length; i += 1 + ((pose[i] ?? 0) >>> 8))
         if (pose[i] === (0x200 | DRAW_FROM_MEMORY)) pose[i + 1] = ++id;
-      this.compact = { ...this.full, pose };
+      model.compact = { ...model.full, pose };
     }
-    return this.compact;
+    return model.compact;
   }
 }
 
@@ -165,11 +205,21 @@ export class FieldModels {
   }
 }
 
-export function modelOf(source: Uint32Array, other: Console, old?: Assets): ProjectedGhost | undefined {
-  const memory = other.memory;
+export function modelOf(
+  source: Uint32Array,
+  other: Console,
+  old?: Ghost,
+  spans?: Capture["spans"],
+): ProjectedGhost | undefined {
+  const snapshot: Snapshot = (from, size, before) => {
+    const bytes = other.memory.subarray(from, from + size);
+    const data = before && before.length === size && !Buffer.compare(bytes, before) ? before : bytes.slice();
+    spans?.push([from, data]);
+    return data;
+  };
   const drawing = source.slice();
   const lists = new Map<number, Uint8Array>();
-  const bank = materials(memory, old);
+  const bank = materials(snapshot, old);
   let image = 0;
   for (let i = 0; i < drawing.length; ) {
     const header = drawing[i] ?? 0;
@@ -194,7 +244,7 @@ export function modelOf(source: Uint32Array, other: Console, old?: Assets): Proj
       )
         return;
       const id = lists.size + 1;
-      lists.set(id, snapshot(memory, address, length, old?.lists.get(id)));
+      lists.set(id, snapshot(address, length, old?.lists.get(id)));
       drawing[at] = id;
     }
   }

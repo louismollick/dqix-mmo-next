@@ -4,17 +4,9 @@ import type { Console } from "./console.ts";
 
 // Only sample a visible field drawing. An unsupported draw
 // falls back to the exact commands when any joint fails verification.
-const recent = new WeakMap<Console, { full: Uint8Array; pose: Uint32Array }>();
 export function motion(c: Console, art: ArtIndex, full: Uint32Array) {
-  const old = recent.get(c);
-  const bytes = new Uint8Array(full.buffer, full.byteOffset, full.byteLength);
-  if (old && !Buffer.compare(bytes, old.full)) return old.pose.slice();
   try {
-    const pose = sample(c, art, full);
-    // The game reuses the input buffer and Ghosts remap the output's mesh
-    // addresses. Keep private copies of both sides of the verified pair.
-    if (pose) recent.set(c, { full: bytes.slice(), pose: pose.slice() });
-    return pose;
+    return sample(c, art, full);
   } catch {
     // Missing assets, unsupported clips and verification failures use full commands.
     return;

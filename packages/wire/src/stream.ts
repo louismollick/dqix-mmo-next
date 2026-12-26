@@ -195,7 +195,8 @@ function assets(
 
 // Discard after the tick. Two viewers may have different baselines after
 // joining, changing visibility, swapping slots or missing a picture.
-export type ModelDeltas = Map<Ghost, Map<Ghost | undefined, Uint8Array>>;
+type Encodings = { plain?: Uint8Array; compact?: Uint8Array };
+export type ModelDeltas = Map<Ghost, Map<Ghost | undefined, Encodings>>;
 
 /** The server's side: one for each client. */
 export class Encoder {
@@ -331,16 +332,24 @@ export class Encoder {
       this.#drawing = raw === drawing ? drawing.slice() : raw;
     }
 
-    // Plain and compact deltas have different encodings.
     if (ghosts.length > MAX_GHOSTS) throw new Error("Too many field actors");
-    if (!this.compact) deltas = undefined;
+    // A fallback drawing may be shared by plain and compact streams.
+    const mode = this.compact ? "compact" : "plain";
     // Keep the mode in the low bit so a larger crowd can use a second byte.
     out.number(ghosts.length * 2 + Number(this.compact));
     ghosts.forEach((ghost, i) => {
       const previous = this.#ghosts[i];
       if (this.compact) out.number(previous?.pose ? 2 : previous ? 1 : 0);
+      if (ghost === previous) {
+        // This viewer already received this exact immutable snapshot.
+        out.number(0); // drawing
+        out.number(0); // meshes
+        out.number(0); // textures
+        return;
+      }
       let models = deltas?.get(ghost);
-      const delta = models?.get(previous);
+      const encodings = models?.get(previous);
+      const delta = encodings?.[mode];
       if (delta) {
         out.data(delta);
         return;
@@ -352,7 +361,7 @@ export class Encoder {
           models = new Map();
           deltas.set(ghost, models);
         }
-        models.set(previous, out.bytes.slice(offset));
+        models.set(previous, { ...encodings, [mode]: out.bytes.slice(offset) });
       }
     });
     this.#ghosts = ghosts;

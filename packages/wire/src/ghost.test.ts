@@ -84,6 +84,19 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
   expect(a([], new Map())).toEqual([]);
   expect(a([first], new Map())).toEqual([first]);
 
+  // Plain streams and compact streams in fallback can see the same pair
+  // of snapshots. They share the comparison only within their own format.
+  const mixed: ModelDeltas = new Map();
+  for (const send of [viewer(false), viewer(), viewer(false), viewer()]) {
+    expect(send([first], new Map())).toEqual([first]);
+    expect(send([next], mixed)).toEqual([next]);
+    const repeated: ModelDeltas = new Map();
+    expect(send([next], repeated)).toEqual([next]);
+    expect(repeated.size).toBe(0);
+  }
+  expect(mixed.get(next)?.get(first)?.plain).toBeDefined();
+  expect(mixed.get(next)?.get(first)?.compact).toBeDefined();
+
   const crowd = Array.from({ length: 99 }, (_, i) => model(i + 1));
   for (const send of [viewer(), viewer(false)]) {
     for (const count of [63, 64, 99, 64, 1, 0]) {
