@@ -144,6 +144,10 @@ export class ArtIndex {
   readonly #links: Uint32Array;
 
   /** ROM archive offset to file and member IDs for field animation. */
+  readonly models = new Map<
+    number,
+    { file: number; member: number; part: number; start: number; data: Uint8Array }[]
+  >();
   readonly members = new Map<number, string>();
   constructor(readonly rom: Rom) {
     this.movies = new Movies(rom);
@@ -163,7 +167,8 @@ export class ArtIndex {
           start: decodedOffset ?? start,
         });
       }).forEach((parts, member) => {
-        const refs = parts().map((data, part) => {
+        const dataParts = parts();
+        const refs = dataParts.map((data, part) => {
           if (isAnimation(data)) return undefined;
           const ref = { file, member, part, at, size: data.length };
           this.#parts.push(ref);
@@ -177,6 +182,12 @@ export class ArtIndex {
             (path === "data/pack_lv5/chara_pc.gp2" || path === "data/pack_lv5/chara_mp.gp2")
           )
             this.members.set(location.archive, `${file}.${member}`);
+          const data = dataParts[location.part];
+          if (data && data[0] === 66) {
+            const models = this.models.get(location.archive) ?? [];
+            models.push({ file, member, part: location.part, start: location.start, data });
+            this.models.set(location.archive, models);
+          }
           const part = refs[location.part];
           if (!part) continue;
           const list = this.#sources.get(location.archive) ?? [];

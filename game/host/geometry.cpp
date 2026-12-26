@@ -911,3 +911,30 @@ static void billboard(Nitro3DRenderCommandHandler* handler, bool free)
 
 extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler* handler) { billboard(handler, false); }
 extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler* handler) { billboard(handler, true); }
+
+#ifdef DUAL
+extern int data_020f2270;
+extern "C" __attribute__((import_module("env"), import_name("host_track"))) void host_track(unsigned, unsigned);
+unsigned DrawingLength() { return gDrawing->length; }
+void TrackReads(unsigned bone, unsigned count)
+{
+    if (count) host_track((unsigned)(gDrawing->words + gDrawing->length), count);
+}
+extern "C" __attribute__((import_module("env"), import_name("host_model"))) void host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
+    const Nitro3DRenderConfig*, const void*, const Vector3fix*, int, int, unsigned*, unsigned);
+extern "C" __attribute__((import_module("env"), import_name("host_model_end"))) void host_model_end(const unsigned*, unsigned);
+extern "C" unsigned BeginModel(Nitro3DModel* model, Nitro3DRenderContext* context, int material, int mesh, int bind)
+{
+    auto* out = gDrawing->words + gDrawing->length;
+    host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &geometry, &upright,
+        data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length);
+    gDrawing->length += 1 + (*out >> 8);
+    return gDrawing->length;
+}
+
+extern "C" void EndModel(unsigned start)
+{
+    host_model_end(gDrawing->words + start, gDrawing->length - start);
+    write(0xf2);
+}
+#endif

@@ -137,6 +137,19 @@ static void PopulateBitfieldFromAnimData(unsigned int* bitfield, Nitro3DAnimatio
     }
 }
 
+#ifdef DUAL
+// Record before the first command. Keep the matching range even on an
+// early return (a transparent single-mesh draw can still change scale).
+extern "C" unsigned BeginModel(Nitro3DModel*, Nitro3DRenderContext*, int, int, int);
+extern "C" void EndModel(unsigned);
+struct ModelDraw {
+    unsigned start;
+    ModelDraw(Nitro3DModel* model, Nitro3DRenderContext* context, int material = -1, int mesh = -1, int bind = 0)
+        : start(BeginModel(model, context, material, mesh, bind)) {}
+    ~ModelDraw() { EndModel(start); }
+};
+#endif
+
 void Nitro3D_Render(Nitro3DRenderContext* renderData)
 {
     Nitro3DRenderCommandHandler handler;
@@ -156,6 +169,9 @@ void Nitro3D_Render(Nitro3DRenderContext* renderData)
         renderData->flags &= ~0x10;
     }
 
+#ifdef DUAL
+    ModelDraw draw(renderData->model, renderData);
+#endif
     if (g_nitro3DActiveRenderCommandHandler != NULL)
     {
         SetUpRenderCommandHandler(g_nitro3DActiveRenderCommandHandler, renderData);
@@ -626,7 +642,15 @@ static void RenderCommand_6(Nitro3DRenderCommandHandler* handler, int modifier)
     if (callbackStage == 3)
     {
         handler->flags &= ~(1 << RCH_FLAG_6);
+#ifdef DUAL
+        extern unsigned DrawingLength();
+        const unsigned before = DrawingLength();
+#endif
         handler->hooks[6](handler);
+#ifdef DUAL
+        extern void TrackReads(unsigned, unsigned);
+        TrackReads(boneIdx, (DrawingLength() - before) / 8);
+#endif
         callbackStage = (handler->hooks[6] != NULL) ? handler->hookStages[6] : 0;
         flagbit6 = handler->flags & (1 << RCH_FLAG_6);
     }
@@ -1057,6 +1081,9 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
 
 void Nitro3D_RenderMeshWithMaterial(Nitro3DModel* model, unsigned int materialIdx, unsigned int meshIdx, int bind)
 {
+#ifdef DUAL
+    ModelDraw draw(model, nullptr, materialIdx, meshIdx, bind);
+#endif
     fix32_t upScale = model->upScale;
     if (upScale != 1 << 12) ScaleModel(upScale);
 

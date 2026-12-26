@@ -34,6 +34,7 @@ if (!existsSync(join(LLVM, "wasm-ld")))
  */
 const CHECKED = process.argv.includes("--checked");
 /** Debug: readable stacks, and every function exported. */
+const DUAL = process.argv.includes("--dual");
 const DEBUG = process.argv.includes("--debug");
 const OUT = join(GAME, CHECKED ? "build/checked" : "build");
 const OBJ = join(OUT, "obj");
@@ -124,6 +125,7 @@ async function compile(): Promise<Map<string, string>> {
   const common = hash(
     LLVM,
     FLAGS.join(" "),
+    ...(DUAL ? ["dual"] : []),
     text("tools/shifts.ts"),
     text("host/compat.h"),
     ...filesUnder("include", /\.h$/).map(text),
@@ -145,7 +147,7 @@ async function compile(): Promise<Map<string, string>> {
       const std = s.endsWith(".c") ? "-std=gnu99" : "-std=gnu++11";
       const clang = join(LLVM, "clang");
       const unoptimized = ["-Xclang", "-disable-llvm-passes", "-emit-llvm", "-S", "-o", "-"];
-      let r = await run(clang, [...FLAGS, std, join(GAME, s), ...unoptimized]);
+      let r = await run(clang, [...FLAGS, ...(DUAL ? ["-DDUAL"] : []), std, join(GAME, s), ...unoptimized]);
       if (r.ok) r = await run(clang, [...IR_FLAGS, "-", "-o", `${o}.tmp`], armShifts(r.out));
       if (r.ok) renameSync(`${o}.tmp`, o);
       else {

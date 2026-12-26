@@ -26,6 +26,7 @@ import { type VideoWrites, writeModel } from "@dqix/wire/stream";
 import { border, letter, smallLetter, WINDOW_TILES } from "@dqix/wire/tiles";
 import { readMap } from "./collection.ts";
 import { modelOf } from "./ghost.ts";
+import { Models } from "./models.ts";
 import { Origins } from "./origins.ts";
 import { hasQuickSave, keepsRoster, resumeSlot, SLOT, storable, summarize } from "./save.ts";
 import { readSales, type Sales, SHOP, shopWeek, stock } from "./shop.ts";
@@ -233,6 +234,7 @@ export class Console {
   readonly game: Exports;
   /** What the game plays: `sound.messages` are for the client, after every frame. */
   readonly sound: Sound;
+  readonly models: Models;
   readonly origins = new Origins();
   // Immutable snapshots for reconnects, including during a room load.
   guestModels: readonly string[] = [];
@@ -244,6 +246,7 @@ export class Console {
 
   constructor(program: Program, options: { save?: Uint8Array; bootTime: number; language?: Language }) {
     this.#program = program;
+    this.models = new Models(this, program);
     this.sound = new Sound(program.sounds);
     let highlights: Uint32Array | undefined;
     const paletteId = program.rom.paths.get("data/ani/bg_def.bncl");
@@ -251,6 +254,9 @@ export class Console {
     const windowTiles = Math.min(256, (program.rom.file(WINDOW_TILES).length - 16) / 32);
     const instance = new WebAssembly.Instance(program.code, {
       env: {
+        host_model: this.models.begin.bind(this.models),
+        host_model_end: this.models.end.bind(this.models),
+        host_track: this.models.track.bind(this.models),
         host_switch: (from: number, to: number, isNew: number) =>
           this.#leave({ slot: this.#slotOf(to), isNew: isNew !== 0 }, from),
         host_frame: () => this.#leave("frame"),
@@ -439,6 +445,7 @@ export class Console {
       JSON.stringify({
         sound: this.sound.state,
         origins: this.origins.ranges,
+        modelSources: [...this.models.sources],
         guestModels: this.guestModels,
       }),
     );
@@ -466,11 +473,12 @@ export class Console {
     for (const at of this.#pieces()) this.memory.fill(0, at, at + PIECE);
     const count = view.getUint32(8, true);
     const metadataAt = STATE_HEADER + count * (4 + PIECE);
-    const { sound, origins, guestModels } = JSON.parse(
+    const { sound, origins, modelSources, guestModels } = JSON.parse(
       new TextDecoder().decode(state.subarray(metadataAt, metadataAt + view.getUint32(12, true))),
     );
     this.sound.state = sound;
     this.origins.ranges = origins;
+    this.models.sources = new Map(modelSources);
     this.guestModels = guestModels;
     for (let i = 0; i < count; i++) {
       const from = STATE_HEADER + i * (4 + PIECE);
