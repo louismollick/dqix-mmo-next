@@ -21,7 +21,7 @@ import {
   expandedScene,
   MODEL_CONFIG,
 } from "./commands.ts";
-import { type Ghost, PALETTES, type ProjectedGhost } from "./ghost.ts";
+import type { Ghost } from "./ghost.ts";
 import { type Drawing, ModelResources } from "./model/drawing.ts";
 import { MODEL } from "./model.ts";
 import type { MovieCue } from "./movies.ts";
@@ -34,6 +34,7 @@ import {
   REGIONS,
   type Scene,
 } from "./picture.ts";
+import { type Binding, TextureReader, type Textures, writeTextures } from "./textures.ts";
 
 // Only the fixed display controls and sprite attributes carry direct words.
 // All palette, tile and texture memory (including Ghosts) needs art references.
@@ -41,6 +42,8 @@ const isArt = (address: number) => address >= 0x05000000 && address < 0x07000000
 
 /** Memory is compared in pieces of so many words. */
 const PIECE = 8;
+const EMPTY_BINDINGS: readonly Binding[] = [];
+const TEXTURE_SETS = 128;
 /** 3D command lists that weren't drawn for this many pictures are forgotten, on both sides. */
 const KEPT = 600;
 const MAX_GHOSTS = 99;
@@ -61,6 +64,7 @@ export type VideoWrites = { pages: Uint8Array; reader?: symbol };
 export type Shown = {
   /** Counts the game's frames, 60 a second. */
   frame: number;
+  bindings?: readonly Binding[];
   origins?: Picture["origins"];
   guestModels?: Picture["guestModels"];
   memory: Uint8Array;
@@ -134,12 +138,7 @@ export function decodeDrawing(raw: Uint32Array, begin = 0, end = 0) {
 
 /** A field Ghost is a delta. An inn guest uses the same model format, captured
  * just once before the temporary NPC model and its textures are released. */
-export function writeModel(
-  out: Writer,
-  art: ArtIndex,
-  { drawing, lists, textures, source }: ProjectedGhost,
-  old?: Ghost,
-) {
+export function writeModel(out: Writer, art: ArtIndex, { drawing, lists, textures }: Ghost, old?: Ghost) {
   for (const [id, size] of drawn(drawing)) {
     if (!size || lists.get(id)?.length !== size) throw new Error("Invalid Ghost mesh");
   }
@@ -151,18 +150,16 @@ export function writeModel(
     out.number(changes.length + 1);
     writeChanges(out, changes);
   }
-  assets(out, art, lists, old?.lists, true);
-  assets(out, art, textures, old?.textures, false, source);
+  assets(out, art, lists, old?.lists);
+  writeTextures(out, textures, old?.textures ?? []);
 }
 
-/** [key + 1][words][art]. Zero words remove a mesh or texture. Zero key ends the changes. */
+/** [key + 1][words][art]. Zero words remove a mesh. Zero key ends the changes. */
 function assets(
   out: Writer,
   art: ArtIndex,
   now: Map<number, Uint8Array>,
   old: Map<number, Uint8Array> | undefined,
-  mesh: boolean,
-  source?: ProjectedGhost["source"],
 ) {
   for (const [id, bytes] of now) {
     const before = old?.get(id);
@@ -171,10 +168,7 @@ function assets(
     if (before?.length === bytes.length && next(words, asWords(before), 0) === words.length) continue;
     out.number(id + 1);
     out.number(words.length);
-    const address = source?.addresses.get(id);
-    if (mesh) art.meshes.write(out, words);
-    else if (source && address !== undefined) art.upload(out, words, address, source.origins);
-    else art.upload(out, words, 0, []);
+    art.meshes.write(out, words);
   }
   if (old)
     for (const id of old.keys()) {
@@ -199,6 +193,7 @@ export class Encoder {
   #drawing: Uint32Array = new Uint32Array(0);
   #drawingNumber = -1;
   #ghosts: readonly Ghost[] = [];
+  #bindings = EMPTY_BINDINGS;
   #guestModels: readonly string[] | undefined;
   #extras = "";
   #movie = "";
@@ -230,7 +225,7 @@ export class Encoder {
     shown: Shown | (Picture & { frame: 0; drawingNumber: -2 }),
     sound: SoundMessage[],
     input: number,
-    ghosts: readonly ProjectedGhost[] = [],
+    ghosts: readonly Ghost[] = [],
     deltas?: ModelDeltas,
   ) {
     const { memory, drawing, drawingNumber, scene, movie } = shown;
@@ -294,6 +289,12 @@ export class Encoder {
         from = to;
       }
     });
+    const sets = shown.bindings ?? EMPTY_BINDINGS;
+    if (sets !== this.#bindings) {
+      out.number(TEXTURE_SETS);
+      writeTextures(out, sets, this.#bindings);
+      this.#bindings = sets;
+    }
     out.number(0);
 
     this.#video = missed ? undefined : video;
@@ -387,12 +388,14 @@ export class Encoder {
 }
 
 /** What a client learns from a message. */
-export type DisplayGhost = Ghost & Drawing;
+type Actor = Pick<Ghost, "drawing" | "lists"> & { textures: Textures };
+export type DisplayGhost = Actor & Drawing;
 export type Update = {
   frame: number;
   /** The number of the last input the game had seen. */
   input: number;
   models: Drawing["models"];
+  textures: Textures;
   ghosts: DisplayGhost[];
   guests: DisplayGhost[];
   memory: { address: number; data: Uint8Array<ArrayBuffer>; paint?: Paint[] }[];
@@ -431,7 +434,9 @@ export class Decoder {
   readonly #resources: ModelResources;
   #models: Drawing["models"] = new Map();
   #drawing: Uint32Array = new Uint32Array(0);
-  #ghosts: Ghost[] = [];
+  #ghosts: Actor[] = [];
+  readonly #reader: TextureReader;
+  #textures: Textures = [];
   #projected: DisplayGhost[] = [];
   #camera?: Uint32Array;
   #guests: DisplayGhost[] = [];
@@ -441,6 +446,7 @@ export class Decoder {
   constructor(art: ArtReader) {
     this.#art = art;
     this.#resources = new ModelResources(art);
+    this.#reader = new TextureReader(art);
   }
 
   decode(message: Uint8Array): Update {
@@ -450,6 +456,10 @@ export class Decoder {
     const memory: Update["memory"] = [];
     let previousEnd = 0;
     for (let region = from.number(); region; region = from.number()) {
+      if (region === TEXTURE_SETS) {
+        this.#textures = this.#reader.read(from, this.#textures, true);
+        continue;
+      }
       const bounds = REGIONS[region - 1];
       if (!bounds) throw new Error("Invalid display region");
       const [start, size] = bounds;
@@ -500,6 +510,7 @@ export class Decoder {
       drawing: this.#drawing,
       lists: this.#lists.all(),
       models: this.#models,
+      textures: this.#textures,
       ghosts: this.#projected,
       guests: this.#guests,
       scene,
@@ -522,17 +533,17 @@ export class Decoder {
     });
   }
 
-  #model(from: Reader, old?: Ghost): Ghost {
+  #model(from: Reader, old?: Actor): Actor {
     const size = from.number();
     const previous = old?.drawing ?? new Uint32Array();
     const drawing = size ? apply(previous, readChanges(from, size - 1)) : previous;
-    const lists = this.#assets(from, old?.lists, true);
-    const textures = this.#assets(from, old?.textures, false);
+    const lists = this.#assets(from, old?.lists);
+    const textures = this.#reader.read(from, old?.textures);
     if (old && !size && lists === old.lists && textures === old.textures) return old;
     return { drawing, lists, textures };
   }
 
-  #display(model: Ghost, camera?: Uint32Array): DisplayGhost {
+  #display(model: Actor, camera?: Uint32Array): DisplayGhost {
     const raw = camera ? inCamera(model.drawing, camera) : model.drawing;
     const commands: Command[] = [];
     for (const [id, bytes] of drawn(raw, 0, raw.length, commands))
@@ -542,19 +553,13 @@ export class Decoder {
   }
 
   // Older pictures may still be waiting to be drawn. Never edit their maps.
-  #assets(from: Reader, old: Map<number, Uint8Array> | undefined, mesh: boolean) {
+  #assets(from: Reader, old: Map<number, Uint8Array> | undefined) {
     let key = from.number();
     if (!key && old) return old;
     const assets = new Map(old);
     for (; key; key = from.number()) {
       const words = from.number();
-      if (!mesh) {
-        const offset = key - 1;
-        const end = offset < PALETTES ? PALETTES : PALETTES + 6 * 0x4000;
-        if (offset >= end || offset + words * 4 > end) throw new Error("Invalid Ghost texture span");
-      }
-      if (words)
-        assets.set(key - 1, mesh ? this.#art.mesh(from, words * 4) : this.#art.read(from, words * 4));
+      if (words) assets.set(key - 1, this.#art.mesh(from, words * 4));
       else assets.delete(key - 1);
     }
     return assets;

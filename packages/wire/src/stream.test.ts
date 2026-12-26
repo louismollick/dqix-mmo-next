@@ -66,9 +66,12 @@ test("oversized crowds fail before decoding actors", () => {
 test("Ghost uploads stay in their texture or palette area", () => {
   for (const end of [PALETTES, PALETTES + 6 * 0x4000]) {
     const header = [0, 0, 1, 0, 0, end - 4 + 1];
-    expect(decode(...header, 1, 0, 4, 0, 0).ghosts[0]?.textures.get(end - 4)).toEqual(new Uint8Array(4));
-    expect(() => decode(...header, 2)).toThrow("Invalid Ghost texture span");
-    expect(() => decode(...header, 0xffffffff)).toThrow("Invalid Ghost texture span");
+    expect(
+      decode(...header, 4, 0, 4, 4, ...Array.from("AAQA", (c) => c.charCodeAt(0)), 0).ghosts[0]?.textures[0]
+        ?.bytes,
+    ).toEqual(new Uint8Array(4));
+    expect(() => decode(...header, 8)).toThrow("Invalid texture span");
+    expect(() => decode(...header, 0xffffffff)).toThrow("Invalid texture span");
   }
 });
 
@@ -76,7 +79,9 @@ test("literal pixels cannot enter through a texture, a tile, or a Ghost", () => 
   for (const region of [6, 7, 8, 9, 10, 11]) {
     expect(() => decode(region, 0, 1, 8, 1, 2, 3, 4, 0, 0, 0)).toThrow("Literal art");
   }
-  expect(() => decode(0, 0, 1, 0, 0, 1, 1, 8, 1, 2, 3, 4, 0)).toThrow("Literal art");
+  expect(() =>
+    decode(0, 0, 1, 0, 0, 1, 4, 0, 4, 8, ...Array.from("CAECAwQ=", (c) => c.charCodeAt(0)), 0),
+  ).toThrow("Literal art");
 });
 
 test("deltas preserve repeated matrices, bit 31 and earlier pictures", () => {
@@ -319,7 +324,7 @@ test("a lower-left texture transform survives inside a Hero and a Ghost", () => 
   const model = {
     drawing,
     lists: new Map<number, Uint8Array>(),
-    textures: new Map<number, Uint8Array>(),
+    textures: [],
   };
   encoder.invalidateDrawing();
   const packet = encoder.encode(

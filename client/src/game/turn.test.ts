@@ -36,6 +36,7 @@ function field(facing = identity): Update {
     scene: { place: 1, map: "", overlays: [], hero: [1, 1 + body.length] },
     ghosts: [],
     guests: [],
+    textures: [],
     memory: [],
     sound: [],
     movie: null,

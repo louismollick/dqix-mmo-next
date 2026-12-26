@@ -5,6 +5,18 @@ import { PALETTES } from "./ghost.ts";
 import { type Picture, REGIONS } from "./picture.ts";
 import { Decoder, Encoder, type DisplayGhost as Ghost, type ModelDeltas } from "./stream.ts";
 
+function solid(start: number, size: number, colour: number) {
+  return {
+    start,
+    end: start + size,
+    offset: 0,
+    size,
+    name: btoa(String.fromCharCode(0, size, colour)),
+    bytes: new Uint8Array(size).fill(colour),
+    glyphs: [],
+  };
+}
+
 test("Ghost deltas keep queued frames intact as Heroes move, swap slots and leave", () => {
   const rom = new Rom(() => new Uint8Array(512));
   const encode = new Encoder(new ArtIndex(rom));
@@ -23,10 +35,7 @@ test("Ghost deltas keep queued frames intact as Heroes move, swap slots and leav
     drawing: Uint32Array.of(0x110, pose),
     lists: new Map(),
     models: new Map(),
-    textures: new Map([
-      [0, new Uint8Array(32).fill(1)],
-      [PALETTES, new Uint8Array(32).fill(colour)],
-    ]),
+    textures: [solid(0, 32, 1), solid(PALETTES, 32, colour)],
   });
   const a = hero(10, 1);
   const b = hero(20, 2);
@@ -37,7 +46,7 @@ test("Ghost deltas keep queued frames intact as Heroes move, swap slots and leav
   expect(next.ghosts[0]?.textures).toBe(first.ghosts[0]?.textures);
   expect(next.ghosts[1]).toBe(first.ghosts[1]);
   expect(show([b, a]).ghosts).toEqual([b, a]);
-  const bare = { ...b, textures: new Map([[0, new Uint8Array(16)]]) };
+  const bare = { ...b, textures: [solid(0, 16, 0)] };
   expect(show([bare]).ghosts).toEqual([bare]);
   expect(show([]).ghosts).toEqual([]);
   expect(show([a]).ghosts).toEqual([a]);
@@ -60,7 +69,7 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
     drawing: Uint32Array.of(0x110, pose),
     lists: new Map(),
     models: new Map(),
-    textures: new Map([[PALETTES, new Uint8Array(32).fill(pose)]]),
+    textures: [solid(PALETTES, 32, pose)],
   });
   const viewer = () => {
     const encoder = new Encoder(art);

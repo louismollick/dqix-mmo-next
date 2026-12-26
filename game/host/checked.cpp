@@ -2,15 +2,23 @@
 // 64 KiB page tells the encoder which large display banks need comparing.
 // Restoring a checkpoint invalidates the table (server/src/console.ts).
 static unsigned char* const pages = (unsigned char*)0x04010000;
+// Images and 3D palettes go directly to the named texture sets.
+// Only ordinary 2D layers and extended palette transfers dirty display pages.
 static const unsigned start = 0x06000000, end = 0x068a4000;
+static inline bool display(unsigned address)
+{
+    return address - (start - 7) < 0x06620000 - (start - 7) ||
+           address - (0x06880000 - 7) < end - (0x06880000 - 7);
+}
 
 extern "C" {
 unsigned char* DisplayPages() { return pages; }
 
 static inline void changed(unsigned address, unsigned size)
 {
-    if (size && address < end && address + size > start)
-        __builtin_memset(pages + (address >> 16), 1, ((address + size - 1) >> 16) - (address >> 16) + 1);
+    if (!size || address >= end || address + size <= start) return;
+    for (unsigned page = address >> 16; page <= (address + size - 1) >> 16; ++page)
+        if (display(page << 16)) pages[page] = 1;
 }
 
 void MoveBytes(void* to, const void* from, unsigned size)
@@ -44,7 +52,7 @@ unsigned CheckedLoad(unsigned address, unsigned offset, unsigned mask)
         if (address < base) __builtin_trap();                                       \
         Stored v = (Stored)value;                                                   \
         __builtin_memcpy((void*)address, &v, sizeof(v));                            \
-        if (address - (start - 7) < end - (start - 7))                              \
+        if (display(address))                                                       \
             __builtin_memset(pages + (address >> 16), 1, 2);                        \
     }
 

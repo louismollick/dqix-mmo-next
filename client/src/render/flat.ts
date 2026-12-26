@@ -6,6 +6,7 @@
  * the main chip's backgrounds, isn't known here: the result says for each pixel what lies in front of and
  * behind it, and the graphics card fills it in (see compose.ts).
  */
+import { DISPLAY, textureBytes } from "@dqix/wire/textures";
 import { ROWS } from "./fonts.ts";
 import type { Letter, LetterFinder } from "./letters.ts";
 import type { Chip, Memory } from "./memory.ts";
@@ -211,15 +212,19 @@ export class FlatChip {
     const isOn = memory.isOn(chip);
     if (mode !== 1 || !isOn || control & 0x80) {
       picture.hasWorld = false;
-      const bank = mode === 2 ? ((control >> 18) & 3) * 0x20000 : -1;
-      const key = `${mode} ${isOn} ${bank} ${bank < 0 ? 0 : memory.banks.changedAt(bank, PIXELS * 2)}`;
+
+      const key = `${mode} ${isOn} ${mode === 2 ? memory.now : 0}`;
       if (key === this.key) return picture;
       this.key = key;
       this.unread = undefined;
       picture.letters = [];
       picture.version++;
-      if (bank < 0) picture.front.fill(mode === 1 && !isOn && chip === memory.main ? 0 : 0x3f3f3f);
-      else for (let i = 0; i < PIXELS; i++) picture.front[i] = six(memory.banks.halves[(bank >> 1) + i] ?? 0);
+      if (mode !== 2) picture.front.fill(mode === 1 && !isOn && chip === memory.main ? 0 : 0x3f3f3f);
+      else {
+        const bytes = textureBytes(memory.textures, DISPLAY, PIXELS * 2);
+        const surface = new Uint16Array(bytes.buffer, bytes.byteOffset, PIXELS);
+        for (let i = 0; i < PIXELS; i++) picture.front[i] = six(surface[i] ?? 0);
+      }
       picture.layers.fill(ON_TOP.BACKDROP);
       return picture;
     }

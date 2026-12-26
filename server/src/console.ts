@@ -23,6 +23,7 @@ import { Origins } from "./origins.ts";
 import { hasQuickSave, keepsRoster, resumeSlot, SLOT, storable, summarize } from "./save.ts";
 import { readSales, type Sales, SHOP, shopWeek, stock } from "./shop.ts";
 import { Sound } from "./sound.ts";
+import { TextureSets } from "./textures.ts";
 import { readVitals } from "./vitals.ts";
 
 /** The build's list of where the original data points at functions: [address, index in ds_functions]. */
@@ -171,7 +172,8 @@ const USED = [
   [SLOTS, SLOTS + SLOT_COUNT * SLOT_SIZE],
   REGISTERS,
   [0x05000000, 0x05004000], // palettes
-  [0x06000000, 0x068a4000], // video memory
+  [0x06000000, 0x06620000], // 2D layers
+  [0x06880000, 0x068a4000], // extended palettes
   [0x07000000, 0x07004000], // sprite lists
 ] as const;
 const STATE_HEADER = 48;
@@ -231,6 +233,7 @@ export class Console {
   readonly sound: Sound;
   readonly models: Models;
   readonly origins = new Origins();
+  readonly textures = new TextureSets(this);
   // Immutable snapshots for reconnects, including during a room load.
   guestModels: readonly string[] = [];
   /** The slot that runs, or ran when the frame ended. */
@@ -357,9 +360,14 @@ export class Console {
         host_blit: (src: number, dst: number, length: number, palette: number) =>
           this.origins.copy(src, dst, length, palette),
         host_map_row: (src: number, dst: number, bytes: number, base: number) => {
+          if (dst >= 0x06800000) this.textures.clear(dst, bytes);
           if (!this.#grottoRow(src, dst, bytes, base)) this.origins.mapRow(src, dst, bytes, base);
         },
-        host_copy: (src: number, dst: number, length: number) => this.origins.copy(src, dst, length),
+        host_texture: this.textures.upload.bind(this.textures),
+        host_copy: (src: number, dst: number, length: number) => {
+          if (dst >= 0x06800000) this.textures.clear(dst, length);
+          this.origins.copy(src, dst, length);
+        },
         host_module_loaded: (overlay: number) => this.#fixPointers(`ov${String(overlay).padStart(3, "0")}`),
         host_sound: (id: number, values: number) => {
           if (id >= 0) this.sound.command(id, new Int32Array(this.memory.buffer, values, 8));
@@ -419,6 +427,7 @@ export class Console {
         sound: this.sound.state,
         origins: this.origins.ranges,
         modelSources: [...this.models.sources],
+        textures: this.textures.physical,
         guestModels: this.guestModels,
       }),
     );
@@ -446,11 +455,12 @@ export class Console {
     for (const at of this.#pieces()) this.memory.fill(0, at, at + PIECE);
     const count = view.getUint32(8, true);
     const metadataAt = STATE_HEADER + count * (4 + PIECE);
-    const { sound, origins, modelSources, guestModels } = JSON.parse(
+    const { sound, origins, modelSources, guestModels, textures } = JSON.parse(
       new TextDecoder().decode(state.subarray(metadataAt, metadataAt + view.getUint32(12, true))),
     );
     this.sound.state = sound;
     this.origins.ranges = origins;
+    this.textures.restore(textures);
     this.models.sources = new Map(modelSources);
     this.guestModels = guestModels;
     for (let i = 0; i < count; i++) {

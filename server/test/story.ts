@@ -7,6 +7,7 @@ import { ArtReader } from "@dqix/wire/art";
 import { expandedScene } from "@dqix/wire/commands";
 import { ModelDrawing } from "@dqix/wire/model/reference";
 import { Decoder, decodeDrawing, Encoder, type Update } from "@dqix/wire/stream";
+import { type Binding, TextureReader, type Textures } from "@dqix/wire/textures";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";
 import { hasQuickSave, summarize } from "../src/save.ts";
@@ -50,6 +51,62 @@ export function withoutTrackingReads(picture: Update): Update {
   };
 }
 
+// The golden hashes include every transfer, even to a bank that no
+// material currently uses. Expand the named sources, then reproduce the
+// original 32-byte runs, coalescing runs one piece apart.
+function bankChanges(program: Program) {
+  const reader = new TextureReader(new ArtReader(program.rom));
+  const base = 0x06800000;
+  const previous = new Uint8Array(0xa4000);
+  const palettes = new Uint8Array(0x24000);
+  let last: Textures | undefined;
+  let previousNames: readonly Binding[] | undefined;
+  return (c: Console, { textures, memory }: Update) => {
+    const changed = memory.filter((m) => m.address >= base && m.address < base + previous.length);
+    const names = c.textures.bindings();
+    if (last === textures && previousNames === names && !changed.length) return memory;
+    previousNames = names;
+    last = textures;
+    if (
+      textures.length !== names.length ||
+      textures.some(({ bytes, glyphs, ...name }, i) => !Bun.deepEquals(name, names[i]))
+    )
+      throw Error("Different texture bindings");
+    const now = new Uint8Array(previous.length);
+    for (const { address, data } of changed) palettes.set(data, address - base - 0x80000);
+    now.set(palettes, 0x80000);
+    // Only inactive banks need names from the checkpoint. Prefer exactly
+    // what the browser received for every source used on screen.
+    const decoded = new Map(textures.map((t) => [t.name, t.bytes]));
+    for (const ref of c.textures.physical) {
+      const bytes = decoded.get(ref.name) ?? reader.resolve(ref).bytes;
+      now.set(bytes.subarray(ref.offset, ref.offset + ref.end - ref.start), ref.start);
+    }
+    const rows = memory.filter((m) => m.address < base);
+    let start = -1,
+      end = -1;
+    const emit = () => {
+      if (start >= 0) rows.push({ address: base + start, data: now.subarray(start, end) });
+    };
+    const a = new Uint32Array(now.buffer),
+      b = new Uint32Array(previous.buffer);
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] === b[i]) continue;
+      const at = (i * 4) & ~31;
+      if (start < 0 || at > end + 32) {
+        emit();
+        start = at;
+      }
+      end = at + 32;
+      i |= 7;
+    }
+    emit();
+    previous.set(now);
+    rows.push(...memory.filter((m) => m.address >= base + previous.length));
+    return rows;
+  };
+}
+
 export function comparePictures(program: Program) {
   let misses = 0;
   const missing = () => {
@@ -58,6 +115,7 @@ export function comparePictures(program: Program) {
   const complete = new Encoder(program.art, missing),
     tracked = new Encoder(program.art, missing);
   const reference = new ModelDrawing();
+  const expandBanks = bankChanges(program);
   const normal = new Decoder(new ArtReader(program.rom)),
     browser = new Decoder(new ArtReader(program.rom));
   return {
@@ -82,6 +140,7 @@ export function comparePictures(program: Program) {
         const { drawing, commands } = decodeDrawing(words.drawing);
         return {
           ...legacy,
+          memory: expandBanks(c, legacy),
           drawing,
           lists: words.lists,
           models: new Map(),

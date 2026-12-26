@@ -19,6 +19,7 @@ import type { Drawing } from "@dqix/wire/model/drawing";
 import { OVERLAY, type Picture } from "@dqix/wire/picture";
 import type { DisplayGhost as Ghost } from "@dqix/wire/stream";
 import { Decoder } from "@dqix/wire/stream";
+import { TextureReader, type Textures } from "@dqix/wire/textures";
 import { readerLines } from "../game/reader-text";
 import type { Dictionary } from "../language";
 import { Composer, type Screen } from "./compose.ts";
@@ -164,10 +165,13 @@ export class Renderer {
   /** Takes over a whole picture. */
   load(picture: Picture & Drawing) {
     this.memory.load(picture.memory);
-    if (!picture.guestModels?.length) return this.show(picture);
-    if (!this.options.rom) throw new Error("Inn guest models require the local ROM");
-    const guests = new Decoder(new ArtReader(this.options.rom)).readGuests(picture.guestModels);
-    this.show({ ...picture, guests });
+    if (!picture.guestModels?.length && !picture.bindings?.length) return this.show(picture);
+    if (!this.options.rom) throw new Error("Named textures require the local ROM");
+    const art = new ArtReader(this.options.rom);
+    const reader = new TextureReader(art);
+    const textures = picture.bindings?.map((s) => reader.resolve(s)) ?? [];
+    const guests = new Decoder(art).readGuests(picture.guestModels ?? []);
+    this.show({ ...picture, guests, textures });
   }
 
   /** The game's next picture, once `memory` is up to date. */
@@ -179,9 +183,16 @@ export class Renderer {
     movie,
     ghosts = [],
     guests = [],
-  }: Omit<Picture, "memory"> & Drawing & { ghosts?: readonly Ghost[]; guests?: readonly Ghost[] }) {
+    textures,
+  }: Omit<Picture, "memory"> &
+    Drawing & { ghosts?: readonly Ghost[]; guests?: readonly Ghost[]; textures?: Textures }) {
     this.showing = this.geometry;
     this.ink?.language(scene);
+    if (textures && textures !== this.memory.textures) {
+      this.memory.textures = textures;
+      this.world.textures.bind(textures);
+      this.worldKey = "";
+    }
     if (this.world.showGuests(guests)) this.worldKey = "";
     while (this.ghosts.length > ghosts.length) {
       this.ghosts.pop()?.textures.dispose();
@@ -285,7 +296,7 @@ export class Renderer {
   private drawWorld(plan: Plan, hiddenButton?: number) {
     const { memory, showing, scale } = this;
     const { polygons } = showing;
-    const at = Math.max(memory.banks.changedAt(0, memory.banks.size), memory.tables.changedAt(0, 0x90));
+    const at = memory.tables.changedAt(0, 0x90);
     const control = memory.main.registers.halves[0x60 >> 1];
     const key = `${showing === this.geometry} ${polygons.version} ${scale} ${plan.side} ${plan.movesWindows} ${control} ${hiddenButton}`;
     if (key === this.worldKey && at <= this.worldAt) return;

@@ -13,6 +13,7 @@ test("the story comparison drops only an exact matrix read at a command boundary
       input: 0,
       ghosts: [],
       guests: [],
+      textures: [],
       memory: [],
       movie: null,
       sound: [],

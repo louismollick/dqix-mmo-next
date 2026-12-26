@@ -50,6 +50,7 @@ test("the reference drops only overwritten terms of a complete skin blend", () =
       sound: [],
       ghosts: [],
       guests: [],
+      textures: [],
       lists: new Map(),
       models: new Map(),
       memory: [],

@@ -1,8 +1,8 @@
 import { faces, GLYPH_SIZE } from "@dqix/rom/glyph";
 import type { Rom } from "@dqix/rom/rom";
 import { type MessageGlyph, messageGlyph, type Origin, type Paint } from "@dqix/wire/art";
-import { texturePaletteSlots, textureSlots } from "@dqix/wire/ghost";
 import { REGIONS } from "@dqix/wire/picture";
+import type { Textures } from "@dqix/wire/textures";
 import { Tiles } from "@dqix/wire/tiles";
 
 /** Memory is watched for changes in pieces of 1 KB. */
@@ -43,10 +43,8 @@ export class Region {
   }
 }
 
-/** Where each video memory bank (A to I) starts in `Memory.banks`. */
-export const BANK_START = [
-  0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000, 0x98000, 0xa0000,
-] as const;
+/** Where each extended palette bank (E to I) starts in `Memory.banks`. */
+const BANK_START = { 4: 0, 5: 0x10000, 6: 0x14000, 7: 0x18000, 8: 0x20000 } as const;
 
 /** What one of the two 2D chips reads. */
 export type Chip = {
@@ -77,7 +75,8 @@ export class Memory {
   /** The 3D chip's colours and tables, from address 0x04000330. */
   readonly tables = this.at(0x04000330);
   readonly palettes = this.at(0x05000000);
-  readonly banks = this.at(0x06800000);
+  readonly banks = this.at(0x06880000);
+  textures: Textures = [];
   readonly spriteLists = this.at(0x07000000);
   readonly main: Chip = {
     registers: this.at(0x04000000),
@@ -175,15 +174,6 @@ export class Memory {
   private use(bank: number): { purpose: number; place: number } | undefined {
     const control = this.bankUse.bytes[bank < 7 ? bank : bank + 1] ?? 0;
     return control & 0x80 ? { purpose: control & 7, place: (control >> 3) & 3 } : undefined;
-  }
-
-  /** Where in `banks` each 128 KB of the texture memory is, or -1. */
-  textureSlots(): number[] {
-    return textureSlots(this.bankUse.bytes);
-  }
-
-  texturePaletteSlots(): number[] {
-    return texturePaletteSlots(this.bankUse.bytes);
   }
 
   /** Where in `banks` a background's extended palettes are (slot 0 to 3), or -1. */

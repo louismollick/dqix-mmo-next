@@ -24,6 +24,7 @@ export function takePicture(game: Console): Picture {
   }
   return {
     guestModels: game.guestModels,
+    bindings: game.textures.bindings(),
     origins: [...game.origins.overlapping(0x05000000, 0x07000000)],
     memory: REGIONS.map(([from, size]) => memory.slice(from, from + size)),
     drawing,
@@ -84,6 +85,7 @@ export function shownBy(game: Console, frame: number, fields = new FieldModels()
     frame,
     ...(game.video && { video: game.video }),
     guestModels: game.guestModels,
+    bindings: game.textures.bindings(),
     origins: game.origins.ranges,
     memory,
     drawing: new Uint32Array(memory.buffer, at + 4, view.getUint32(at, true)),

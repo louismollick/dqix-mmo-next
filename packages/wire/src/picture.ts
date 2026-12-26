@@ -1,5 +1,6 @@
 import type { Origin } from "./art.ts";
 import type { Opening } from "./messages.ts";
+import type { Binding } from "./textures.ts";
 /**
  * What the game shows at one moment, in the terms the game itself draws in:
  * the memory of the DS's two 2D chips, its textures, and the commands for its
@@ -20,7 +21,7 @@ export const REGIONS = [
   [0x06200000, 0x20000], // backgrounds, second
   [0x06400000, 0x40000], // sprites, main
   [0x06600000, 0x20000], // sprites, second
-  [0x06800000, 0xa4000], // all banks, one after the other: textures and their palettes, extended palettes
+  [0x06880000, 0x24000], // extended palettes, E to I
   [0x07000000, 0x800], // sprite lists
 ] as const;
 
@@ -81,6 +82,7 @@ export type Picture = {
   lists: Map<number, Uint8Array>;
   scene: Scene;
   movie: Movie | null;
+  bindings?: readonly Binding[];
   origins?: Origin[];
   guestModels?: readonly string[];
 };
@@ -91,6 +93,7 @@ type Contents = {
   lists: [address: number, length: number][];
   scene: Scene;
   movie: Movie | null;
+  bindings?: readonly Binding[];
   origins?: Origin[];
   guestModels?: readonly string[];
 };
@@ -104,6 +107,7 @@ export function packPicture({
   lists,
   scene,
   movie,
+  bindings,
   origins,
   guestModels,
 }: Picture): Uint8Array {
@@ -112,6 +116,7 @@ export function packPicture({
     lists: [...lists].map(([address, list]) => [address, list.length]),
     scene,
     movie,
+    ...(bindings && { bindings }),
     ...(origins && { origins }),
     ...(guestModels?.length && { guestModels }),
   };
@@ -146,6 +151,7 @@ export function unpackPicture(bytes: Uint8Array): Picture {
     lists: new Map(contents.lists.map(([address, size]) => [address, next(size)])),
     scene: contents.scene,
     movie: contents.movie,
+    ...(contents.bindings && { bindings: contents.bindings }),
     ...(contents.origins && { origins: contents.origins }),
     ...(contents.guestModels && { guestModels: contents.guestModels }),
   };
