@@ -116,26 +116,6 @@ extern "C" int GetCurrentTime_020cf1a8(unsigned int time[3])
     return 0;
 }
 
-// ---- buttons and touch
-
-void SampleTouch();
-
-/** A frame starts: the buttons and the pen as they are now. */
-void ReadInput()
-{
-    // Both registers have a 0 where a button is held.
-    SHARED(unsigned short, 0x04000130) = ~gInput.buttons & 0x3ff;
-    SHARED(unsigned short, 0x027fffa8) = ~(gInput.buttons >> 10) << 10 & 0x2c00;
-    PassSoundAlarms();
-    if (!gHost.isTouchSampled) return;
-    SampleTouch();
-    // The random seed includes the last raw touch word, even after a fade.
-    unsigned int sample = gInput.isTouched ? (gInput.touchX * 16) | (0x200 + gInput.touchY * 16) << 12 | 1 << 24 : 3 << 25;
-    // Two halves: the word starts on a halfword boundary.
-    SHARED(unsigned short, 0x027fffaa) = sample;
-    SHARED(unsigned short, 0x027fffac) = sample >> 16;
-}
-
 // ---- the save chip
 
 #include "NitroSDK/Memory.h"

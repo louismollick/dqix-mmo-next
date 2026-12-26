@@ -33,8 +33,6 @@ extern "C" void StartGame()
     AT(unsigned short, 0x027ffc40) = 1; // started from a cartridge
     writeUserSettings();
     gHost.nextVBlank = CYCLES_PER_FRAME;
-    AT(unsigned short, 0x04000130) = 0x3ff;
-    AT(unsigned short, 0x027fffa8) = 0x2c00;
 
     __wasm_call_ctors(); // the objects this build made itself
     for (void (**constructor)() = (void (**)())CONSTRUCTORS; constructor != (void (**)())CONSTRUCTORS_END; constructor++)
