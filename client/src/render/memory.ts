@@ -1,11 +1,17 @@
+import { faces, GLYPH_SIZE } from "@dqix/rom/glyph";
+import type { Rom } from "@dqix/rom/rom";
+import { type MessageGlyph, messageGlyph, type Origin, type Paint } from "@dqix/wire/art";
 import { texturePaletteSlots, textureSlots } from "@dqix/wire/ghost";
 import { REGIONS } from "@dqix/wire/picture";
+import { Tiles } from "@dqix/wire/tiles";
 
 /** Memory is watched for changes in pieces of 1 KB. */
 const PIECE = 10;
 
 /** One stretch of the DS's memory, with when each piece of it last changed. */
 export class Region {
+  readonly tiles = new Map<number, Uint32Array>();
+  readonly glyphs = new Map<number, MessageGlyph>();
   readonly bytes: Uint8Array;
   readonly halves: Uint16Array;
   readonly words: Uint32Array;
@@ -22,6 +28,9 @@ export class Region {
   /** Puts bytes at an offset and marks them as changed at `now`. */
   write(offset: number, data: Uint8Array, now: number) {
     this.bytes.set(data, offset);
+    const end = offset + data.length;
+    if (this.tiles.size) for (let i = offset & ~31; i < end; i += 32) this.tiles.delete(i);
+    if (this.glyphs.size) for (let i = offset & -GLYPH_SIZE; i < end; i += GLYPH_SIZE) this.glyphs.delete(i);
     this.changed.fill(now, offset >> PIECE, ((offset + data.length - 1) >> PIECE) + 1);
   }
 
@@ -84,15 +93,43 @@ export class Memory {
   };
 
   /** Bytes the game wrote at an address since the last picture. */
-  write(address: number, data: Uint8Array) {
+  write(address: number, data: Uint8Array, paint?: readonly Paint[]) {
     const found = this.regions.find((r) => address >= r.address && address < r.address + r.region.size);
-    found?.region.write(address - found.address, data, this.now);
+    if (!found) return;
+    found.region.write(address - found.address, data, this.now);
+    if (paint) for (const piece of paint) this.paint(found.region, piece, piece.address - found.address);
+  }
+
+  private paint(region: Region, piece: Paint, offset: number) {
+    if (!("writers" in piece)) {
+      region.glyphs.set(offset, piece);
+      return;
+    }
+    const { writers } = piece;
+    if (writers.length === 64 && !(offset & 31)) {
+      region.tiles.set(offset, writers);
+      return;
+    }
+    // Clipped uploads can split one tile into several ordered pieces.
+    for (let i = 0; i < writers.length; i++) {
+      const dot = offset * 2 + i;
+      const at = (dot >> 6) * 32;
+      let tile = region.tiles.get(at);
+      if (!tile) {
+        tile = new Uint32Array(64);
+        region.tiles.set(at, tile);
+      }
+      tile[dot & 63] = writers[i] ?? 0;
+    }
   }
 
   /** Takes over a whole picture's memory (in REGIONS' order), noticing by itself what is different. */
-  load(memory: readonly Uint8Array[]) {
+  load(memory: readonly Uint8Array[], origins?: readonly Origin[], rom?: Rom) {
     this.now++;
-    this.regions.forEach(({ region }, i) => {
+    const tiles = rom && new Tiles(rom);
+    this.regions.forEach(({ region, address }, i) => {
+      region.tiles.clear();
+      region.glyphs.clear();
       const data = memory[i];
       if (!data) return;
       const words =
@@ -102,6 +139,24 @@ export class Memory {
         let same = words !== undefined;
         for (let w = from >> 2; same && w < end >> 2; w++) same = words?.[w] === region.words[w];
         if (!same) region.write(from, data.subarray(from, end), this.now);
+      }
+      // Development snapshots already include the pre-encoding recipes.
+      if (!origins) return;
+      for (const { start, end, offset, archive, tile } of origins) {
+        if (start < address || start >= address + region.size) continue;
+        if (tile && tiles) {
+          const writers = new Uint32Array(64);
+          tiles.draw(tile, undefined, writers);
+          this.paint(
+            region,
+            { address: start, writers: writers.subarray(2 * offset, 2 * (offset + end - start)) },
+            start - address,
+          );
+        } else if (archive < 0 && archive >= -3 * faces.length) {
+          const id = -archive - 1;
+          const glyph = messageGlyph(start, offset, id % faces.length, Math.floor(id / faces.length));
+          this.paint(region, glyph, glyph.address - address);
+        }
       }
     });
   }
