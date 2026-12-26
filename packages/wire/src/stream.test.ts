@@ -59,9 +59,14 @@ test("validate region spans before expanding a fill", () => {
   expect(() => decode(13, 0, 1)).toThrow("Invalid display region");
 });
 
+test("oversized crowds fail before decoding actors", () => {
+  for (const header of [200, 201, 0xffffffff])
+    expect(() => decode(0, 0, header)).toThrow("Too many field actors");
+});
+
 test("Ghost uploads stay in their texture or palette area", () => {
   for (const end of [PALETTES, PALETTES + 6 * 0x4000]) {
-    const header = [0, 0, 1, 0, 0, end - 4 + 1];
+    const header = [0, 0, 2, 0, 0, end - 4 + 1];
     expect(decode(...header, 1, 0, 4, 0, 0).ghosts[0]?.textures.get(end - 4)).toEqual(new Uint8Array(4));
     expect(() => decode(...header, 2)).toThrow("Invalid Ghost texture span");
     expect(() => decode(...header, 0xffffffff)).toThrow("Invalid Ghost texture span");
@@ -72,7 +77,7 @@ test("literal pixels cannot enter through a texture, a tile, or a Ghost", () => 
   for (const region of [6, 7, 8, 9, 10, 11]) {
     expect(() => decode(region, 0, 1, 8, 1, 2, 3, 4, 0, 0, 0)).toThrow("Literal art");
   }
-  expect(() => decode(0, 0, 1, 0, 0, 1, 1, 8, 1, 2, 3, 4, 0)).toThrow("Literal art");
+  expect(() => decode(0, 0, 2, 0, 0, 1, 1, 8, 1, 2, 3, 4, 0)).toThrow("Literal art");
 });
 
 test("only local streams patch aligned commands, including repeated matrices and bit 31", () => {
@@ -120,7 +125,7 @@ test("reject malformed sparse offsets, masks, references, runs and local pose sp
     const commands = [0x110, 0, ...matrix, ...matrix, 0x2f0, 0x02000000, 4];
     for (const n of [1, 0, 0, 2, 0, commands.length]) out.number(n);
     for (const n of commands) out.number(n * 2);
-    out.number(64);
+    out.number(1);
     decoder.decode(out.bytes);
     out.clear();
     for (const n of [2, 0, 0, 4, 0, ...record]) out.number(n);

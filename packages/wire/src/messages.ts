@@ -14,7 +14,7 @@ export type ClientMessage =
 
 // Bump when an older reader cannot decode the plain stream, including
 // new references into palettes derived locally from the cartridge.
-export const DISPLAY_VERSION = "3";
+export const DISPLAY_VERSION = "4";
 
 /** How long a frame of the game takes, in milliseconds: the DS's 560,190 cycles at 33.513982 MHz. */
 export const FRAME_MS = 560190 / 33513.982;

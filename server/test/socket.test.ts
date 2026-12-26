@@ -104,7 +104,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
         });
       });
       const peers = await Promise.all(active);
-      for (const query of ["", "&poses=1", "&display=2", "&display=2&poses=1"]) {
+      for (const query of ["", "&poses=1", "&display=3", "&display=3&poses=1"]) {
         const outdated = new WebSocket(url.split("&display=")[0] + query, { headers: { origin, cookie } });
         const end = await new Promise<CloseEvent>((resolve) => {
           outdated.onclose = resolve;

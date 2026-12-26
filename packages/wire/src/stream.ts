@@ -27,6 +27,7 @@ const PIECE = 8;
 /** 3D command lists that weren't drawn for this many pictures are forgotten, on both sides. */
 const KEPT = 600;
 const MAX_DRAWING = 0x20000;
+const MAX_GHOSTS = 99;
 
 // Zero keeps the current picture. Only negotiated local streams may set
 // LOCAL (start and length in compact words) or use sparse argument changes.
@@ -301,9 +302,10 @@ export class Encoder {
 
     // Compact clients project source models. Legacy clients receive each
     // drawing in their own camera, so their deltas are never shared.
-    if (ghosts.length >= 64) throw new Error("Too many field actors");
+    if (ghosts.length > MAX_GHOSTS) throw new Error("Too many field actors");
     if (!this.compact) deltas = undefined;
-    out.number(ghosts.length | (this.compact ? 64 : 0));
+    // Keep the mode in the low bit so a larger crowd can use a second byte.
+    out.number(ghosts.length * 2 + Number(this.compact));
     ghosts.forEach((ghost, i) => {
       const previous = this.#ghosts[i];
       if (this.compact) out.number(previous?.pose ? 2 : previous ? 1 : 0);
@@ -457,11 +459,13 @@ export class Decoder {
     }
     const previous = this.#ghosts;
     const header = from.number();
-    if (header >= 128) throw Error("Too many field actors");
-    this.#ghosts = Array.from({ length: header & 63 }, (_, i) => {
+    const compact = !!(header & 1);
+    const count = header >>> 1;
+    if (count > MAX_GHOSTS) throw Error("Too many field actors");
+    this.#ghosts = Array.from({ length: count }, (_, i) => {
       const old = previous[i];
-      if (header & 64 && from.number() !== (old?.pose ? 2 : old ? 1 : 0)) throw Error("Lost pose history");
-      return this.#model(from, old, !!(header & 64));
+      if (compact && from.number() !== (old?.pose ? 2 : old ? 1 : 0)) throw Error("Lost pose history");
+      return this.#model(from, old, compact);
     });
     const extras: Extras = from.isDone ? {} : JSON.parse(from.text());
     if (extras.guestModels) this.#guests = this.readGuests(extras.guestModels, this.#guests);
@@ -471,7 +475,7 @@ export class Decoder {
     // this viewer's camera, which can move even while a Ghost stands still.
     const hero = this.#scene.hero;
     if (local && (hero?.[0] !== begin || hero[1] !== end)) throw Error("Local pose outside Hero");
-    if (header & 64 && hero && this.#ghosts.length) {
+    if (compact && hero && this.#ghosts.length) {
       const camera = this.#drawing.subarray(...hero);
       this.#projected = this.#ghosts.map((model, i) => {
         const cached = this.#projected[i];

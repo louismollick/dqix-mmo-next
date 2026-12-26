@@ -60,8 +60,8 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
     lists: new Map(),
     textures: new Map([[PALETTES, new Uint8Array(32).fill(pose)]]),
   });
-  const viewer = () => {
-    const encoder = new Encoder(art, undefined, true);
+  const viewer = (compact = true) => {
+    const encoder = new Encoder(art, undefined, compact);
     const decoder = new Decoder(new ArtReader(rom));
     return (ghosts: Ghost[], shared: ModelDeltas) =>
       decoder.decode(encoder.encode(view, [], 0, ghosts, shared)).ghosts;
@@ -83,4 +83,13 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
   expect(third.get(last)?.size).toBe(3);
   expect(a([], new Map())).toEqual([]);
   expect(a([first], new Map())).toEqual([first]);
+
+  const crowd = Array.from({ length: 99 }, (_, i) => model(i + 1));
+  for (const send of [viewer(), viewer(false)]) {
+    for (const count of [63, 64, 99, 64, 1, 0]) {
+      const visible = crowd.slice(crowd.length - count);
+      expect(send(visible, new Map())).toEqual(visible);
+    }
+    expect(() => send([...crowd, last], new Map())).toThrow("Too many field actors");
+  }
 });
