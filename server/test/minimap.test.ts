@@ -34,6 +34,8 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
       // Move the camera across positive and negative tile boundaries. Force
       // the reference to recompose the map on every frame, as before.
       const views = new Set<number>();
+      let previous: { background: number; leader: number } | undefined;
+      let movedOnSameMap = false;
       for (let tick = 0; tick < 240; tick++) {
         reference.memory[display + 0x55c] = 1;
         for (const c of [game, reference]) {
@@ -53,8 +55,21 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
             `mode ${mode}, tick ${tick}`,
           ).toBe(true);
         }
-        views.add(Bun.hash.crc32(game.memory.subarray(0x021065d8, 0x021075d8)));
+        const background = Bun.hash.crc32(game.memory.subarray(0x021065d8, 0x021075d8));
+        // The leader is first in the follow line, in sub-screen sprite slot 0x58.
+        // Ignore blink, palette and rotation changes. Only compare visible x and y.
+        const leader = game.view.getUint32(0x07000400 + 8 * 0x58, true) & 0x01ff00ff;
+        if (
+          previous?.background === background &&
+          previous.leader !== leader &&
+          (previous.leader & 255) < 192 &&
+          (leader & 255) < 192
+        )
+          movedOnSameMap = true;
+        previous = { background, leader };
+        views.add(background);
       }
+      expect(movedOnSameMap).toBe(true);
       expect(views.size).toBeGreaterThan(2);
       expect(redraws).toBeGreaterThan(1);
       expect(redraws).toBeLessThan(40);
