@@ -25,6 +25,9 @@ const SAFE = new Map([
   [0x82, "_ull_mod"],
 ]);
 const PORTS = { from: 0x04000400, to: 0x04000600, writer: "WriteGeometry" };
+// These host functions only write their own matrices, Hero state and drawing buffer.
+// Leave alignment checks in place in checked builds.
+const PRIVATE_STORES = ["runMatrixCommand", "SubmitModelConfig"];
 const CHECKED_LOAD = "CheckedLoad";
 const STORES = new Map([
   [0x36, "Store32"],
@@ -44,7 +47,7 @@ export const rewriteTargets = (isChecked: boolean) => [
   ...STORES.values(),
   "MoveBytes",
   "FillBytes",
-  ...(isChecked ? [CHECKED_LOAD] : []),
+  ...(isChecked ? [CHECKED_LOAD] : PRIVATE_STORES),
 ];
 
 class Reader {
@@ -168,6 +171,7 @@ export function rewrite(wasm: Uint8Array, isChecked = false): Uint8Array {
   const move = required("MoveBytes");
   const fill = required("FillBytes");
   if (isChecked) own.add(checkedLoad);
+  const privateStores = new Set(isChecked ? [] : PRIVATE_STORES.map((name) => functions.get(name)));
   /** Pushes an access's offset and the address bits that have to be 0, for the function that checks it. */
   const checks = (align: number, offset: number, check: number) =>
     Uint8Array.from([0x41, ...signedLeb(offset), 0x41, align > 1 ? 3 : align ? 1 : 0, 0x10, ...leb(check)]);
@@ -208,7 +212,7 @@ export function rewrite(wasm: Uint8Array, isChecked = false): Uint8Array {
               Uint8Array.from([0x41, ...signedLeb(offset), 0x10, ...leb(portWriter)]),
             );
             from = r.at;
-          } else {
+          } else if (!privateStores.has(imported + i)) {
             if (check === undefined) throw Error("Untracked store");
             pieces.push(wasm.subarray(from, at), checks(align, offset, check));
             from = r.at;

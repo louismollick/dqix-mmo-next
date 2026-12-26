@@ -58,7 +58,7 @@ extern "C" void EndHero(bool drawn)
 extern "C" const HeroSpan* DrawnHero() { return &heroSpans[gDrawn - gDrawLists]; }
 extern "C" const HeroSpan* DrawnHeroState() { return DrawnHero(); }
 
-/** How many words each command takes, by its number. */
+/** Parameter count, or -1 for an unknown command. */
 static int wordsOf(int command)
 {
     switch (command)
@@ -70,7 +70,9 @@ static int wordsOf(int command)
     case 0x1b: case 0x1c: case 0x70: return 3;
     case 0x23: case 0x71: return 2;
     case 0x34: return 32;
-    default: return 1;
+    case 0x10: case 0x12 ... 0x14: case 0x20 ... 0x22: case 0x24 ... 0x33:
+    case 0x40: case 0x50: case 0x60: case 0x72: return 1;
+    default: return -1;
     }
 }
 
@@ -162,7 +164,7 @@ static bool isBoxInView(const int* words)
     return outside == 0;
 }
 
-static void runMatrixCommand(int command, const int* words)
+extern "C" void runMatrixCommand(int command, const int* words)
 {
     // Texture transforms are consumed only by the browser.
     if (geometry.mode == 3 && command != 0x10) return;
@@ -352,15 +354,11 @@ extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
 
     geometry.projection = matrixOf(0x16, (const int*)&config->projectionMatrix);
     geometry.mode = 2;
-    load(matrixOf(0x17, (const int*)&config->viewMatrix));
-    apply(matrixOf(0x19, (const int*)&config->objectRotationPosition));
+    // Position and direction are identical until the scale command.
+    geometry.position = matrixOf(0x17, (const int*)&config->viewMatrix);
+    multiply(geometry.position, matrixOf(0x19, (const int*)&config->objectRotationPosition));
+    geometry.direction = geometry.position;
     runMatrixCommand(0x1b, (const int*)&config->objectScale);
-}
-
-/** The chip ignores other numbers; the game never sends any, so it means that words got lost. */
-static bool isCommand(int c)
-{
-    return c >= 0x10 && c <= 0x1c || c >= 0x20 && c <= 0x34 || c == 0x40 || c == 0x41 || c == 0x50 || c == 0x60 || c >= 0x70 && c <= 0x72;
 }
 
 /** The command whose words are coming in, and through the shared port up to three more after it. */
@@ -368,10 +366,11 @@ static struct { unsigned int start, waiting; int left; } input;
 
 static void begin(int command)
 {
-    if (!isCommand(command)) host_halt(6);
+    const int count = wordsOf(command);
+    if (count < 0) host_halt(6); // Unknown command: words got lost.
+    input.left = count;
     input.start = gDrawing->length;
-    input.left = wordsOf(command);
-    write(command | input.left << 8);
+    write(command | count << 8);
 }
 
 /** All words of a command are there. */
@@ -395,22 +394,21 @@ static void finish()
 
 extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned int offset)
 {
-    unsigned int port = base + offset;
-    if (port >= 0x04000440)
+    const unsigned int port = base + offset;
+    // The shared port starts with up to four commands. A dedicated port
+    // supplies the first parameter with the command itself.
+    if (!input.left && port < 0x04000440) input.waiting = value;
+    else
     {
-        if (input.left == 0) begin((port - 0x04000400) >> 2);
-        if (input.left != 0) { write(value); input.left--; }
-        if (input.left == 0) finish();
-        return;
-    }
-    // The shared port: up to four commands in a word, then the words they take.
-    if (input.left != 0)
-    {
-        write(value);
-        if (--input.left != 0) return;
+        if (!input.left) begin((port - 0x04000400) >> 2);
+        if (input.left)
+        {
+            write(value);
+            if (--input.left) return;
+        }
         finish();
+        if (port >= 0x04000440) return;
     }
-    else input.waiting = value;
     while (input.waiting != 0)
     {
         int command = input.waiting & 0xff;
@@ -446,11 +444,8 @@ int Model3D::TestVisible()
 void DrawMaterial(unsigned int diffuse, unsigned int specular, unsigned int polygon,
     unsigned int texture, unsigned int palette)
 {
-    write(0x130); write(diffuse);
-    write(0x131); write(specular);
-    write(0x129); write(polygon);
-    write(0x12a); write(texture);
-    write(0x12b); write(palette);
+    const unsigned int words[] = { 0x130, diffuse, 0x131, specular, 0x129, polygon, 0x12a, texture, 0x12b, palette };
+    copyWords(words, 10);
 }
 
 // The browser builds the texture matrix. Omitted animation components
@@ -475,9 +470,8 @@ extern "C" void SubmitTextureTransform(const MaterialRenderData* material, unsig
 /** A list of commands that is drawn as it is: the client has it from the ROM. */
 void DrawFromMemory(const void* list, unsigned int length)
 {
-    write(DRAW_FROM_MEMORY | 2 << 8);
-    write((unsigned int)list);
-    write(length);
+    const unsigned int words[] = { DRAW_FROM_MEMORY | 2 << 8, (unsigned int)list, length };
+    copyWords(words, 3);
 }
 
 // Leave the three saved slots exactly as a glyph draw would. A later
