@@ -841,7 +841,6 @@ static void RenderCommand_7(Nitro3DRenderCommandHandler* handler, int modifier)
 
     if (!(handler->flags & (1 << RCH_FLAG_8)) && flagbit6 == 0)
     {
-        Nitro3D_FlushFifoQueue();
         GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_SetMatrixMode, GXFifoCommand_PushMatrix, GXFifoCommand_LoadMatIdentity);
         GXFIFO = 0; // matrix mode 0: projection
         GXFIFO = 0; // why is this here?
@@ -974,7 +973,6 @@ static void RenderCommand_8(Nitro3DRenderCommandHandler* handler, int modifier)
 
     if (!(handler->flags & (1 << RCH_FLAG_8)) && flagbit6 == 0)
     {
-        Nitro3D_FlushFifoQueue();
         GXFIFO = COMBINE_GXFIFO_COMMANDS3(GXFifoCommand_SetMatrixMode, GXFifoCommand_PushMatrix, GXFifoCommand_LoadMatIdentity);
         GXFIFO = 0; // matrix mode 0: projection
         GXFIFO = 0; // why is this here?
@@ -1085,7 +1083,6 @@ static void RenderCommand_9(Nitro3DRenderCommandHandler* handler, int modifier)
     
     Nitro3DInvBindMatrix localCopy;
     func_020ca458(0, &localCopy, sizeof(Nitro3DInvBindMatrix));
-    Nitro3D_FlushFifoQueue();
 
     GXFIFO_MATRIX_MODE = 0; // projection
     GXFIFO_MATRIX_STORE = 1;
@@ -1455,7 +1452,6 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
                 Nitro3Di_SendFifoCommand(GXFifoCommand_MultiplyMat4x3, (uint32_t*)&worldView.entries, 12);
             }
 
-            Nitro3D_FlushFifoQueue();
             GXFIFO_MATRIX_MODE = 0; // projection
             GXFIFO_MATRIX_PUSH = 0;
             GXFIFO_MATRIX_IDENTITY = 0;

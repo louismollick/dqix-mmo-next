@@ -50,7 +50,6 @@ extern "C" ARM void DrawCharaViewer_ov015_021901c8(void* scene)
     if (camera != NULL)
         UpdateCamera_0202e0a4(camera);
     Nitro3DRenderConfig::SubmitToFifo();
-    Nitro3D_FlushFifoQueue();
     func_ov015_02190348(scene);
     ResetGeometryEngine_020c52e8();
     ResetMatrixStacks_020c5414();

@@ -1,6 +1,7 @@
 #include "NitroSDK/Graphics.h"
 #include "NitroSDK/Graphics3D/Graphics3D.h"
 #include "NitroSDK/DMA.h"
+#include "host.h"
 #include <globaldefs.h>
 
 
@@ -12,114 +13,27 @@ extern "C"
     int func_020c54fc(Matrix4x4*); // try to read clip matrix, -1 on failure
     int func_020c552c(Matrix3x3*); // try to read vector result matrix, -1 on failure
 
-    void func_020ca0a8(int dmaChannel, const void* source, unsigned int length,
-        DMACompletionCallback onCompletion, int callbackUserdata);
-    void func_020ca2ac(int dmaChannel, const void* source, unsigned int length,
-        DMACompletionCallback onCompletion, int callbackUserdata);
-
-    // inverse memcpy doing 32 bytes at a time, assumes 4 byte alignment
-    void func_020ca4b4(const void*, void*, unsigned);
-    // repeated u32 memwrite, shifts source ptr along but keeps writing
-    // to the same destination
     void func_020ca430(const void* src, volatile void* dst, unsigned int byteCount);
-
 }
 
-static void WaitForFifoProcessingDone();
-
-struct QueuedData
-{
-    uint32_t amountQueued;
-    uint32_t data[0xc0];
-};
-
-static volatile CBool s_isFifoProcessing;
-static QueuedData* s_queuedData;
-static CBool s_unknown;
-
-void Nitro3D_FlushFifoQueue()
-{
-    if (s_isFifoProcessing)
-        WaitForFifoProcessingDone();
-
-    if (s_queuedData != NULL && s_queuedData->amountQueued != 0)
-    {
-        func_020ca430(s_queuedData->data, &GXFIFO, s_queuedData->amountQueued * 4);
-        s_queuedData->amountQueued = 0;
-    }
-}
-
-static void WaitForFifoProcessingDone()
-{
-    while (s_isFifoProcessing) {}
-}
-
-static void OnGeometryFifoProcessingDone(int userdata)
-{
-    volatile int* pFlag = reinterpret_cast<volatile int*>(userdata);
-    *pFlag = 0;
-}
-
+// All writes complete synchronously. Retain the game's inline path for
+// short non-map lists, which can include matrix changes the game reads.
 void Nitro3Di_SendRawDataToFifo(const uint32_t* data, unsigned int numBytes)
 {
     if (numBytes < 256 || data_020f2270 == -1)
         Nitro3Di_SendFifoCommand(data[0], &data[1], (numBytes / 4) - 1);
     else
-    {
-        Nitro3D_FlushFifoQueue();
-        s_isFifoProcessing = 1;
-        if (s_unknown)
-            func_020ca2ac(data_020f2270, data, numBytes, &OnGeometryFifoProcessingDone,
-                reinterpret_cast<int>(&s_isFifoProcessing));
-        else
-            func_020ca0a8(data_020f2270, data, numBytes, &OnGeometryFifoProcessingDone,
-                reinterpret_cast<int>(&s_isFifoProcessing));
-    }
+        DrawFromMemory(data, numBytes);
 }
 
 void Nitro3Di_SendFifoCommand(int command, const uint32_t* params, unsigned int numParams)
 {
-    if (s_queuedData != NULL)
-    {
-        if (s_isFifoProcessing)
-        {
-            uint32_t priorSize = s_queuedData->amountQueued;
-            if (priorSize + 1 + numParams <= 0xc0)
-            {
-                s_queuedData->amountQueued = priorSize + 1;
-                s_queuedData->data[priorSize] = command;
-                if (numParams != 0)
-                {
-                    func_020ca4b4(params,
-                        &s_queuedData->data[s_queuedData->amountQueued],
-                        numParams * 4);
-                    s_queuedData->amountQueued += numParams;
-                }
-                return;
-            }
-        }
-
-        if (s_queuedData->amountQueued != 0)
-            Nitro3D_FlushFifoQueue();
-        else
-        {
-            if (s_isFifoProcessing)
-                WaitForFifoProcessingDone();
-        }
-    }
-    else
-    {
-        if (s_isFifoProcessing)
-            WaitForFifoProcessingDone();
-    }
-
     GXFIFO = command;
     func_020ca430(params, &GXFIFO, numParams * 4);
 }
 
 void Nitro3D_GetCurrentPosDirMatrices(Matrix4x3* position, Matrix3x3* direction)
 {
-    Nitro3D_FlushFifoQueue();
     GXFIFO_MATRIX_MODE = 0; // projection
     GXFIFO_MATRIX_PUSH = 0;
     GXFIFO_MATRIX_IDENTITY = 0;

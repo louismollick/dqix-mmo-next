@@ -36,7 +36,6 @@ extern "C" ARM void DrawHeroCreationScene_ov021_0218bb30(Struct_ov021_0218bb30* 
     if (camera != NULL)
         UpdateCamera_0202e0a4(camera);
     Nitro3DRenderConfig::SubmitToFifo();
-    Nitro3D_FlushFifoQueue();
     func_ov009_02184c30(scene->pCreationMenu_40_);
     DrawCompanionCreationMenu2D_ov009_02184bbc(scene->pCreationMenu_40_);
     CleanInvalidateOAMBuffers_0203bd88(func_0203bd08());

@@ -43,7 +43,6 @@ extern "C" ARM void DrawWithFixedView_ov017_02195ecc(Struct_ov017_02195ecc* reso
     g_nitro3DRenderConfig.flags &= ~((1 << RENDER_CONFIG_FLAG_4) | (1 << RENDER_CONFIG_FLAG_6));
     SetRenderConfigView_ov017_02196048((int*)&fixedEye, (int*)&fixedUp, (int*)&fixedTarget);
     Nitro3DRenderConfig::SubmitToFifo();
-    Nitro3D_FlushFifoQueue();
 
     if (drawFlags & 1) {
         Struct_02057a6c* effectManager = GetEffectManager_02057924();
@@ -59,5 +58,4 @@ extern "C" ARM void DrawWithFixedView_ov017_02195ecc(Struct_ov017_02195ecc* reso
     func_020ca4b4(&savedProjection, &g_nitro3DRenderConfig.projectionMatrix, sizeof(Matrix4x4));
     g_nitro3DRenderConfig.flags &= ~((1 << RENDER_CONFIG_FLAG_4) | (1 << RENDER_CONFIG_FLAG_6));
     Nitro3DRenderConfig::SubmitToFifo();
-    Nitro3D_FlushFifoQueue();
 }

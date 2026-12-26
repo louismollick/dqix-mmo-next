@@ -48,7 +48,6 @@ extern "C" ARM void DrawGameFrame_ov017_02195a20(unsigned char* gameResources) {
     }
     UpdateGameStateCamera_ov017_021959ec(gameResources);
     Nitro3DRenderConfig::SubmitToFifo();
-    Nitro3D_FlushFifoQueue();
     LightingManager::GetInstance()->SubmitToRenderConfig();
 
     int isWirelessJoinActive = func_02046708(globalFlags, 0x800000);

@@ -79,3 +79,30 @@ test.skipIf(!debug)("the game reads geometry and seed bits without DS status or 
   expect(chip.GeometrySeedBits() >>> 0).toBe(0x86008000);
   read();
 });
+
+test.skipIf(!debug)("non-map geometry preserves immediate matrix reads and the DMA threshold", () => {
+  if (!program) throw Error("Missing debug program");
+  const c = new Console(program, { bootTime });
+  const chip = c.game as typeof c.game & {
+    StartGeometry(): void;
+    _Z26Nitro3Di_SendRawDataToFifoPKjj(at: number, bytes: number): void;
+    func_020c54fc(out: number): number;
+    gDrawing: WebAssembly.Global<"i32">;
+  };
+  chip.StartGeometry();
+  const address = 0x02300000;
+  const list = new Uint32Array(c.memory.buffer, address, 64);
+  list.fill(0);
+  list.set([0x1c, 1, 2, 3]);
+  const drawing = c.view.getUint32(chip.gDrawing.value, true);
+  const length = () => c.view.getUint32(drawing, true);
+  const begin = length();
+  chip._Z26Nitro3Di_SendRawDataToFifoPKjj(address, 16);
+  const clip = address + 256;
+  expect(chip.func_020c54fc(clip)).toBe(0);
+  expect([...new Int32Array(c.memory.buffer, clip + 48, 4)]).toEqual([1, 2, 3, 4096]);
+  list.fill(0);
+  chip._Z26Nitro3Di_SendRawDataToFifoPKjj(address, 256);
+  const words = new Uint32Array(c.memory.buffer, drawing + 4 + 4 * begin, length() - begin);
+  expect([...words]).toEqual([0x31c, 1, 2, 3, 0x2f0, address, 256]);
+});

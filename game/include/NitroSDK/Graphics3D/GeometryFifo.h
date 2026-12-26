@@ -128,8 +128,6 @@ enum GXFifoCommand
 #define COMBINE_GXFIFO_COMMANDS3(a, b, c) ((int)(a) | ((int)(b) << 8) | ((int)(c) << 16))
 #define COMBINE_GXFIFO_COMMANDS4(a, b, c, d) ((int)(a) | ((int)(b) << 8) | ((int)(c) << 16) | ((int)(d) << 24))
 
-void Nitro3D_FlushFifoQueue();
-
 void Nitro3Di_SendRawDataToFifo(const uint32_t* data, unsigned int numBytes);
 // In practice you just send the command followed by the params, so this is
 // often used to submit multiple commands by just passing

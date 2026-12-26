@@ -29,7 +29,6 @@ extern "C" ARM void SendBillboardMatrix_020e2d54(int isFreeBillboard, Nitro3DRen
     Vector3fix scaling;
     Vector3fix boneOffset;
     if (!(handler->flags & 0x100)) {
-        Nitro3D_FlushFifoQueue();
         REG_GXFIFO = 0x151110;
         REG_GXFIFO = 0;
         while (func_020c54fc(&clipMatrix)) {}
