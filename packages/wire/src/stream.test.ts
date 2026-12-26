@@ -206,3 +206,34 @@ test("animated sprite pieces retain palette units, tint and both dimensions besi
   expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
   expect(() => decodeDrawing(raw, 3, 7)).toThrow("splits a command");
 });
+
+test("only opaque scene fades repeat the quad, even across a sparse opacity change", () => {
+  const rom = new Rom(() => new Uint8Array(512));
+  const encoder = new Encoder(new ArtIndex(rom), undefined, "local");
+  const decoder = new Decoder(new ArtReader(rom));
+  const view: Picture = {
+    drawing: Uint32Array.of(0x3f6, 0, 0x3210, 30, 0x15),
+    lists: new Map(),
+    memory: REGIONS.map(([, size]) => new Uint8Array(size)),
+    scene: { place: 1, map: "", overlays: [], hero: [4, 5] },
+    movie: null,
+  };
+  const show = (layer: number, alpha: number) => {
+    view.drawing[1] = layer;
+    view.drawing[3] = alpha;
+    encoder.invalidateDrawing();
+    const update = decoder.decode(encoder.background(view));
+    expect(update.scene.hero).toEqual([update.drawing.length - 1, update.drawing.length]);
+    expect(update.drawing.at(-1)).toBe(0x15);
+    return update.drawing;
+  };
+  expect(show(0, 30)).toHaveLength(29);
+  const opaque = show(0, 31);
+  expect(opaque).toHaveLength(55);
+  expect(opaque[3]).toBe(0x3a1f80c0);
+  expect(opaque[29]).toBe(0x3a0080c0);
+  expect(opaque.slice(4, 28)).toEqual(opaque.slice(30, 54));
+  expect(show(1, 31)).toHaveLength(29);
+  expect(show(2, 31).slice(5, 9)).toEqual(Uint32Array.of(0x31c, 0, 0, -0x80000));
+  expect(() => show(3, 31)).toThrow("Invalid fade");
+});

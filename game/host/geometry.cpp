@@ -505,14 +505,18 @@ extern "C" void StartGeometry()
     resetStacks(true, 0, 0);
 }
 
-// Only the push leaves a readable matrix behind. The browser translates
-// and scales the piece inside that push, using the visible sprite's banks.
-void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
+// A translated or scaled quad inside a single push only changes one saved
+// matrix. A second pass of the same quad overwrites it with the same value.
+static void saveQuadMatrix()
 {
     const int one = 1;
     runMatrixCommand(0x11, nullptr);
     runMatrixCommand(0x12, &one);
+}
 
+void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
+{
+    saveQuadMatrix();
     write(0xf5 | 7 << 8);
     write(image->vramOffset);
     write(paletteVRAMOffset_);
@@ -521,4 +525,30 @@ void SPRSprite::DrawTexturePiece(TexturePiece* image, bool transparent0)
     write(polygonID_);
     write(alpha_);
     write(tint_);
+}
+
+enum Fade { SceneFade, ChurchFade, MenuFade };
+
+static void drawFade(Fade fade, unsigned int colour, int alpha)
+{
+    saveQuadMatrix();
+    write(0xf6 | 3 << 8);
+    write(fade);
+    write(colour);
+    write(alpha);
+}
+
+extern "C" void func_0207051c(void*, unsigned short colour, int alpha)
+{
+    drawFade(SceneFade, colour, alpha);
+}
+
+extern "C" void func_ov003_0215c270(void*, unsigned int colour, unsigned int alpha)
+{
+    drawFade(ChurchFade, colour, alpha);
+}
+
+extern "C" void DrawFadeQuad_ov023_021dacd4(void*, int colour, int alpha)
+{
+    drawFade(MenuFade, colour, alpha);
 }

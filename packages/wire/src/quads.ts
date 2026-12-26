@@ -2,28 +2,30 @@ import type { Scene } from "./picture.ts";
 
 type QuadKind = {
   args: number;
-  size: number;
+  size: (raw: Uint32Array, at: number) => number;
   draw: (raw: Uint32Array, at: number) => number[];
 };
 
 export const DRAW_GLYPH = 0xf3;
 export const DRAW_SPRITE = 0xf5;
+export const DRAW_FADE = 0xf6;
 export const QUADS: Record<number, QuadKind> = {
-  [DRAW_GLYPH]: { args: 8, size: 64, draw: glyph },
-  [DRAW_SPRITE]: { args: 7, size: 42, draw: sprite },
+  [DRAW_GLYPH]: { args: 8, size: () => 64, draw: glyph },
+  [DRAW_SPRITE]: { args: 7, size: () => 42, draw: sprite },
+  [DRAW_FADE]: { args: 3, size: fadeSize, draw: fade },
 };
 
-export type Quad = { at: number; kind: QuadKind };
+export type Quad = { at: number; kind: QuadKind; size: number };
 
 /** The Hero's offsets count compact words. Quads belong outside that span. */
 export function quadScene(scene: Scene, quads: readonly Quad[]): Scene {
   if (!scene.hero || !quads.length) return scene;
   const [begin, end] = scene.hero;
   let shift = 0;
-  for (const { at, kind } of quads) {
+  for (const { at, kind, size } of quads) {
     if (at >= end) break;
     if (at + 1 + kind.args > begin) throw Error("Quad inside Hero");
-    shift += kind.size - (1 + kind.args);
+    shift += size - (1 + kind.args);
   }
   return shift ? { ...scene, hero: [begin + shift, end + shift] } : scene;
 }
@@ -31,17 +33,17 @@ export function quadScene(scene: Scene, quads: readonly Quad[]): Scene {
 export function expandQuads(raw: Uint32Array, quads: readonly Quad[]) {
   if (!quads.length) return raw;
   let length = raw.length;
-  for (const { kind } of quads) length += kind.size - (1 + kind.args);
+  for (const { kind, size } of quads) length += size - (1 + kind.args);
   if (length > 0x20000) throw Error("Oversized drawing");
   const out = new Uint32Array(length);
   let from = 0,
     to = 0;
-  for (const { at, kind } of quads) {
+  for (const { at, kind, size } of quads) {
     out.set(raw.subarray(from, at), to);
     to += at - from;
     from = at + 1 + kind.args;
     out.set(kind.draw(raw, at), to);
-    to += kind.size;
+    to += size;
   }
   out.set(raw.subarray(from), to);
   return out;
@@ -110,4 +112,41 @@ function sprite(raw: Uint32Array, at: number) {
     0x122, v, 0x223, 0, 0,
     0x41, 0x112, 1,
   ];
+}
+
+// Scene fades draw a second pass at full opacity. Menu fades sit behind
+// the interface. Church fades need only the ordinary full-screen quad.
+const SCENE = 0,
+  CHURCH = 1,
+  MENU = 2;
+
+function fadeSize(raw: Uint32Array, at: number) {
+  switch (raw[at + 1]) {
+    case SCENE:
+      return raw[at + 3] === 31 ? 54 : 28;
+    case CHURCH:
+      return 28;
+    case MENU:
+      return 32;
+    default:
+      throw Error("Invalid fade");
+  }
+}
+
+function fade(raw: Uint32Array, at: number) {
+  const layer = raw[at + 1],
+    colour = raw[at + 2] ?? 0,
+    alpha = raw[at + 3] ?? 0;
+  const polygon = layer === SCENE ? 0x3a0080c0 : 0xc0;
+  // biome-ignore format: one transform or vertex per line
+  const quad = [
+    0x11, ...(layer === MENU ? [0x31c, 0, 0, -0x80000] : []),
+    0x31b, 256 << 12, 192 << 12, 0, 0x140, 1, 0x120, colour,
+    0x223, 0x10001000, 0, 0x223, 0x1000f000, 0,
+    0x223, 0xf000f000, 0, 0x223, 0xf0001000, 0,
+    0x41, 0x112, 1,
+  ];
+  const words = [0x12a, 0x900000, 0x129, polygon | (alpha << 16), ...quad];
+  if (layer === SCENE && alpha === 31) words.push(0x129, polygon, ...quad);
+  return words;
 }

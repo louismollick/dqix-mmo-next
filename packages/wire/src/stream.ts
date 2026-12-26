@@ -117,7 +117,7 @@ function* drawn(
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
     if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
       throw Error("Local pose splits a command");
-    if (kind && Array.isArray(quads)) quads.push({ at: i - 1, kind });
+    if (kind && Array.isArray(quads)) quads.push({ at: i - 1, kind, size: kind.size(drawing, i - 1) });
     if (op === DRAW_FROM_MEMORY) yield [drawing[i] ?? 0, drawing[i + 1] ?? 0];
     i += count;
   }
