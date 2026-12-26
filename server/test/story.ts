@@ -118,10 +118,21 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
 
 if (import.meta.main) {
   const { DQIX_STORY_SAVES: dir, DQIX_MOVIE_INPUT: movie, DQIX_ROM: rom } = process.env;
-  const [mode, baseline, ...extra] = process.argv.slice(2);
-  if (!dir || !rom || !movie || !baseline || extra.length || (mode !== "record" && mode !== "check"))
+  const [mode, baseline, part = "0/1", ...extra] = process.argv.slice(2);
+  // Processes share a check by position. 0/8 to 7/8 cover everything, 0/40 alone is a sample.
+  const [index = Number.NaN, count = Number.NaN] = part.split("/").map(Number);
+  const whole = part === "0/1";
+  if (
+    !dir ||
+    !rom ||
+    !movie ||
+    !baseline ||
+    extra.length ||
+    !(index >= 0 && index < count) ||
+    (mode !== "check" && !(mode === "record" && whole))
+  )
     throw Error(
-      "Usage: set DQIX_STORY_SAVES, DQIX_ROM, DQIX_MOVIE_INPUT and run bun server/test/story.ts record|check BASELINE",
+      "Usage: set DQIX_STORY_SAVES, DQIX_ROM, DQIX_MOVIE_INPUT and run bun server/test/story.ts record BASELINE | check BASELINE [PART/PARTS]",
     );
   const files = readdirSync(dir)
     .filter((name) => /^\d{7}\.sav$/.test(name))
@@ -146,10 +157,13 @@ if (import.meta.main) {
     if (inputs.length === end) break;
   }
   let misses = 0,
-    ticks = 0;
-  for (const [index, name] of files.entries()) {
+    ticks = 0,
+    scenarios = 0;
+  for (const [position, name] of files.entries()) {
+    if (position % count !== index) continue;
+    scenarios++;
     const at = Number.parseInt(name, 10);
-    const path = join(baseline, names[index] ?? "");
+    const path = join(baseline, names[position] ?? "");
     const expected = mode === "check" ? readFileSync(path, "utf8").trimEnd().split("\n") : undefined;
     const controls = inputs.slice(at, at + windowSize);
     if (controls.length !== Math.min(windowSize, 1313897 - at)) throw Error(`Missing controls after ${at}`);
@@ -162,5 +176,5 @@ if (import.meta.main) {
       throw new Error(`Original frame ${at}`, { cause: error });
     }
   }
-  console.log({ mode, scenarios: files.length, ticks, misses });
+  console.log({ mode, scenarios, ticks, misses });
 }
