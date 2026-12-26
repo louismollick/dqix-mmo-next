@@ -11,13 +11,24 @@ export const MODEL_CONFIG = 0x10f4;
 export const MODEL_LIGHTS = 0xcf4;
 export const DRAW_SPRITE = 0xf5;
 export const DRAW_FADE = 0xf6;
+export const TEXTURE_TRANSFORM = 0xf8;
 
 // SubmitModelConfig uses several ordinary headers so that a sparse update
 // can change the camera without resending the lights or object transform.
 const config: Kind = { args: 61, size: () => 77, draw: model };
+const texture: Kind = {
+  args: 9,
+  size: (raw, at) => {
+    const type = (raw[at + 1] ?? 0) >>> 4;
+    if (type > 3) throw Error("Invalid texture transform");
+    return type === 1 ? 17 : 21;
+  },
+  draw: textureMatrix,
+};
 export const COMMANDS: Record<number, Kind> = {
   [DRAW_GLYPH]: { args: 8, size: () => 64, draw: (r, i, out, to) => out.set(glyph(r, i), to) },
   [MODEL_CONFIG & 255]: config,
+  [TEXTURE_TRANSFORM]: texture,
   [DRAW_SPRITE]: { args: 7, size: () => 42, draw: (r, i, out, to) => out.set(sprite(r, i), to) },
   [DRAW_FADE]: { args: 3, size: fadeSize, draw: (r, i, out, to) => out.set(fade(r, i), to) },
 };
@@ -50,6 +61,86 @@ function model(raw: Uint32Array, i: number, out: Uint32Array, to: number) {
   out.set(raw.subarray(i + 43, i + 62), to);
 }
 
+// Fixed-point products round down before wrapping to a signed register.
+// Large scale factors can exceed the exact integer range of a JS number.
+function product(a: number, b: number, bits = 12, c = 0, d = 0) {
+  const x = a * b,
+    y = c * d;
+  if (Math.abs(x) + Math.abs(y) <= Number.MAX_SAFE_INTEGER) return Math.floor((x + y) / (1 << bits)) | 0;
+  const sum = BigInt(a) * BigInt(b) + BigInt(c) * BigInt(d);
+  return Number(BigInt.asIntN(32, sum >> BigInt(bits)));
+}
+
+/** A material maps texture coordinates by a 2D affine transform. The
+ * convention selects the pivot, rotation direction and offset units. */
+function textureMatrix(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
+  const flags = raw[at + 1] ?? 0;
+  const type = flags >>> 4;
+  const size = raw[at + 2] ?? 0;
+  const w = size & 65535,
+    h = size >>> 16;
+  const u = (raw[at + 3] ?? 0) | 0,
+    v = (raw[at + 4] ?? 0) | 0;
+  const sx = (raw[at + 5] ?? 0) | 0,
+    sy = (raw[at + 6] ?? 0) | 0;
+  const rotation = raw[at + 7] ?? 0;
+  const sin = (rotation << 16) >> 16,
+    cos = rotation >> 16;
+  const x = (raw[at + 8] ?? 0) | 0,
+    y = (raw[at + 9] ?? 0) | 0;
+
+  out[to] = 0x110;
+  out[to + 1] = 3;
+  const load = flags & 8;
+  if (type === 1) {
+    // Origin-relative, with both offsets negated. This form uses a 4x3 matrix.
+    out[to + 2] = load ? 0xc17 : 0xc19;
+    out[to + 3] = product(sx, u);
+    out[to + 7] = product(sy, v);
+    out[to + 12] = product(Math.imul(-w, product(sx, x, 8)), u);
+    out[to + 13] = product(Math.imul(-h, product(sy, y, 8)), v);
+    out[to + 15] = 0x110;
+    out[to + 16] = 2;
+    return;
+  }
+
+  const a = product(sx, cos),
+    b = product(sy, sin);
+  const c = product(sx, sin),
+    d = product(sy, cos);
+  let tx: number, ty: number;
+  if (type === 0) {
+    // Rotate around the centre, scale from the lower left.
+    tx = Math.imul(w, 8 * (sx - c - a) - product(sx, x, 8));
+    ty = Math.imul(h, 8 * (8192 + b - d - sy) + product(sy, y, 8));
+  } else if (type === 2) {
+    // Translate relative to the centre before rotating and scaling.
+    const dx = Math.imul(w, -2048 - x),
+      dy = Math.imul(h, y - 2048);
+    tx = (product(a, dx, 8, -c, dy) + w * 32768) | 0;
+    ty = (product(b, dx, 8, d, dy) + h * 32768) | 0;
+  } else {
+    // Lower-left pivot. Round the rotated offset before applying scale.
+    const dx = Math.floor((x * cos + y * sin) / 4096);
+    const dy = flags & 2 ? -y | 0 : Math.floor((x * sin - y * cos) / 4096);
+    tx = Math.imul(w * 16, c - product(sx, dx));
+    ty = Math.imul(h * 16, 4096 - d - product(sy, dy));
+  }
+
+  // Aspect correction uses a rounded ratio and a 32-bit product.
+  const sign = type === 0 ? -1 : 1;
+  out[to + 2] = load ? 0x1016 : 0x1018;
+  out[to + 3] = product(a, u);
+  out[to + 4] = product(Math.imul(sign * b, Math.round((h * 4096) / w)) >> 12, u);
+  out[to + 7] = product(Math.imul(-sign * c, Math.round((w * 4096) / h)) >> 12, v);
+  out[to + 8] = product(d, v);
+  out[to + 15] = product(tx, u);
+  out[to + 16] = product(ty, v);
+  out[to + 18] = 4096;
+  out[to + 19] = 0x110;
+  out[to + 20] = 2;
+}
+
 export type Command = { at: number; kind: Kind; size: number };
 
 /** Positions refer to the displayed buffer only after all commands expand. */
@@ -63,7 +154,8 @@ export function expandedScene(scene: Scene, commands: readonly Command[]): Scene
     const after = at + 1 + kind.args;
     const shift = size - (1 + kind.args);
     if (after <= begin) start += shift;
-    else if (at < begin || after > end || kind !== config) throw Error("Invalid command inside Hero");
+    else if (at < begin || after > end || (kind !== config && kind !== texture))
+      throw Error("Invalid command inside Hero");
     stop += shift;
   }
   return stop === end ? scene : { ...scene, hero: [start, stop] };

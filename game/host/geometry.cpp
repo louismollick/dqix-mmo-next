@@ -453,6 +453,25 @@ void DrawMaterial(unsigned int diffuse, unsigned int specular, unsigned int poly
     write(0x12b); write(palette);
 }
 
+// The browser builds the texture matrix. Omitted animation components
+// can contain stale data from a previous material, so send only active values.
+extern "C" void SubmitTextureTransform(const MaterialRenderData* material, unsigned type)
+{
+    const unsigned flags = material->flags & 15;
+    write(0x9f8);
+    write(type << 4 | flags);
+    write(material->materialWidth | (unsigned)material->materialHeight << 16);
+    write(material->materialScaleX);
+    write(material->materialScaleY);
+    write(flags & 1 ? 4096 : material->extensionScaleX);
+    write(flags & 1 ? 4096 : material->extensionScaleY);
+    write(type == 1 || (flags & 2) ? 4096 << 16 :
+        (unsigned short)material->rotationSine | (unsigned)material->rotationCosine << 16);
+    write(flags & 4 ? 0 : material->translateX);
+    write(flags & 4 ? 0 : material->translateY);
+    geometry.mode = 2;
+}
+
 /** A list of commands that is drawn as it is: the client has it from the ROM. */
 void DrawFromMemory(const void* list, unsigned int length)
 {

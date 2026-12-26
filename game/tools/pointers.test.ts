@@ -46,6 +46,9 @@ test("direct drawing calls retire only their unused dispatch slots", () => {
     ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce0, 0x020b99b0],
     ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce4, 0x020b9a6c],
     ["g_nitro3DSubmitBoneMatrixProcs", 0x020f1ce8, 0x020ba264],
+    ["matrixCompositionProcs$756", 0x020f1e88, 0x020b9c80],
+    ["matrixCompositionProcs$1072", 0x020f1eb4, 0x020ba9e8],
+    ["matrixCompositionProcs$1261", 0x020f1ee4, 0x020bb278],
   ] as const) {
     const build = { compiled: new Map(), symbols: new Map(), usedData: new Set<string>() };
     const slot = { module: "main", from, to, isCall: false };
