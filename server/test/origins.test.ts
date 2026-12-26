@@ -432,7 +432,7 @@ test("animation clips cannot supply pixels and virtual palettes cannot supply mo
   const reader = new ArtReader(rom);
   expect(() => reader.read(new Reader(Uint8Array.of(9, 0, 0, 0, 0)), 4)).toThrow();
   const clip = { file: 0, member: 0, part: 0, offset: 0, length: 4, changes: [] };
-  expect(reader.model(clip)).toEqual(rom.file(0).subarray(0, 4));
+  expect(reader.model(clip)).toEqual(new TextEncoder().encode("BCA0"));
   const bytes = new Uint8Array(0xe8000);
   const header = new DataView(bytes.buffer);
   header.setUint32(0x44, 8, true);
