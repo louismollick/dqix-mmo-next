@@ -18,7 +18,7 @@ import {
   SPRITE_TEXT,
 } from "@dqix/rom/palettes";
 import { type Module, readProgram } from "@dqix/rom/program";
-import { latin1, Rom } from "@dqix/rom/rom";
+import { Rom } from "@dqix/rom/rom";
 import { Loader } from "@dqix/sound/load";
 import { ArtIndex } from "@dqix/wire/art";
 import { Writer } from "@dqix/wire/bytes";
@@ -34,7 +34,7 @@ import { Sound } from "./sound.ts";
 import { readVitals } from "./vitals.ts";
 
 /** The build's list of where the original data points at functions: [address, index in ds_functions]. */
-type Build = { fixups: Record<string, [number, number][]>; functions: string[] };
+type Build = { fixups: Record<string, [number, number][]> };
 
 /** What all games share: the compiled code and the ROM. */
 export type Program = {
@@ -391,12 +391,6 @@ export class Console {
           if (id >= 0) this.sound.command(id, new Int32Array(this.memory.buffer, values, 8));
           return this.sound.playing;
         },
-        host_log: (text: number, a: number, b: number) =>
-          console.log(
-            latin1(this.memory.subarray(text, this.memory.indexOf(0, text))),
-            a.toString(16),
-            b.toString(16),
-          ),
         host_halt: (reason: number) => {
           throw new Halted(reason);
         },
