@@ -1,5 +1,5 @@
 #!/bin/bash
-# [--local|--large] [--disk] solo|crowd|split|party|field PLAYERS DURATION [--ticks] [--mixed] [--plain] [--validate]
+# [--local|--large] [--disk] solo|crowd|split|party|field PLAYERS DURATION [--ticks] [--mixed] [--validate]
 # split needs t0.sav and 0.sav on different encounter-free maps.
 # --ticks interprets the duration as exact ticks per player (7200 includes two
 # periodic checkpoints). --local is an uncapped smoke test, not a capacity run.
@@ -74,21 +74,13 @@ patch_copy game 'this.checkpoint();' '{ const at = performance.now(); this.check
 patch_copy visit 'this.host.frame % 3600 === 0) this.save();' 'this.host.frame % 3600 === 0) { const at = performance.now(); this.save(); probe.timings.add("checkpoint", at); }'
 patch_copy game 'let save: Uint8Array | undefined;' 'const at = performance.now(); let save: Uint8Array | undefined;'
 patch_copy game 'if (save) return this.#store(save, true);' 'try { if (save) { probe.quickSave(this.hero); return this.#store(save, true); } } finally { probe.timings.add("quickSave", at); }'
-# Count actual pose attempts and fallbacks, including local and remote models.
-patch_copy motion 'export function motion(' 'function measuredMotion('
-cat >> "$stage/server/src/motion.ts" <<'EOF'
-export function motion(...args: Parameters<typeof measuredMotion>) {
-  probe.motions++;
-  const result = measuredMotion(...args);
-  if (!result) probe.fallbacks++;
-  return result;
-}
-EOF
-for name in main game visit motion; do
+for name in main game visit; do
   echo 'import { probe } from "../../e2e/load-probe.ts";' >> "$stage/server/src/$name.ts"
 done
 cp game/build/game.{json,wasm} "$stage/game/build"
 cp e2e/{load,load-probe,load-validation}.ts "$stage/e2e/"
+mkdir -p "$stage/client/src/render"
+cp client/src/render/{geometry,mesh}.ts "$stage/client/src/render/"
 for package in rom sound wire; do
   mkdir -p "$stage/packages/$package"
   cp -R "packages/$package/src" "packages/$package/package.json" "$stage/packages/$package"

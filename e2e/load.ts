@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ClientMessage, DISPLAY_VERSION, FRAME_MS } from "../packages/wire/src/messages.ts";
+import { type ClientMessage, FRAME_MS } from "../packages/wire/src/messages.ts";
 import { Accounts, openDatabase } from "../server/src/accounts.ts";
 import { BUTTONS, loadProgram } from "../server/src/console.ts";
 import { Game } from "../server/src/game.ts";
@@ -20,7 +20,6 @@ const players = Number(count),
   size = Number(duration),
   fixed = flags.includes("--ticks"),
   validation = flags.includes("--validate"),
-  plain = flags.includes("--plain"),
   mixed = flags.includes("--mixed");
 if (
   !["solo", "crowd", "split", "party", "field"].includes(mode ?? "") ||
@@ -31,11 +30,11 @@ if (
   (mode === "party" && players % 4) ||
   !Number.isSafeInteger(size) ||
   size < 1 ||
-  flags.some((f) => f !== "--ticks" && f !== "--mixed" && f !== "--plain" && f !== "--validate") ||
+  flags.some((f) => f !== "--ticks" && f !== "--mixed" && f !== "--validate") ||
   new Set(flags).size !== flags.length
 )
   throw Error(
-    "scripts/bench-load.sh [--local|--large] [--disk] solo|crowd|split|party|field 1-100 duration [--ticks] [--mixed] [--plain] [--validate] (even for split, multiples of 4 for party)",
+    "scripts/bench-load.sh [--local|--large] [--disk] solo|crowd|split|party|field 1-100 duration [--ticks] [--mixed] [--validate] (even for split, multiples of 4 for party)",
   );
 const groupSize = mode === "split" ? players / 2 : players;
 const town = mode === "crowd" || mode === "split";
@@ -189,7 +188,7 @@ try {
   Bun.gc(true);
   server = start(program, accounts, { port: 0, site: dir, seats: Math.max(4, players) });
   if (validation) {
-    await validate({ url: server.url, program, users, groupSize, mixed, plain, size, frames, expected });
+    await validate({ url: server.url, program, users, groupSize, mixed, size, frames, expected });
   } else await measure(server.url);
 } finally {
   for (const socket of sockets) socket.destroy();
@@ -218,7 +217,7 @@ async function measure({ host, origin, port }: URL) {
     socket.setNoDelay(true);
     socket.write(
       [
-        `GET /game?display=${DISPLAY_VERSION}&poses=${plain ? "0" : "1&local=1"}&hero=${hero} HTTP/1.1`,
+        `GET /game?hero=${hero} HTTP/1.1`,
         `Host: ${host}`,
         `Origin: ${origin}`,
         `Cookie: session=${token}`,
@@ -376,7 +375,6 @@ async function measure({ host, origin, port }: URL) {
       size,
       town || mode === "solo",
     );
-  if (plain && probe.animated) throw Error("Unexpected compact models in plain mode");
   if (mode === "solo" && probe.ghosts) throw Error("Unexpected remote actors in solo");
   if (fixed && town) {
     const expected = groupSize - 1;
@@ -398,7 +396,6 @@ async function measure({ host, origin, port }: URL) {
   for (const phase of ["drawing", "visibility", "encode", "send"] as const) {
     if (probe.timings.samples.get(phase)?.calls !== probe.pictures) throw Error(`Incomplete ${phase} timing`);
   }
-  if (!plain && town && groupSize > 1 && !probe.motions) throw Error("No motion attempts in compact crowd");
   const ratesAtFullSpeed = played.map((n, i) => ((delivered[i] ?? 0) * 1000) / (FRAME_MS * n * 1024));
   console.log(
     JSON.stringify({
@@ -408,9 +405,6 @@ async function measure({ host, origin, port }: URL) {
       memoryLimitMiB: Number(process.env.DQIX_LOAD_MIB) || null,
       players,
       mixed,
-      plain,
-      motionCalls: probe.motions,
-      motionFallbacks: probe.fallbacks,
       quickSaves: probe.quickSaves,
       commitGapMs,
       elapsedMsPerActiveTick,
@@ -428,8 +422,6 @@ async function measure({ host, origin, port }: URL) {
       minGhosts: probe.minGhosts,
       maxGhosts: probe.maxGhosts,
       ghostsPerPicture: round(probe.ghosts / probe.pictures),
-      animated: probe.animated,
-      ordinary: probe.ghosts - probe.animated,
       minHz: round(Math.min(...played) / elapsed),
       windowsHz: commits.rates.length ? quantiles(commits.rates) : null,
       slowestWindow: commits.rates.length ? Math.min(...commits.rates) : null,

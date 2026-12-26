@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { treasureTables } from "@dqix/rom/treasure";
-import { DISPLAY_VERSION, FRAME_MS } from "@dqix/wire/messages";
+import { FRAME_MS } from "@dqix/wire/messages";
 import { Encoder, type ModelDeltas } from "@dqix/wire/stream";
 import type { ServerWebSocket } from "bun";
 import { Accounts, externalDatabase, openDatabase, SESSION_SECONDS } from "./accounts.ts";
@@ -17,7 +17,6 @@ import { identityProvider, type SignIn, sessionCookie } from "./signin.ts";
 import type { Visit } from "./visit.ts";
 
 type Connection = {
-  compatible: boolean;
   language: Language;
   token: string;
   hero: string;
@@ -168,26 +167,20 @@ export function start(
       const row = accounts.hero(account, hero);
       if (!row) return error(404, "Hero not found");
       if (path === "/game" && request.method === "GET") {
-        const compatible = url.searchParams.get("display") === DISPLAY_VERSION;
-        if (compatible && !online.admits(hero)) return error(503, "Server full");
+        if (!online.admits(hero)) return error(503, "Server full");
         if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
           return error(400, "Expected WebSocket");
         const language = Number(url.searchParams.get("language") ?? 1);
         if (language !== 1 && language !== 2 && language !== 3 && language !== 4 && language !== 5)
           return error(400, "Unknown language");
         const data: Connection = {
-          compatible,
           language,
           token,
           hero,
           controls: new Controls(),
-          encoder: new Encoder(
-            art,
-            () => {
-              missingArt++;
-            },
-            "local",
-          ),
+          encoder: new Encoder(art, () => {
+            missingArt++;
+          }),
           innTick: innPhase,
           listen: true,
           lastMessage: Date.now(),
@@ -231,9 +224,6 @@ export function start(
         const account = accounts.authenticate(token);
         const row = account && accounts.hero(account, hero);
         if (!row) return socket.close(4001, "Sign in to play");
-        // A failed HTTP upgrade looks like a dropped connection to the old
-        // page. Give it a terminal close reason before it takes over a Hero.
-        if (!socket.data.compatible) return socket.close(4003, "Refresh the page to update the game");
         const old = sockets.get(hero);
         if (!online.admits(hero)) return socket.close(4003, "Server full");
         sockets.set(hero, socket);

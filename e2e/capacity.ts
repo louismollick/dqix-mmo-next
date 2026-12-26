@@ -1,18 +1,16 @@
-/** bun e2e/capacity.ts [players=2] [seconds=15] [machineUSDPerHour] [--plain]
+/** bun e2e/capacity.ts [players=2] [seconds=15] [machineUSDPerHour]
  * Separate worlds on the same map, with nearby players enabled. No browser or rendering.
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { Rom } from "../packages/rom/src/rom.ts";
 import { ArtReader } from "../packages/wire/src/art.ts";
-import { type ClientMessage, DISPLAY_VERSION, FRAME_MS } from "../packages/wire/src/messages.ts";
+import { type ClientMessage, FRAME_MS } from "../packages/wire/src/messages.ts";
 import { Decoder } from "../packages/wire/src/stream.ts";
 import { BUTTONS } from "../server/src/console.ts";
 import { DQIX_PARTY_SAVES, DQIX_ROM, Preview } from "./harness.ts";
 
 const args = Bun.argv.slice(2);
-const plain = args.at(-1) === "--plain";
-if (plain) args.pop();
 const [players = 2, seconds = 15, hourly] = args.map(Number);
 if (
   !Number.isInteger(players) ||
@@ -23,7 +21,7 @@ if (
   (hourly !== undefined && (!Number.isFinite(hourly) || hourly < 0)) ||
   args.length > 3
 )
-  throw new Error("Usage: bun e2e/capacity.ts [players 1-8] [whole seconds] [machine USD/hour] [--plain]");
+  throw new Error("Usage: bun e2e/capacity.ts [players 1-8] [whole seconds] [machine USD/hour]");
 if (!DQIX_ROM || !DQIX_PARTY_SAVES) throw new Error("Set DQIX_ROM and DQIX_PARTY_SAVES");
 
 const bytes = readFileSync(DQIX_ROM);
@@ -41,12 +39,9 @@ function connect(index: number) {
   const token = preview.accounts.signIn(code);
   if (!hero || !token) throw new Error("Could not provision a player");
   const origin = preview.url;
-  const socket = new ClientSocket(
-    `${origin.replace("http", "ws")}/game?hero=${hero}&display=${DISPLAY_VERSION}&poses=${plain ? 0 : 1}`,
-    {
-      headers: { origin, cookie: `session=${token}` },
-    },
-  );
+  const socket = new ClientSocket(`${origin.replace("http", "ws")}/game?hero=${hero}`, {
+    headers: { origin, cookie: `session=${token}` },
+  });
   // Application payload before WebSocket compression and framing, including text events.
   const stats = { frames: 0, withGhosts: 0, battle: 0, input: 0, sent: 0, received: 0 };
   const send = (message: ClientMessage) => {
@@ -188,7 +183,6 @@ try {
     JSON.stringify(
       {
         players,
-        plain,
         seconds: round(elapsed),
         targetFps: round(1000 / FRAME_MS),
         totalFps: round(results.reduce((sum, p) => sum + p.frames, 0) / elapsed),

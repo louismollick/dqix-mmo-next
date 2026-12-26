@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Reader } from "@dqix/wire/bytes";
-import { DISPLAY_VERSION } from "@dqix/wire/messages";
 import type { SocialAction, SocialEvent } from "@dqix/wire/social";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { BUTTONS, loadProgram } from "../src/console.ts";
@@ -44,12 +43,9 @@ function world(disk = false) {
     return server.url;
   }
   function connect({ hero, code }: Awaited<ReturnType<typeof ready>>, { origin } = local()) {
-    const socket = new WebSocket(
-      `${origin.replace("http", "ws")}/game?hero=${hero}&display=${DISPLAY_VERSION}`,
-      {
-        headers: { origin, cookie: `session=${accounts.signIn(code)}` },
-      },
-    );
+    const socket = new WebSocket(`${origin.replace("http", "ws")}/game?hero=${hero}`, {
+      headers: { origin, cookie: `session=${accounts.signIn(code)}` },
+    });
     socket.binaryType = "arraybuffer";
     const send = (message: SocialAction) => socket.send(JSON.stringify(message));
     const closed = new Promise<number>((resolve) => {

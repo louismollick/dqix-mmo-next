@@ -62,8 +62,8 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
     models: new Map(),
     textures: new Map([[PALETTES, new Uint8Array(32).fill(pose)]]),
   });
-  const viewer = (compact = true) => {
-    const encoder = new Encoder(art, undefined, compact);
+  const viewer = () => {
+    const encoder = new Encoder(art);
     const decoder = new Decoder(new ArtReader(rom));
     return (ghosts: Ghost[], shared: ModelDeltas) =>
       decoder.decode(encoder.encode(view, [], 0, ghosts, shared)).ghosts;
@@ -86,25 +86,15 @@ test("Shared pose deltas respect each viewer’s last received picture", () => {
   expect(a([], new Map())).toEqual([]);
   expect(a([first], new Map())).toEqual([first]);
 
-  // Plain streams and compact streams in fallback can see the same pair
-  // of snapshots. They share the comparison only within their own format.
-  const mixed: ModelDeltas = new Map();
-  for (const send of [viewer(false), viewer(), viewer(false), viewer()]) {
-    expect(send([first], new Map())).toEqual([first]);
-    expect(send([next], mixed)).toEqual([next]);
-    const repeated: ModelDeltas = new Map();
-    expect(send([next], repeated)).toEqual([next]);
-    expect(repeated.size).toBe(0);
-  }
-  expect(mixed.get(next)?.get(first)?.plain).toBeDefined();
-  expect(mixed.get(next)?.get(first)?.compact).toBeDefined();
+  const repeated: ModelDeltas = new Map();
+  expect(a([first], repeated)).toEqual([first]);
+  expect(repeated.size).toBe(0);
 
   const crowd = Array.from({ length: 99 }, (_, i) => model(i + 1));
-  for (const send of [viewer(), viewer(false)]) {
-    for (const count of [63, 64, 99, 64, 1, 0]) {
-      const visible = crowd.slice(crowd.length - count);
-      expect(send(visible, new Map())).toEqual(visible);
-    }
-    expect(() => send([...crowd, last], new Map())).toThrow("Too many field actors");
+  const send = viewer();
+  for (const count of [63, 64, 99, 64, 1, 0]) {
+    const visible = crowd.slice(crowd.length - count);
+    expect(send(visible, new Map())).toEqual(visible);
   }
+  expect(() => send([...crowd, last], new Map())).toThrow("Too many field actors");
 });

@@ -10,7 +10,7 @@ import {
   textureSlots,
   widthOf,
 } from "../packages/wire/src/ghost.ts";
-import { type ClientMessage, DISPLAY_VERSION } from "../packages/wire/src/messages.ts";
+import type { ClientMessage } from "../packages/wire/src/messages.ts";
 import { type Drawing, ModelResources } from "../packages/wire/src/model/drawing.ts";
 import { Decoder, type DisplayGhost, decodeDrawing } from "../packages/wire/src/stream.ts";
 import { BUTTONS, type Program } from "../server/src/console.ts";
@@ -125,7 +125,6 @@ export async function validate({
   users,
   groupSize,
   mixed,
-  plain,
   size,
   frames,
   expected,
@@ -135,7 +134,6 @@ export async function validate({
   users: { hero: string; token: string }[];
   groupSize: number;
   mixed: boolean;
-  plain: boolean;
   size: number;
   frames: () => number[];
   expected: ReadonlyMap<string, bigint>;
@@ -163,10 +161,9 @@ export async function validate({
     const { hero, token } = user;
     const decoder = i % groupSize < 2 ? new Decoder(new ArtReader(program.rom)) : undefined;
     if (decoder) probe.sampled.set(hero, -1);
-    const socket = new Client(
-      `${url.origin.replace("http", "ws")}/game?display=${DISPLAY_VERSION}&poses=${plain ? "0" : "1&local=1"}&hero=${hero}`,
-      { headers: { origin: url.origin, cookie: `session=${token}` } },
-    );
+    const socket = new Client(`${url.origin.replace("http", "ws")}/game?hero=${hero}`, {
+      headers: { origin: url.origin, cookie: `session=${token}` },
+    });
     const send = (message: ClientMessage) => socket.send(JSON.stringify(message));
     const player = { hero, socket, send, held: 0, number: 0, ack: 0, received: tick, audience: "", decoder };
     let firstPicture = true;
@@ -318,7 +315,6 @@ export async function validate({
         players: users.length,
         groupSize,
         mixed,
-        plain,
         appearances,
         warmup,
         ticks: size,
