@@ -80,7 +80,7 @@ struct Struct_ov025_021e3178_4 {
 extern int data_ov025_021ef988;
 extern int gCheckedActionResultFlags_ov025_021eef40[];
 
-extern "C" void SetBACTSkipLabel_ov025_021eb044(void* state, ...);
+extern "C" void SetBACTSkipLabel_ov025_021eb044(void* state, int label);
 extern "C" int HasActionResultFlag_ov000_0215fd90(void* result, unsigned char flagIndex);
 extern "C" void GetPartyMemberCommand_ov000_02162c14(void* battleScene, int memberIndex, struct Struct_ov025_021e3178_3* command);
 extern "C" void* GetBattleScene_ov000_02160130(void);
@@ -410,7 +410,7 @@ extern "C" ARM int RunBACTBranchCommand_ov025_021e3178(struct Struct_ov025_021e3
     }
     default:
     case 0:
-        SetBACTSkipLabel_ov025_021eb044(*(void**)((char*)&data_ov025_021ef988 + Enum_ov025_021e3178_12));
+        NOTIFY();
         break;
     }
     return 1;

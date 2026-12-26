@@ -261,3 +261,50 @@ test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
   },
   120000,
 );
+
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)("battle script branches pass the command label", () => {
+  const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
+  const game = c.game as typeof c.game & {
+    RunBACTBranchCommand_ov025_021e3178(command: number, action: number): number;
+    RunBACTLabelCommand_ov025_021e3c3c(command: number): number;
+  };
+  const command = ram,
+    action = ram + 0x20,
+    script = ram + 0x100;
+  c.view.setUint32(0x021ef988 + 0xc, script, true);
+  c.view.setUint16(command + 8, 123, true);
+  c.view.setUint16(action + 0x18, 0x1ef, true);
+  for (const condition of [0, 22]) {
+    c.view.setUint16(command + 0xa, condition, true);
+    expect(game.RunBACTBranchCommand_ov025_021e3178(command, action)).toBe(1);
+    expect(c.view.getUint16(script + 0x57c, true)).toBe(123);
+    game.RunBACTLabelCommand_ov025_021e3c3c(command);
+    expect(c.view.getUint16(script + 0x57c, true)).toBe(0);
+  }
+});
+
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
+  "wireless state and command parameters survive variadic calls",
+  () => {
+    const c = new Console(loadProgram(DQIX_ROM, ""), { bootTime });
+    const game = c.game as typeof c.game & { func_020d51a8(callback: number, value: number): number };
+    // A started driver with a single free command buffer. No wireless peer is needed.
+    const ipc = 0x021142e0,
+      queue = ipc + 8,
+      driver = ram,
+      status = ram + 0x200,
+      buffer = ram + 0x300;
+    c.view.setUint16(ipc, 1, true);
+    c.view.setUint32(ipc + 4, driver, true);
+    c.view.setUint32(driver + 4, status, true);
+    c.view.setUint16(status, 2, true);
+    c.view.setUint32(queue + 0x10, status + 4, true);
+    c.view.setUint32(queue + 0x14, 1, true);
+    c.view.setUint32(queue + 0x1c, 1, true);
+    c.view.setUint32(status + 4, buffer, true);
+    c.view.setUint16(buffer, 0x8000, true);
+    expect(game.func_020d51a8(0, 0x1234)).toBe(2);
+    expect(c.view.getUint16(buffer, true)).toBe(8);
+    expect(c.view.getUint32(buffer + 4, true)).toBe(0x1234);
+  },
+);

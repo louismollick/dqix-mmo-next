@@ -1,9 +1,9 @@
 #include <globaldefs.h>
+#include "NitroSDK/Wireless.h"
 
 #include "NitroSDK/Cache.h"
 
 extern "C" void* GetWirelessDriver_020d41d8(void);
-extern "C" int CheckWirelessState_020d424c(int stateCount, int arg1, int arg2);
 
 struct Struct_020d4900 {
     unsigned char unknown_0_[4];
