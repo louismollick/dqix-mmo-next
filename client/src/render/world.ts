@@ -2,7 +2,7 @@
  * The second half of the DS's 3D chip: fills the polygons, on the graphics card, at any size and as wide as
  * the window. The result is a texture (`World.texture`): the colours, and how solid each pixel is.
  */
-import type { Ghost } from "@dqix/wire/ghost";
+import type { DisplayGhost as Ghost } from "@dqix/wire/stream";
 import { NO_CORNER, POLYGON, type Polygons } from "./geometry.ts";
 import { GhostModel } from "./ghost.ts";
 import { type Gl, newProgram, newTexture, WHOLE } from "./gl.ts";

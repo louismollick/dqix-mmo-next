@@ -1,6 +1,7 @@
 import { Rom } from "@dqix/rom/rom";
 import { ArtReader } from "@dqix/wire/art";
-import { ModelDrawing } from "@dqix/wire/model/drawing";
+import { expandedScene } from "@dqix/wire/commands";
+import { ModelResources } from "@dqix/wire/model/drawing";
 import { unpackPicture } from "@dqix/wire/picture";
 import { decodeDrawing } from "@dqix/wire/stream";
 import { Renderer } from "../src/render/renderer.ts";
@@ -22,7 +23,7 @@ const readRom = (offset: number, length: number) => {
 };
 
 const rom = new Rom(readRom);
-const models = new ModelDrawing(new ArtReader(rom));
+const models = new ModelResources(new ArtReader(rom));
 const options = new URLSearchParams(location.search);
 const renderer = new Renderer(canvas, {
   side: 43,
@@ -40,9 +41,13 @@ addEventListener("resize", fitCanvas);
 
 const load = async (file: string) => {
   const picture = unpackPicture(new Uint8Array(await (await fetch(`/pictures/${file}`)).arrayBuffer()));
-  const raw = models.expand(picture.drawing, (id, data) => picture.lists.set(id, data));
-  picture.drawing = decodeDrawing(raw).drawing;
-  return picture;
+  const { drawing, commands } = decodeDrawing(picture.drawing);
+  return {
+    ...picture,
+    drawing,
+    models: models.resolve(drawing),
+    scene: expandedScene(picture.scene, commands),
+  };
 };
 
 const toBase64 = (bytes: Uint8Array) => {

@@ -1,9 +1,9 @@
+import { Geometry } from "../client/src/render/geometry.ts";
 import { ArtReader } from "../packages/wire/src/art.ts";
 import {
   BITS,
   COLOURS,
   formatOf,
-  type Ghost,
   heightOf,
   PALETTES,
   texturePaletteSlots,
@@ -11,9 +11,8 @@ import {
   widthOf,
 } from "../packages/wire/src/ghost.ts";
 import { type ClientMessage, DISPLAY_VERSION } from "../packages/wire/src/messages.ts";
-import { ModelDrawing } from "../packages/wire/src/model/drawing.ts";
-import { DRAW_FROM_MEMORY } from "../packages/wire/src/picture.ts";
-import { Decoder } from "../packages/wire/src/stream.ts";
+import { type Drawing, ModelResources } from "../packages/wire/src/model/drawing.ts";
+import { Decoder, type DisplayGhost, decodeDrawing } from "../packages/wire/src/stream.ts";
 import { BUTTONS, type Program } from "../server/src/console.ts";
 import type { Game } from "../server/src/game.ts";
 import type { Socket } from "../server/src/main.ts";
@@ -26,37 +25,23 @@ export function direction(phase: number, index: number) {
 
 // Compare the meshes and materials actually referenced, in draw order. Camera,
 // joint matrices and mesh addresses differ between local and remote drawings.
-export function appearance(
-  drawing: Uint32Array,
-  mesh: (id: number, size: number) => Uint8Array | undefined,
-  texture: (key: number, size: number) => Uint8Array | undefined,
-) {
+export function appearance(picture: Drawing, texture: (key: number, size: number) => Uint8Array | undefined) {
   let hash = 0n,
-    image = 0,
     meshes = 0;
   function add(data: Uint8Array | undefined, size: number) {
     if (!data || !size || data.length < size) throw Error("Incomplete appearance");
     hash = Bun.hash(data.subarray(0, size), hash);
   }
-  for (let i = 0; i < drawing.length; ) {
-    const header = drawing[i] ?? 0;
-    const value = drawing[i + 1] ?? 0;
-    if (header === (0x200 | DRAW_FROM_MEMORY)) {
-      const size = drawing[i + 2] ?? 0;
-      add(mesh(value, size), size);
-      meshes++;
-    }
-    if (header === 0x12a) {
-      image = value;
-      const size = (widthOf(image) * heightOf(image) * (BITS[formatOf(image)] ?? 0)) / 8;
-      if (size) add(texture((image & 0xffff) << 3, size), size);
-    }
-    if (header === 0x12b) {
-      const format = formatOf(image);
-      const size = (COLOURS[format] ?? 0) * 2;
-      if (size) add(texture(PALETTES + ((value & 0x1fff) << (format === 2 ? 3 : 4)), size), size);
-    }
-    i += 1 + (header >>> 8);
+  for (const draw of new Geometry().run(picture).meshes) {
+    if (!draw) continue;
+    const { mesh, image, palette } = draw;
+    hash = Bun.hash(JSON.stringify([mesh.vertices, mesh.corners]), hash);
+    meshes++;
+    const format = formatOf(image);
+    const size = (widthOf(image) * heightOf(image) * (BITS[format] ?? 0)) / 8;
+    if (size) add(texture((image & 0xffff) << 3, size), size);
+    const length = (COLOURS[format] ?? 0) * 2;
+    if (length) add(texture(PALETTES + (palette << (format === 2 ? 3 : 4)), length), length);
   }
   if (!meshes) throw Error("No visible meshes");
   return hash;
@@ -70,28 +55,23 @@ export function localLook({ console: c, frame }: Game, picture = shownBy(c, fram
   const dots = textureSlots(control),
     colours = texturePaletteSlots(control);
   const read = (at: number, size: number) => c.memory.subarray(at, at + size);
-  const lists = new Map<number, Uint8Array>();
-  const models = new ModelDrawing(new ArtReader(c.models.program.rom));
-  const hero = models.expand(drawing.subarray(...scene.hero), (id, data) => lists.set(id, data));
-  return appearance(
-    hero,
-    (id) => lists.get(id),
-    (key, size) => {
-      const palette = key >= PALETTES;
-      const span = palette ? 0x4000 : 0x20000;
-      const offset = palette ? key - PALETTES : key;
-      const bank = (palette ? colours : dots)[Math.floor(offset / span)];
-      if (bank === undefined || bank < 0 || (offset % span) + size > span)
-        throw Error("Unsupported fixture texture");
-      return read(0x06800000 + bank + (offset % span), size);
-    },
-  );
+  const hero = decodeDrawing(drawing.subarray(...scene.hero)).drawing;
+  const models = new ModelResources(new ArtReader(c.models.program.rom)).resolve(hero);
+  return appearance({ drawing: hero, models, lists: new Map() }, (key, size) => {
+    const palette = key >= PALETTES;
+    const span = palette ? 0x4000 : 0x20000;
+    const offset = palette ? key - PALETTES : key;
+    const bank = (palette ? colours : dots)[Math.floor(offset / span)];
+    if (bank === undefined || bank < 0 || (offset % span) + size > span)
+      throw Error("Unsupported fixture texture");
+    return read(0x06800000 + bank + (offset % span), size);
+  });
 }
 
 export function checkActors(
   expected: ReadonlyMap<string, bigint>,
   ids: readonly string[],
-  ghosts: readonly Ghost[],
+  ghosts: readonly DisplayGhost[],
 ) {
   if (ids.length !== expected.size || ghosts.length !== ids.length) throw Error("Missing or extra actor");
   const seen = new Set<string>();
@@ -99,11 +79,7 @@ export function checkActors(
     const model = ghosts[i];
     if (!model || seen.has(id) || !expected.has(id)) throw Error("Duplicate or unauthorized actor");
     seen.add(id);
-    const look = appearance(
-      model.drawing,
-      (key) => model.lists.get(key),
-      (key) => model.textures.get(key),
-    );
+    const look = appearance(model, (key) => model.textures.get(key));
     if (look !== expected.get(id)) throw Error(`Wrong appearance at slot ${i}`);
   }
 }

@@ -190,7 +190,6 @@ extern "C" ARM void UpdateFieldMenuLoad_ov002_0215624c(char *menuBytes) {
         const void* border = GetWindowTile_020421b0(REGIONAL_OFFSET(0x1f, 0x15));
         host_map_row(nullptr, tiles, 32, 0);
         host_map_row(nullptr, tiles + 32, 32, 0x11);
-        host_copy(border, tiles + 64, 32);
         memset(tiles, 0, 32);
         memset(tiles + 32, 0x11, 32);
         memcpy(tiles + 64, border, 32);

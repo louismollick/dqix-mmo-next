@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "std_library_functions.h"
 #include "Filesystem/BackgroundLoader.h"
@@ -77,7 +76,6 @@ extern "C" ARM void LoadBACTEffectResource_ov025_021e27c8(char* path, int effect
         var13 = GetEffectManager_02057924();
         var12 = var11->Allocate(var9);
         if (var12 != 0) {
-            host_copy(var8, var12, var9);
             memcpy(var12, var8, var9);
             if (effectId < 0) effectId = data_ov025_021ef988.loadedEffectCount_8_ + 0x64;
             Struct_ov025_021e267c_3* var14 = (Struct_ov025_021e267c_3*)var11->Allocate(0xc);

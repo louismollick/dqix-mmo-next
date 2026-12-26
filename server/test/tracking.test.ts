@@ -8,6 +8,7 @@ test("the story comparison drops only an exact matrix read at a command boundary
       drawing: Uint32Array.from(words),
       scene: { map: "", place: 0, overlays: [], hero: [0, words.length] },
       lists: new Map(),
+      models: new Map(),
       frame: 0,
       input: 0,
       ghosts: [],

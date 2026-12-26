@@ -33,6 +33,8 @@ test.skipIf(!rom)("video writes survive skipped frames, changing readers and res
   expect(compare()).toBe(true);
   const clean = c.state();
   // Scalar stores through an immediate offset can cross page boundaries.
+  // These synthetic stores bypass the game routines that name the fills.
+  c.origins.mapRow(0, bank + 65532, 8, 255);
   Store64(bank, -1n, 65532, 0);
   expect([...pages.subarray(page, page + 2)]).toEqual([1, 1]);
   FillBytes(bank + 0x20000, 0xff, 0x20000);
@@ -40,6 +42,7 @@ test.skipIf(!rom)("video writes survive skipped frames, changing readers and res
   expect([...pages.subarray(page + 2, page + 6)]).toEqual([1, 1, 1, 1]);
   expect(compare()).toBe(true);
   expect(pages[page]).toBe(0);
+  c.origins.mapRow(0, bank, 1, 255);
   Store8(bank, 255, 0, 0);
   second.encode(shownBy(c, frame), [], 0);
   expect(pages[page]).toBe(0);

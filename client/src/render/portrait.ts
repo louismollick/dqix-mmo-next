@@ -1,3 +1,4 @@
+import { drawingRange } from "@dqix/wire/model/drawing";
 import type { Update } from "@dqix/wire/stream";
 import { Geometry, type Polygons } from "./geometry.ts";
 import type { Plan } from "./layout.ts";
@@ -50,9 +51,10 @@ export function portraitBox(model: Polygons, plan: Plan, width: number, height: 
   return { x: box.x - (w * sx) / 2, y: box.y - tall * 0.02 * sy, w: w * sx, h: h * sy };
 }
 
-export async function portrait(canvas: OffscreenCanvas, plan: Plan, { scene, drawing, lists }: Update) {
+export async function portrait(canvas: OffscreenCanvas, plan: Plan, picture: Update) {
+  const { scene } = picture;
   if (!scene.hero) return;
-  const model = new Geometry().run(drawing.subarray(...scene.hero), lists);
+  const model = new Geometry().run(drawingRange(picture, ...scene.hero));
   const box = portraitBox(model, plan, canvas.width, canvas.height);
   if (!box) return;
   const photo = new OffscreenCanvas(96, 128);

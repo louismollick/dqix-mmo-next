@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "GameState/GameState.h"
 #include "Resource/GameResources.h"
@@ -73,9 +72,7 @@ extern "C" ARM void UpdateGuestGrottoExitTask_ov017_021be468(Struct_ov017_021be4
                 task->allocator_24_.CreateTypeA(AllocateRoundedSize_02012d88(&gMainHeap_02114e20,0x2800),0x2800); task->allocator_24_.Reset();
                 TextureVRAMArea_0203d028* textureVRAMArea=&((Struct_ov017_021be468_7*)gameState->GetUnknownGameObject())->pModelMemory_154_->textureVRAMArea_568_;
                 ((TextureArena*)(textureVRAMArea))->Reset();
-                void* fileData = task->allocator_24_.Allocate(fileSize);
-                host_copy(loadedFileData, fileData, fileSize);
-                memcpy(fileData, loadedFileData, fileSize);
+                void* fileData=task->allocator_24_.Allocate(fileSize); memcpy(fileData,loadedFileData,fileSize);
                 AddEffectResource_02057e6c(effectManager,5,&task->allocator_24_,fileData,fileSize,textureVRAMArea); loader->RemoveTask(task->loadTaskId_20_); task->step_8_++;
             }
         }

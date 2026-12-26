@@ -59,7 +59,7 @@ test("dense tiles use verified clipped recipes within the original stamp limit",
   }
 });
 
-test("a stale source cannot split a known texture or admit an unknown one", () => {
+test("even a known texture needs its own verified source", () => {
   const bytes = new Uint8Array(576);
   const rom = emptyRom(bytes);
   for (const id of [0, 1]) {
@@ -75,10 +75,11 @@ test("a stale source cannot split a known texture or admit an unknown one", () =
   const words = new Uint32Array(texture.buffer);
   const origin = { start: 0, end: 32, archive: 0, offset: 512 };
   const writer = new Writer();
-  writer.number(7);
+  expect(() => index.upload(new Writer(), words, 0, [])).toThrow(UnclassifiedArt);
+  expect(() => index.upload(new Writer(), words, 0, [origin])).toThrow(UnclassifiedArt);
+  origin.offset = 544;
   index.upload(writer, words, 0, [origin]);
   const reader = new Reader(writer.bytes);
-  expect(reader.number()).toBe(7);
   expect(new ArtReader(rom).read(reader, 32)).toEqual(texture);
   expect(reader.isDone).toBe(true);
   texture[12] = 255;

@@ -141,7 +141,7 @@ class Game {
     this.#renderer = new Renderer(canvas, { mostScale: isPhone ? 4 : 12, fonts, rom, labels });
     const art = new ArtReader(rom);
     this.#decoder = new Decoder(art);
-    this.#turn = new FieldTurn(art);
+    this.#turn = new FieldTurn();
     this.#play = feed(rom, sound);
     this.#socket = new WebSocket(address);
     this.#socket.binaryType = "arraybuffer";

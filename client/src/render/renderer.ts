@@ -6,7 +6,7 @@
  *   renderer.load(picture);                        // a whole picture, or only what changed:
  *   renderer.memory.now++;
  *   renderer.memory.write(0x06000800, bytes);
- *   renderer.show({ drawing, lists, scene, movie });
+ *   renderer.show({ drawing, lists, models, scene, movie });
  *   renderer.draw();                               // on the canvas, at the size it has now
  *
  * `show` once for each of the game's pictures (60 a second), `draw` after it. What didn't change isn't drawn
@@ -15,8 +15,9 @@
  */
 import type { Rom } from "@dqix/rom/rom";
 import { ArtReader } from "@dqix/wire/art";
-import type { Ghost } from "@dqix/wire/ghost";
+import type { Drawing } from "@dqix/wire/model/drawing";
 import { OVERLAY, type Picture } from "@dqix/wire/picture";
+import type { DisplayGhost as Ghost } from "@dqix/wire/stream";
 import { Decoder } from "@dqix/wire/stream";
 import { readerLines } from "../game/reader-text";
 import type { Dictionary } from "../language";
@@ -161,7 +162,7 @@ export class Renderer {
   }
 
   /** Takes over a whole picture. */
-  load(picture: Picture) {
+  load(picture: Picture & Drawing) {
     this.memory.load(picture.memory);
     if (!picture.guestModels?.length) return this.show(picture);
     if (!this.options.rom) throw new Error("Inn guest models require the local ROM");
@@ -173,11 +174,12 @@ export class Renderer {
   show({
     drawing,
     lists,
+    models,
     scene,
     movie,
     ghosts = [],
     guests = [],
-  }: Omit<Picture, "memory"> & { ghosts?: readonly Ghost[]; guests?: readonly Ghost[] }) {
+  }: Omit<Picture, "memory"> & Drawing & { ghosts?: readonly Ghost[]; guests?: readonly Ghost[] }) {
     this.showing = this.geometry;
     this.ink?.language(scene);
     if (this.world.showGuests(guests)) this.worldKey = "";
@@ -191,7 +193,7 @@ export class Renderer {
     });
     if (drawing !== this.drawing) {
       this.drawing = drawing;
-      this.geometry.run(drawing, lists);
+      this.geometry.run({ drawing, lists, models });
     }
     const { upper, lower } = this.movies?.show(movie) ?? {};
     const isMainOnTop = this.memory.mainOnTop;
@@ -215,9 +217,9 @@ export class Renderer {
   }
 
   /** Keep replayed field commands out of the game's persistent matrix state. */
-  previewTurn({ drawing, lists }: Pick<Picture, "drawing" | "lists">) {
+  previewTurn(picture: Drawing) {
     this.turnGeometry ??= new Geometry();
-    this.turnGeometry.run(drawing, lists);
+    this.turnGeometry.run(picture);
     this.showing = this.turnGeometry;
   }
 

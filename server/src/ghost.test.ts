@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
 import { MODEL } from "@dqix/wire/model";
-import { ModelDrawing } from "@dqix/wire/model/drawing";
+import { type Drawing, ModelResources } from "@dqix/wire/model/drawing";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
@@ -33,8 +33,8 @@ function fixture(name: string, changeGear = false) {
 
 // Project the submitted palette independently of the vertex shader so
 // the camera comparison still checks each vertex, including blended bones.
-function projected(drawing: Uint32Array, lists: ReadonlyMap<number, Uint8Array>) {
-  const polygons = new Geometry().run(drawing, lists);
+function projected(picture: Drawing) {
+  const polygons = new Geometry().run(picture);
   const positions = [...polygons.positions.subarray(0, polygons.vertexCount * 4)];
   const coordinates = polygons.meshes.flatMap((draw) => {
     if (!draw) return [];
@@ -99,11 +99,11 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     // Physical addresses and source spans are private to the encoder.
     expect(sent[0]?.source?.addresses.size).toBeGreaterThan(0);
     expect(sent[0]?.lists.size).toBe(0);
-    expect(update.ghosts[0]?.lists.size).toBeGreaterThan(0);
+    expect(update.ghosts[0]?.models.size).toBeGreaterThan(0);
     expect(update.ghosts[0]?.textures).toEqual(sent[0]?.textures);
     const [ghost] = update.ghosts;
     if (!ghost) throw new Error("Missing field Hero");
-    const result = projected(ghost.drawing, ghost.lists);
+    const result = projected(ghost);
     const { polygons } = result;
     const memory = new Memory();
     memory.load(takePicture(other).memory);
@@ -141,24 +141,22 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const span = other.game.DrawnHero();
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
-  function expand(drawing: Uint32Array, lists: Map<number, Uint8Array>) {
-    const raw = new ModelDrawing(new ArtReader(program.rom)).expand(drawing, (id, data) =>
-      lists.set(id, data),
-    );
-    return decodeDrawing(raw).drawing;
+  function display(raw: Uint32Array, lists: Map<number, Uint8Array>) {
+    const { drawing } = decodeDrawing(raw);
+    return { drawing, lists, models: new ModelResources(new ArtReader(program.rom)).resolve(drawing) };
   }
-  const original = expand(source.drawing.subarray(begin, end), source.lists);
-  const native = projected(original, source.lists);
+  const original = display(source.drawing.subarray(begin, end), source.lists);
+  const native = projected(original);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
-  expect(native.vertexCount).not.toBe(
-    projected(expand(reverse.drawing, reverse.lists), reverse.lists).vertexCount,
-  );
+  expect(native.vertexCount).not.toBe(projected(display(reverse.drawing, reverse.lists)).vertexCount);
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
-  const local = expand(takePicture(viewer).drawing.subarray(localStart), new Map());
-  const dx = ((((local[31] ?? 0) | 0) - ((original[31] ?? 0) | 0)) * (original[3] ?? 0)) / 4096;
+  const local = display(takePicture(viewer).drawing.subarray(localStart), new Map());
+  const dx =
+    ((((local.drawing[31] ?? 0) | 0) - ((original.drawing[31] ?? 0) | 0)) * (original.drawing[3] ?? 0)) /
+    4096;
   expect(Math.abs(dx)).toBeGreaterThan(10000);
   let worst = 0;
   for (let i = 0; i < native.vertexCount * 4; i += 4) {
@@ -247,7 +245,7 @@ withSaves("field Heroes use the same commands across movement, camera turns, men
     expect(actual.ghosts).toHaveLength(models.length);
     received += actual.ghosts.length;
     const [regular, changed] = actual.ghosts;
-    if (i === 0) expect(regular?.lists).not.toEqual(changed?.lists);
+    if (i === 0) expect(regular?.models).not.toEqual(changed?.models);
     if (i === 20) {
       const [second] = fields.visible(peers[1].console, active);
       expect(second).toBe(models[0]);

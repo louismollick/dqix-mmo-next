@@ -1,4 +1,5 @@
-import { type Ghost, PALETTES } from "@dqix/wire/ghost";
+import { PALETTES } from "@dqix/wire/ghost";
+import type { DisplayGhost as Ghost } from "@dqix/wire/stream";
 import { Geometry } from "./geometry.ts";
 import type { Gl } from "./gl.ts";
 import { Region } from "./memory.ts";
@@ -29,7 +30,7 @@ export class GhostModel {
   show(ghost: Ghost) {
     if (ghost === this.previous) return false;
     if (ghost.drawing !== this.previous?.drawing || ghost.lists !== this.previous.lists)
-      this.geometry.run(ghost.drawing, ghost.lists);
+      this.geometry.run(ghost);
     if (ghost.textures !== this.previous?.textures) {
       this.now++;
       if (this.previous)

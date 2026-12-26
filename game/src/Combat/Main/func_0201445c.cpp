@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 
 #include "World/Zone3D.h"
@@ -48,7 +47,6 @@ extern "C" ARM bool LoadZoneTextureSet_0201445c(Zone3D* zone, const void* entryD
                     void* textureSetCopy = allocator->Allocate(headerSize);
                     if (textureSetCopy) {
                         memcpy(textureSetCopy, textureSet, headerSize);
-                        host_copy(textureSet, textureSetCopy, headerSize);
                         model->SetTEX0((Nitro3DTextureSet*)textureSetCopy);
                         hasTextureSetCopy = true;
                     }

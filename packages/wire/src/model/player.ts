@@ -51,7 +51,11 @@ function length(m: Int32Array, i: number) {
 
 export class ModelPlayer {
   readonly matrices = new Matrices();
-  readonly material = new Material();
+  #pending = new Material();
+  #bound = new Material();
+  get material() {
+    return this.#bound;
+  }
   readonly #pose = new Pose();
   readonly #scales: Int32Array[] = [];
   readonly #translation = new Int32Array(12);
@@ -222,7 +226,7 @@ export class ModelPlayer {
     }
   }
   #bind(r: ModelRecord, index: number, bind?: Bind) {
-    const m = this.material,
+    const m = this.#pending,
       src = r.materials;
     m.bind(get(read(this.resolve, src.model).materials, index), src);
     for (const c of src.clips) {
@@ -233,6 +237,10 @@ export class ModelPlayer {
       clip.tracks[id & 255]?.(m, frame, c.texture ? textures(this.resolve, c.texture) : undefined);
     }
     if (!(m.polygon & 0x1f0000)) return false;
+    // A fully transparent material does not write any registers. A later
+    // unbound part must still see the last material that reached the chip.
+    this.#pending = this.#bound;
+    this.#bound = m;
     bind?.(m);
     return true;
   }

@@ -6,6 +6,7 @@ import { ArtReader } from "@dqix/wire/art";
 import { DISPLAY_VERSION } from "@dqix/wire/messages";
 import type { SocialAction, SocialEvent } from "@dqix/wire/social";
 import { Decoder } from "@dqix/wire/stream";
+import { Geometry } from "../../client/src/render/geometry.ts";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { loadProgram, type Program } from "../src/console.ts";
 import { Game } from "../src/game.ts";
@@ -59,7 +60,7 @@ function clients(p: Program, accounts: Accounts, origin: string) {
           frame: picture.frame,
           models: picture.ghosts.length,
           ids: picture.scene.ghosts ?? [],
-          meshes: picture.ghosts[0]?.lists.size ?? 0,
+          meshes: picture.ghosts[0] ? new Geometry().run(picture.ghosts[0]).meshes.filter(Boolean).length : 0,
         });
       }
     };

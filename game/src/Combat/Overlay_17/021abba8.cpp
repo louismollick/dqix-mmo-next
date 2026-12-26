@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 
 enum { Enum_ov017_021abba8_340 = 0x154 };
@@ -148,7 +147,6 @@ extern "C" ARM void UpdateEvacTask_ov017_021abba8(Struct_ov017_021abba8* task, Q
             TextureVRAMArea_0203d028* textureVRAMArea = (TextureVRAMArea_0203d028*)(*(char**)((char*)gameState->GetUnknownGameObject() + Enum_ov017_021abba8_340) + 0x568);
             ((TextureArena*)(textureVRAMArea))->Reset();
             void* fileData = task->allocator_10_.Allocate(fileSize);
-            host_copy(loadedFile, fileData, fileSize);
             memcpy(fileData, loadedFile, fileSize);
             AddEffectResource_02057e6c(effectManager, 5, &task->allocator_10_, fileData, fileSize, textureVRAMArea);
             loader->RemoveTask(task->loadTaskId_24_);

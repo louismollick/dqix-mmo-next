@@ -23,6 +23,7 @@ const ownership = "hero=? AND frame=? AND (SELECT host FROM seats WHERE hero=gam
 
 // Run before accepting connections. A Visit cannot replay with even one
 // incompatible seat. Deleting a game also clears its journal and snapshots.
+// Stored saves are never touched: only valid ones are ever written.
 export function resetIncompatibleGames(db: Database, version: string) {
   const count = db.transaction(() => {
     const games = db
@@ -34,15 +35,7 @@ export function resetIncompatibleGames(db: Database, version: string) {
       .all(version);
     const dissolve = db.query("DELETE FROM visits WHERE host=?");
     const discard = db.query("DELETE FROM games WHERE hero=?");
-    const saves = db.query<{ save: Uint8Array | null; backup: Uint8Array | null }, [string]>(
-      "SELECT save,backup FROM heroes WHERE id=?",
-    );
     for (const { hero, host } of games) {
-      const row = saves.get(hero);
-      if (row && (!row.save || !storable(row.save, null))) {
-        const save = row.backup && storable(row.backup, null) ? row.backup : null;
-        db.query("UPDATE heroes SET save=?,backup=NULL WHERE id=?").run(save, hero);
-      }
       if (host) dissolve.run(host);
       discard.run(hero);
     }
