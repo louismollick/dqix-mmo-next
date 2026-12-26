@@ -384,7 +384,8 @@ export class ArtIndex {
 /** Retain the names already in an upload alongside its decoded pixels.
  * A message glyph can arrive in several independent 32-byte deltas. */
 export type MessageGlyph = { address: number; font: number; glyph: number; style: number };
-export type Paint = MessageGlyph | { address: number; writers: Uint32Array };
+export type Sheet = { address: number; sheet: string; offset: number; length: number; base?: Uint32Array };
+export type Paint = MessageGlyph | Sheet | { address: number; writers: Uint32Array };
 
 export function messageGlyph(address: number, offset: number, font: number, style: number): MessageGlyph {
   return { address: address - (offset % GLYPH_SIZE), font, glyph: Math.floor(offset / GLYPH_SIZE), style };
@@ -485,7 +486,10 @@ export class ArtReader {
         const start = from.number(),
           length = from.number(),
           fill = from.number();
-        const base = fill === FROM_FILE ? this.#piece(from, 32) : undefined;
+        const base =
+          fill === FROM_FILE
+            ? this.#piece(from, 32, start || length !== 32 ? undefined : paint, address + at, true)
+            : undefined;
         const count = from.number();
         if (
           !length ||
@@ -514,7 +518,7 @@ export class ArtReader {
     return out;
   }
 
-  #piece(from: Reader, length: number, paint?: Paint[], address = 0) {
+  #piece(from: Reader, length: number, paint?: Paint[], address = 0, underInk = false) {
     const file = from.number(),
       member = from.number(),
       index = from.number();
@@ -522,6 +526,14 @@ export class ArtReader {
     const start = from.number();
     if (!part || isAnimation(part) || start + length > part.length)
       throw new Error("a piece of art that isn't in the ROM");
+    if (paint && address >= 0x06000000 && address < 0x06800000 && length >= 32)
+      paint.push({
+        address,
+        sheet: `${file}/${member}/${index}`,
+        offset: start,
+        length,
+        ...(underInk && { base: new Uint32Array(part.slice(start, start + length).buffer) }),
+      });
     if (paint && index && !member && address >= 0x06800000) {
       const font = faces.findIndex((face) => this.#rom.paths.get(`data/pack_lv5/fi_${face}.bin`) === file);
       if (font >= 0) paint.push(messageGlyph(address, start, font, index - 1));

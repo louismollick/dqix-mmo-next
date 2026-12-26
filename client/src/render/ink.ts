@@ -1,4 +1,5 @@
-/** Draws the letters that letters.ts found, smooth and at any size, from fonts of the page. */
+/** Draws the game’s letters, smooth and at any size, from fonts of the page. */
+import type { MessageGlyph } from "@dqix/wire/art";
 import type { Scene } from "@dqix/wire/picture";
 import type { TextBox } from "../game/reader-text";
 import type { Dictionary } from "../language";
@@ -8,7 +9,7 @@ import { BEHIND_WORLD, HOW } from "./flat.ts";
 import { type GameFont, type Glyph, ROWS } from "./fonts.ts";
 import { type Gl, newProgram, newTexture } from "./gl.ts";
 import { type Caption, type DisplayLetter, localize } from "./labels.ts";
-import type { LetterFinder } from "./letters.ts";
+import type { Fonts } from "./letters.ts";
 
 /** Room for the widest letter, and a dot on each side for curves that go beyond the game's. */
 export const CELL = { WIDTH: 18, HEIGHT: ROWS + 2 };
@@ -42,7 +43,7 @@ export class Ink {
   }
 
   constructor(
-    readonly finder: LetterFinder,
+    readonly fonts: Fonts,
     private readonly dictionary?: Dictionary,
   ) {
     const context = this.canvas.getContext("2d", { willReadFrequently: true });
@@ -52,8 +53,8 @@ export class Ink {
 
   /** One of the fonts' glyphs, with its first column of ink one dot from the left and its top row one from the top. */
   draw(font: number, glyph: number, scale: number): Drawn {
-    const { canvas, context, finder } = this;
-    const game = finder.fonts[font];
+    const { canvas, context, fonts } = this;
+    const game = fonts.faces[font];
     const shape = game?.glyphs[glyph];
     if (!game || !shape) throw new Error("no such glyph");
     const fit = shape.text ? this.fitOf(game, font) : undefined;
@@ -332,7 +333,7 @@ export class LetterDrawer {
     const { gl, program } = this;
     if (picture.letters.length === 0) return;
     let letters = this.ink.book
-      ? localize(picture.letters, this.ink.finder, this.ink.book, this.ink.names, boxes)
+      ? localize(picture.letters, this.ink.fonts, this.ink.book, this.ink.names, boxes)
       : picture.letters;
     // Evict between draws only. Earlier instances in this batch still
     // refer to the current sheet until the draw call below.
@@ -435,17 +436,17 @@ export class LetterDrawer {
  * If a texture is one of the game's letters: the same `by` times as large, with the letter drawn anew. Its
  * edges are see-through, in the letter's colour.
  */
-export function inkTexture(ink: Ink, dots: Uint32Array, width: number, height: number, by: number) {
-  const { finder } = ink;
-  const letter = finder.findAlone(
-    dots.map((dot) => (dot >>> 24 ? dot : 0)),
-    width,
-    height,
-  );
-  if (!letter) return undefined;
+export function inkTexture(ink: Ink, ref: MessageGlyph, colour: number, by: number) {
+  const { font, glyph, style } = ref;
+  const shape = ink.fonts.faces[font]?.glyphs[glyph];
+  // The outlined sheet is shifted down and right. Keep its original edge.
+  if (!shape?.ink || style === 2 || shape.left + shape.columns.length > 15) return;
+  const letter = { font, glyph, x: 1 + shape.left, y: 1, colour };
+  const width = 16,
+    height = 16;
   const { cover, ...drawn } = ink.draw(letter.font, letter.glyph, by);
   const [left, top] = [(letter.x - 1) * by, (letter.y - 1) * by];
-  const out = new Uint32Array(dots.length * by * by).fill(letter.colour & 0xffffff);
+  const out = new Uint32Array(width * height * by * by).fill(letter.colour & 0xffffff);
   for (let y = 0; y < Math.min(drawn.height, height * by - top); y++)
     for (let x = Math.max(0, -left); x < Math.min(drawn.width, width * by - left); x++) {
       const o = (top + y) * width * by + left + x;

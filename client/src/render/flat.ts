@@ -6,8 +6,9 @@
  * the main chip's backgrounds, isn't known here: the result says for each pixel what lies in front of and
  * behind it, and the graphics card fills it in (see compose.ts).
  */
+import { ART, Artwork } from "./artwork.ts";
 import { ROWS } from "./fonts.ts";
-import type { Letter, LetterFinder } from "./letters.ts";
+import { type Fonts, type Letter, placeStamp, WINDOW } from "./letters.ts";
 import type { Chip, Memory } from "./memory.ts";
 
 export const WIDTH = 256;
@@ -57,8 +58,8 @@ export type ShownLetter = Letter & {
 
 // A recognised prefix can be followed by a cropped or unknown glyph.
 // Look on the same layer after removing all recognised glyphs.
-function unmatchedInk(layer: Layer, letter: Letter, finder: LetterFinder) {
-  const end = letter.x + finder.glyphOf(letter).columns.length;
+function unmatchedInk(layer: Layer, letter: Letter, fonts: Fonts) {
+  const end = letter.x + fonts.glyphOf(letter).columns.length;
   for (let y = Math.max(0, letter.y); y < Math.min(HEIGHT, letter.y + ROWS); y++)
     for (let x = Math.max(0, letter.x - LABEL_GAP); x < Math.min(WIDTH, end + LABEL_GAP); x++)
       if (layer.bare[y * WIDTH + x] === letter.colour) return true;
@@ -69,7 +70,7 @@ function unmatchedInk(layer: Layer, letter: Letter, finder: LetterFinder) {
 export class FlatPicture {
   readonly front = new Uint32Array(PIXELS);
   readonly back = new Uint32Array(PIXELS);
-  /** The letters, if the chip was given a LetterFinder, and `front` and `back` without them. */
+  /** The letters, if the chip was given fonts, and `front` and `back` without them. */
   letters: ShownLetter[] = [];
   readonly bareFront = new Uint32Array(PIXELS);
   readonly bareBack = new Uint32Array(PIXELS);
@@ -77,6 +78,8 @@ export class FlatPicture {
   readonly order = new Uint8Array(PIXELS);
   /** The layer on top (0 to 6, see ON_TOP), and in bits 4 to 7 the backgrounds that have a pixel here. */
   readonly layers = new Uint8Array(PIXELS);
+  /** Visible border stamps from the window drawing routines. */
+  readonly borders = new Uint8Array(PIXELS);
   /** Whether the 3D picture is one of the layers. */
   hasWorld = false;
   /** Priority of the 3D layer, even at dots where the original glyph was clear. */
@@ -109,10 +112,11 @@ type Layer = {
   pixels: Uint16Array;
   /** The pixels as they are in the picture. */
   shown: Uint16Array;
-  /** The pixels without letters, and the letters; as they were for `read`. */
+  /** The original brush on each dot, projected with this layer. */
+  marks: Uint32Array;
+  dirty: boolean;
   bare: Uint16Array;
   letters: Letter[];
-  read: Uint16Array;
   key: string;
   drawnAt: number;
 };
@@ -121,7 +125,8 @@ const newLayer = (): Layer => ({
   shown: new Uint16Array(PIXELS),
   bare: new Uint16Array(PIXELS),
   letters: [],
-  read: new Uint16Array(PIXELS),
+  marks: new Uint32Array(PIXELS),
+  dirty: true,
   key: "",
   drawnAt: 0,
 });
@@ -177,6 +182,7 @@ export class FlatChip {
   private readonly stackedOrder = new Uint8Array(PIXELS);
   private readonly sprites = newLayer();
   private readonly spriteMarks = new Uint8Array(PIXELS);
+  private readonly previousBrushes = new Uint32Array(PIXELS);
   private readonly shownMarks = new Uint8Array(PIXELS);
   private readonly spriteWindow = new Uint8Array(PIXELS);
   private readonly allowed = new Uint8Array(WIDTH);
@@ -184,15 +190,18 @@ export class FlatChip {
   private readonly second = new Uint32Array(WIDTH);
   private readonly third = new Uint32Array(WIDTH);
   private key = "";
-  /** What the picture was drawn with, until its letters are found. */
+  /** What to composite once more without the original letters. */
   private unread: { control: number; kinds: Kind[]; lines: Lines } | undefined;
 
+  private readonly printed;
   constructor(
     private readonly memory: Memory,
     private readonly chip: Chip,
     /** Takes the letters out of the picture, to be drawn sharper; without it they stay as they are. */
-    private readonly finder?: LetterFinder,
-  ) {}
+    private readonly fonts?: Fonts,
+  ) {
+    this.printed = fonts && new Artwork(fonts.faces);
+  }
 
   private half(offset: number): number {
     return this.chip.registers.halves[offset >> 1] ?? 0;
@@ -221,6 +230,7 @@ export class FlatChip {
       if (bank < 0) picture.front.fill(mode === 1 && !isOn && chip === memory.main ? 0 : 0x3f3f3f);
       else for (let i = 0; i < PIXELS; i++) picture.front[i] = six(memory.banks.halves[(bank >> 1) + i] ?? 0);
       picture.layers.fill(ON_TOP.BACKDROP);
+      picture.borders.fill(0);
       return picture;
     }
 
@@ -232,10 +242,12 @@ export class FlatChip {
     let lines = NO_LINES;
     kinds.forEach((kind, i) => {
       if (kind === "off" || kind === "world" || !this.updateBackground(i, kind, control)) return;
-      const { pixels, shown } = this.backgrounds[i as 0];
+      const { pixels, shown, marks } = this.backgrounds[i as 0];
+      lines = both(lines, takeChanges(marks, this.previousBrushes));
       lines = both(lines, takeChanges(pixels, shown));
     });
     if (control & 0x1000 && this.updateSprites(control)) {
+      lines = both(lines, takeChanges(this.sprites.marks, this.previousBrushes));
       lines = both(lines, takeChanges(this.sprites.pixels, this.sprites.shown));
       lines = both(lines, takeChanges(this.spriteMarks, this.shownMarks));
       if (control & 0x8000) lines = ALL_LINES;
@@ -253,31 +265,10 @@ export class FlatChip {
     return picture;
   }
 
-  /** Finds the letters of a layer that was drawn again, where it is another picture than before. */
-  private readLetters(layer: Layer, finder: LetterFinder) {
-    const { pixels, read } = layer;
-    let first = 0;
-    while (first < PIXELS && pixels[first] === read[first]) first++;
-    if (first === PIXELS) return;
-    let last = PIXELS - 1;
-    while (pixels[last] === read[last]) last--;
-    read.set(pixels);
-    const from = (first >> 8) - ROWS + 1;
-    const to = (last >> 8) + 1;
-    layer.letters = layer.letters
-      .filter(({ y }) => y < from || y >= to)
-      .concat(finder.find(pixels, WIDTH, HEIGHT, { from, to }));
-    layer.bare.set(pixels);
-    finder.remove(layer.letters, pixels, layer.bare, WIDTH, HEIGHT);
-  }
-
-  /**
-   * Finds the letters of the picture `draw` made last, and makes that picture without them. Only needed if the
-   * picture is shown at all: maps that scroll take long to search.
-   */
-  findLetters(translating = false) {
-    const { picture, finder, spriteMarks, unread } = this;
-    if (!finder || !unread) return;
+  /** Compose sharp text lazily, only for screens that will be shown. */
+  prepareLetters(translating = false) {
+    const { picture, fonts, spriteMarks, unread } = this;
+    if (!fonts || !unread) return;
     this.unread = undefined;
     const { control, kinds, lines } = unread;
     const { front, back, order } = picture;
@@ -286,14 +277,19 @@ export class FlatChip {
     [...this.backgrounds, this.sprites].forEach((layer, i) => {
       const isSprite = i === 4;
       if (isSprite ? !(control & 0x1000) : kinds[i] === "off" || kinds[i] === "world") return;
-      this.readLetters(layer, finder);
+      if (layer.dirty) {
+        layer.dirty = false;
+        layer.letters = fonts.letters(layer.marks, layer.pixels, WIDTH, HEIGHT);
+        layer.bare.set(layer.pixels);
+        fonts.remove(layer.letters, layer.pixels, layer.bare, WIDTH, HEIGHT);
+      }
       for (const letter of layer.letters) {
         let shown = -1;
         let outline = -1;
         let blend: ShownLetter["blend"];
         let place = isSprite ? -1 : placeOf(this.half(8 + i * 2) & 3, i);
         const hidden: number[] = [];
-        finder.eachDot(letter, WIDTH, HEIGHT, (o) => {
+        fonts.eachDot(letter, WIDTH, HEIGHT, (o) => {
           if (place < 0) place = placeOf((spriteMarks[o] ?? 0) & 3, SPRITES);
           const on = order[o] ?? 0;
           if ((on & 63) > place) hidden.push(o);
@@ -322,7 +318,7 @@ export class FlatChip {
           blend,
           place,
           isSprite,
-          unmatchedInk: translating && unmatchedInk(layer, letter, finder),
+          unmatchedInk: translating && unmatchedInk(layer, letter, fonts),
         });
       }
     });
@@ -379,7 +375,10 @@ export class FlatChip {
     layer.key = key;
     layer.drawnAt = memory.now;
 
-    if (kind === "text") this.drawText(layer.pixels, index, setup, tiles, map, extended);
+    layer.dirty = true;
+    this.previousBrushes.set(layer.marks);
+    layer.marks.fill(0);
+    if (kind === "text") this.drawText(layer, index, setup, tiles, map, extended);
     else this.drawTurned(layer.pixels, index, kind, setup, tiles, map, extended);
     if (setup & 0x40) {
       const size = this.half(0x4c);
@@ -389,7 +388,14 @@ export class FlatChip {
   }
 
   /** A background of 8 x 8 tiles, 16 or 256 colours. */
-  private drawText(out: Uint16Array, index: number, setup: number, tiles: number, map: number, ext: number) {
+  private drawText(
+    { pixels: out, marks }: Layer,
+    index: number,
+    setup: number,
+    tiles: number,
+    map: number,
+    ext: number,
+  ) {
     const { backgrounds, half } = this.chip;
     const { bytes, words, halves, size } = backgrounds;
     const many = (setup & 0x80) !== 0;
@@ -420,12 +426,26 @@ export class FlatChip {
           }
         } else {
           const tile = tiles + (entry & 0x3ff) * 32 + line * 4;
+          if (this.printed && !(entry & 0xc00) && !(setup & 0x40) && (!line || !y))
+            this.printed.tile(backgrounds, tile - line * 4, x, y - line);
           const dots = tile < size ? (words[tile >> 2] ?? 0) : 0;
           if (dots === 0) {
             out.fill(0, o, o + to - from);
             continue;
           }
           const p = palette + (entry >> 12) * 16;
+          const writers = !(entry & 0xc00) && !(setup & 0x40) && backgrounds.tiles.get(tile - line * 4);
+          if (writers)
+            for (let i = from; i < to; i++) {
+              const stamp = writers[line * 8 + i];
+              marks[o + i - from] = stamp
+                ? placeStamp(stamp, x, y - line)
+                : backgrounds.art.has(tile - line * 4)
+                  ? ART | (tile - line * 4)
+                  : 0;
+            }
+          else if (this.printed && backgrounds.art.has(tile - line * 4))
+            marks.fill(ART | (tile - line * 4), o, o + to - from);
           for (let i = from; i < to; i++) {
             const c = (dots >>> ((i ^ flip) * 4)) & 15;
             out[o++] = c ? (colours[p + c] ?? 0) | SOLID : 0;
@@ -433,6 +453,7 @@ export class FlatChip {
         }
       }
     }
+    this.printed?.place(backgrounds, marks, WIDTH, HEIGHT);
   }
 
   /** A background that can be turned and scaled: tiles, or a picture of its own. */
@@ -516,9 +537,13 @@ export class FlatChip {
     sprites.key = key;
     sprites.drawnAt = memory.now;
     sprites.pixels.fill(0);
+    sprites.dirty = true;
+    this.previousBrushes.set(sprites.marks);
+    sprites.marks.fill(0);
     this.spriteMarks.fill(0);
     this.spriteWindow.fill(0);
     for (let i = 0; i < 128; i++) this.drawSprite(half + i * 8, control, extended);
+    this.printed?.place(chip.sprites, sprites.marks, WIDTH, HEIGHT);
     return true;
   }
 
@@ -579,6 +604,19 @@ export class FlatChip {
     // a flipped sprite is one turned around the middle of its middle pixels
     const nudgeX = !isTurned && ax < 0 ? -1 : 0;
     const nudgeY = !isTurned && by < 0 ? -1 : 0;
+    const upright = !isWindow && !isBitmap && !many && ax === 256 && by === 256 && !bx && !ay && !mosaicSize;
+    if (this.printed && upright) {
+      for (let v = 0; v < height; v += 8)
+        for (let u = 0; u < width; u += 8) {
+          const y = ((top + v + (boxH - height) / 2 + 64) % 256) - 64;
+          this.printed.tile(
+            chip.sprites,
+            start + (v >> 3) * stride + (u >> 3) * 32,
+            left + u + (boxW - width) / 2,
+            y,
+          );
+        }
+    }
     const fromX = Math.max(0, -left);
     const toX = Math.min(boxW, WIDTH - left);
     for (let line = 0; line < boxH; line++) {
@@ -609,6 +647,13 @@ export class FlatChip {
         if (isWindow) spriteWindow[o] = 1;
         else {
           this.sprites.pixels[o] = colour;
+          const offset = start + (v >> 3) * stride + (u >> 3) * 32;
+          const writer = upright && chip.sprites.tiles.get(offset)?.[(v & 7) * 8 + (u & 7)];
+          this.sprites.marks[o] = writer
+            ? placeStamp(writer, x - (u & 7), y - (v & 7))
+            : upright && chip.sprites.art.has(offset)
+              ? ART | offset
+              : 0;
           spriteMarks[o] = marks;
         }
       }
@@ -715,6 +760,8 @@ export class FlatChip {
       if (!isBare) {
         layers[o] = (layers[o] ?? 0) | (a & WORLD ? ON_TOP.WORLD : 31 - Math.clz32(layer));
         const top = 31 - Math.clz32(((a & WORLD ? b : a) >> LAYER_SHIFT) & 0x3f);
+        const owner = top === ON_TOP.SPRITE ? this.sprites : this.backgrounds[top];
+        this.picture.borders[o] = (owner?.marks[o] ?? 0) & WINDOW ? 1 : 0;
         const place =
           top < 4 && top >= 0
             ? (places[top] ?? LAST)
@@ -753,13 +800,16 @@ export class FlatChip {
 type Kind = "off" | "world" | "text" | "turned" | "extended" | "large";
 
 /** Copies what is new, and returns the lines it is on. */
-function takeChanges(now: Uint16Array | Uint8Array, shown: Uint16Array | Uint8Array): Lines {
+function takeChanges(
+  now: Uint16Array | Uint8Array | Uint32Array,
+  shown: Uint16Array | Uint8Array | Uint32Array,
+): Lines {
   let first = 0;
   while (first < PIXELS && now[first] === shown[first]) first++;
   if (first === PIXELS) return NO_LINES;
   let last = PIXELS - 1;
   while (now[last] === shown[last]) last--;
-  shown.set(now);
+  if (!(shown instanceof Uint32Array)) shown.set(now);
   return { from: first >> 8, to: (last >> 8) + 1 };
 }
 

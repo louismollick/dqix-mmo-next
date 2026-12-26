@@ -96,6 +96,17 @@ class TextureMemory {
     );
   }
 
+  letter(ink: Ink, image: number, palette: number, by: number) {
+    if (!mayBeLetter(image)) return;
+    const address = (image & 0xffff) << 3;
+    const slot = this.dots[address >> 17] ?? -1;
+    if (slot < 0) return;
+    const ref = this.memory.banks.glyphs.get(slot + (address & 0x1ffff));
+    if (!ref) return;
+    const bytes = this.read(this.palettes, 0x4000, (palette << 4) + 30, 2);
+    return inkTexture(ink, ref, RGB[(new Uint16Array(bytes.buffer)[0] ?? 0) & 0x7fff] ?? 0, by);
+  }
+
   /** The dots as red, green, blue, alpha bytes, row by row. */
   decode(image: number, palette: number): Uint32Array<ArrayBuffer> {
     const format = formatOf(image);
@@ -223,7 +234,7 @@ export class Textures {
     return captions(
       polygons,
       (image, palette) => this.get(image, palette).glyph,
-      this.ink.finder,
+      this.ink.fonts,
       this.ink.book,
       this.ink.names,
       this.text,
@@ -246,11 +257,9 @@ export class Textures {
       let glyph: Letter | undefined;
       if (caption && this.ink) bytes = this.ink.caption(caption, by);
       else {
-        const dots = this.source.decode(image, palette);
-        const inked =
-          this.ink && mayBeLetter(image) ? inkTexture(this.ink, dots, width, height, by) : undefined;
+        const inked = this.ink && this.source.letter(this.ink, image, palette, by);
         glyph = inked?.letter;
-        bytes = new Uint8Array((inked?.dots ?? dots).buffer);
+        bytes = new Uint8Array((inked?.dots ?? this.source.decode(image, palette)).buffer);
       }
       const isLetter = !!glyph || !!caption;
       const scale = isLetter ? by : 1;

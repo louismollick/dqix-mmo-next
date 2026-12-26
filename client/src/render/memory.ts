@@ -10,6 +10,7 @@ const PIECE = 10;
 
 /** One stretch of the DS's memory, with when each piece of it last changed. */
 export class Region {
+  readonly art = new Map<number, { sheet: string; offset: number; base?: Uint32Array }>();
   readonly tiles = new Map<number, Uint32Array>();
   readonly glyphs = new Map<number, MessageGlyph>();
   readonly bytes: Uint8Array;
@@ -29,6 +30,7 @@ export class Region {
   write(offset: number, data: Uint8Array, now: number) {
     this.bytes.set(data, offset);
     const end = offset + data.length;
+    if (this.art.size) for (let i = offset & ~31; i < end; i += 32) this.art.delete(i);
     if (this.tiles.size) for (let i = offset & ~31; i < end; i += 32) this.tiles.delete(i);
     if (this.glyphs.size) for (let i = offset & -GLYPH_SIZE; i < end; i += GLYPH_SIZE) this.glyphs.delete(i);
     this.changed.fill(now, offset >> PIECE, ((offset + data.length - 1) >> PIECE) + 1);
@@ -101,6 +103,15 @@ export class Memory {
   }
 
   private paint(region: Region, piece: Paint, offset: number) {
+    if ("sheet" in piece) {
+      for (let i = -offset & 31; i + 32 <= piece.length; i += 32)
+        region.art.set(offset + i, {
+          sheet: piece.sheet,
+          offset: piece.offset + i,
+          ...(piece.base && { base: piece.base }),
+        });
+      return;
+    }
     if (!("writers" in piece)) {
       region.glyphs.set(offset, piece);
       return;
@@ -128,6 +139,7 @@ export class Memory {
     this.now++;
     const tiles = rom && new Tiles(rom);
     this.regions.forEach(({ region, address }, i) => {
+      region.art.clear();
       region.tiles.clear();
       region.glyphs.clear();
       const data = memory[i];
@@ -142,7 +154,7 @@ export class Memory {
       }
       // Development snapshots already include the pre-encoding recipes.
       if (!origins) return;
-      for (const { start, end, offset, archive, tile } of origins) {
+      for (const { start, end, offset, archive, tile, map } of origins) {
         if (start < address || start >= address + region.size) continue;
         if (tile && tiles) {
           const writers = new Uint32Array(64);
@@ -156,6 +168,12 @@ export class Memory {
           const id = -archive - 1;
           const glyph = messageGlyph(start, offset, id % faces.length, Math.floor(id / faces.length));
           this.paint(region, glyph, glyph.address - address);
+        } else if (!map && !tile && archive >= 0 && address >= 0x06000000 && address < 0x06800000) {
+          this.paint(
+            region,
+            { address: start, sheet: String(archive), offset, length: end - start },
+            start - address,
+          );
         }
       }
     });
