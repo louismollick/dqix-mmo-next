@@ -214,6 +214,7 @@ if (import.meta.main) {
       const result = scenario(program, readFileSync(join(dir, name)), controls, expected);
       if (!expected) writeFileSync(path, `${result.rows.join("\n")}\n`, { mode: 0o600, flag: "wx" });
       misses += result.misses;
+      if (misses || program.missingArt) throw Error("Missing art");
       ticks += controls.length + 120;
     } catch (error) {
       throw new Error(`Original frame ${at}`, { cause: error });
