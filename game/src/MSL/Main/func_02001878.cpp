@@ -12,8 +12,6 @@ struct Struct_02001878_2 {
 struct Struct_02001878 {
     unsigned int accessState_0_0_ : 3;
     unsigned int unknown_0_3_ : 1;
-    unsigned char unknown_1_;
-    unsigned char hasError_2_;
 };
 
 struct Struct_02001878_3 {
@@ -21,7 +19,7 @@ struct Struct_02001878_3 {
     Struct_02001878_2 modeBits_4_;
     Struct_02001878 stateBits_8_;
     unsigned char unknown_c_;
-    unsigned char unknown_d_;
+    unsigned char hasError_d_;
     unsigned char unknown_e_[2];
     unsigned short unknown_10_[2];
     unsigned int unknown_14_;
@@ -48,7 +46,7 @@ extern "C" ARM int FlushStream_02001878(Struct_02001878_3* stream) {
         return func_0200173c();
     }
 
-    if (stream->stateBits_8_.hasError_2_ != 0 || stream->modeBits_4_.streamKind_0_7_ == 0) {
+    if (stream->hasError_d_ != 0 || stream->modeBits_4_.streamKind_0_7_ == 0) {
         return -1;
     }
 
@@ -70,7 +68,7 @@ extern "C" ARM int FlushStream_02001878(Struct_02001878_3* stream) {
     }
 
     if (func_020017f0(stream, 0) != 0) {
-        stream->stateBits_8_.hasError_2_ = 1;
+        stream->hasError_d_ = 1;
         stream->unknown_24_ = 0;
         return -1;
     }
