@@ -62,14 +62,17 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
     expect(sample).not.toHaveBeenCalled();
     expect(matrices).not.toHaveBeenCalled();
 
-    // A projection change is explicit. The joints can be reused, but the
-    // normal and position matrices still have to pass verification.
+    // Projection changes leave the skin root alone. Every matrix and
+    // submitted offset still has to match, even on an identical drawing.
     const projection = changed(3);
     const packed = pack(rom, projection, state);
     expect(sample).not.toHaveBeenCalled();
-    expect(matrices).toHaveBeenCalledTimes(1);
-    expect(expand(rom, packed)).toEqual(projection);
+    expect(matrices).not.toHaveBeenCalled();
+    const misplaced = transforms.slice();
+    misplaced[0] = 0;
+    expect(() => pack(rom, full, { ...state, transforms: misplaced })).toThrow("Invalid pose location");
     expect(() => pack(rom, changed(27, 4096), state)).toThrow("Pose mismatch");
+    expect(expand(rom, packed)).toEqual(projection);
 
     for (const at of transforms) {
       expect(() => pack(rom, changed(at), state)).toThrow("Pose mismatch");
