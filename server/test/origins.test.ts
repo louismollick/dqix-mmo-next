@@ -5,6 +5,7 @@ import { faces, GLYPH_SIZE, glyphOrigin, readFont } from "@dqix/rom/glyph";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { Reader, Writer } from "@dqix/wire/bytes";
+import { select, TextureReader, textureBytes } from "@dqix/wire/textures";
 import { border, rectangle, stamp, Tiles, WINDOW_TILES } from "@dqix/wire/tiles";
 import { Console, loadProgram } from "../src/console.ts";
 import { Origins } from "../src/origins.ts";
@@ -324,27 +325,29 @@ test.skipIf(!program)("the initial dialogue palette is a fixed local table even 
   if (!program) throw new Error("Missing program");
   const c = new Console(program, { bootTime: 1760000000 });
   for (let i = 0; i < 4; i++) c.frame({ buttons: 0 });
-  const dst = 0x06897c00;
-  const bytes = c.memory.slice(dst, dst + 32);
-  expect(bytes.some(Boolean)).toBe(true);
-  const index = new ArtIndex(program.rom),
-    reader = new ArtReader(program.rom),
-    out = new Writer();
-  for (const start of [0, 12]) {
-    out.clear();
-    const length = start ? 4 : 32;
-    index.upload(out, new Uint32Array(bytes.buffer, start, length / 4), dst + start, c.origins.ranges);
-    const packet = new Reader(out.bytes);
-    expect([packet.number(), packet.number(), packet.number(), packet.number(), packet.number()]).toEqual([
-      length * 2 + 1,
-      program.rom.files.length,
-      0,
-      2,
-      start,
-    ]);
-    expect(packet.isDone).toBe(true);
-    expect(reader.read(new Reader(out.bytes), length)).toEqual(bytes.slice(start, start + length));
-  }
+  const at = 0x97c00;
+  const [binding] = select(c.textures.physical, at, at + 32);
+  if (!binding) throw Error("Missing dialogue palette");
+  const packet = new Reader(Buffer.from(binding.name, "base64"));
+  expect([packet.number(), packet.number(), packet.number(), packet.number(), packet.number()]).toEqual([
+    65,
+    program.rom.files.length,
+    0,
+    2,
+    0,
+  ]);
+  expect(packet.isDone).toBe(true);
+  const reader = new TextureReader(new ArtReader(program.rom));
+  const palette = reader.resolve(binding);
+  expect(palette.bytes.some(Boolean)).toBe(true);
+  const fragment = select([binding], at + 12, at + 16);
+  expect(
+    textureBytes(
+      fragment.map((set) => reader.resolve(set)),
+      at + 12,
+      4,
+    ),
+  ).toEqual(palette.bytes.slice(12, 16));
 });
 
 test.skipIf(!debug)("window corners and edges cross tiles, overlap and survive a checkpoint", () => {
@@ -426,12 +429,13 @@ test("repeat draws reuse one stamp and leave room for an overlapping border", ()
     expect(() => tiles.draw({ fill: 0, stamps: [mark] })).toThrow();
 });
 
-test("animation curves and virtual palettes cannot masquerade as models", () => {
+test("animation clips cannot supply pixels and virtual palettes cannot supply model resources", () => {
   const rom = fixture();
   rom.file(0).set(new TextEncoder().encode("BCA0"));
   const reader = new ArtReader(rom);
   expect(() => reader.read(new Reader(Uint8Array.of(9, 0, 0, 0, 0)), 4)).toThrow();
-  expect(() => reader.mesh(new Reader(Uint8Array.of(0, 0, 0, 0, 0)), 4)).toThrow("Missing model");
+  const clip = { file: 0, member: 0, part: 0, offset: 0, length: 4, changes: [] };
+  expect(reader.model(clip)).toEqual(new TextEncoder().encode("BCA0"));
   const bytes = new Uint8Array(0xe8000);
   const header = new DataView(bytes.buffer);
   header.setUint32(0x44, 8, true);
@@ -444,7 +448,7 @@ test("animation curves and virtual palettes cannot masquerade as models", () => 
   source.files.push({ id: 0, start: 512, end: 1184 }, { id: 1, start: 1184, end: 2432 });
   header.setUint32(0x50, 2500, true);
   for (const [overlay, address, size] of [
-    [0, 0x02183488, 48],
+    [2, 0x0216cc86, 2],
     [4, 0x02166abc, 2],
     [23, 0x021dd328, 2],
     [28, 0x021d9178, 2],
@@ -459,10 +463,10 @@ test("animation curves and virtual palettes cannot masquerade as models", () => 
   expect(local.read(new Reader(Uint8Array.of(9, virtual, 0, 0, 0)), 4)).toEqual(
     Uint8Array.of(12, 34, 56, 78),
   );
-  // The staff roll uses the last of three local inks. No adjacent data is eligible.
+  // The staff roll uses the third of four local inks. No adjacent data is eligible.
   expect(local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 4)), 2)).toEqual(Uint8Array.of(42, 63));
-  expect(() => local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 6)), 2)).toThrow();
-  expect(() => local.mesh(new Reader(Uint8Array.of(virtual, 0, 0, 0, 0)), 4)).toThrow("palette");
+  expect(() => local.read(new Reader(Uint8Array.of(5, virtual, 0, 6, 8)), 2)).toThrow();
+  expect(() => local.model({ ...clip, file: virtual })).toThrow("Invalid model resource");
 });
 
 test.skipIf(!debug)("partial fills and lines crossing tiles survive copies without sending pixels", () => {

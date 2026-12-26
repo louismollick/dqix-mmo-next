@@ -66,7 +66,7 @@ type Vertex = {
 const cache = new WeakMap<Uint8Array, Mesh>();
 export type Mesh = ReturnType<typeof parse>;
 
-/** Decoder list bytes are immutable. Reusing an address with new bytes creates a new mesh. */
+/** A model binding owns immutable mesh bytes. Rebinding a handle creates a new mesh. */
 export function meshOf(bytes: Uint8Array) {
   let mesh = cache.get(bytes);
   if (!mesh) {

@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "NitroSDK/Cache.h"
 
@@ -32,5 +33,6 @@ extern "C" ARM void UpdatePanelColorPulse_ov000_02170b0c(Struct_ov000_02170b0c* 
     }
     int paletteOffset = (panel->memberIndex_4c_ + 2) << 5;
     CleanInvalidateCacheRange((const void*)(&data_ov000_02184288_arg), 2);
+    host_window_tint(&data_ov000_02184288_arg, data_ov000_02184288);
     LoadToSubBGStandardPalette(&data_ov000_02184288_arg, paletteOffset + 0x1e, 2);
 }

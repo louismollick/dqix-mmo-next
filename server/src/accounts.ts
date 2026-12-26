@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { createHash, randomBytes } from "node:crypto";
-import { readCollection, recordMaps } from "./collection.ts";
+import { readCollection, recordProgress } from "./collection.ts";
 import { storable, summarize } from "./save.ts";
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -204,7 +204,7 @@ export class Accounts {
       SELECT ?,?,?,? WHERE (SELECT COUNT(*) FROM heroes WHERE account=? AND deleted IS NULL)<4`)
         .run(id, account, Date.now(), save ?? null, account);
       if (!result.changes) return;
-      if (save) recordMaps(this.db, id, save);
+      if (save) recordProgress(this.db, id, save);
       return { id };
     })();
   }

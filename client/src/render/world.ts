@@ -267,7 +267,7 @@ export class World {
     private readonly memory: Memory,
     ink?: Ink,
   ) {
-    this.textures = new Textures(gl, memory, ink);
+    this.textures = new Textures(gl, ink);
     this.fill = newProgram(gl, VERTEX, FRAGMENT);
     this.meshFill = newProgram(gl, MESH_VERTEX, FRAGMENT);
     this.meshBuffers = new MeshBuffers(gl, this.meshFill);

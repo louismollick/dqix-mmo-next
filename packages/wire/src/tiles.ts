@@ -5,7 +5,7 @@ import { unfold } from "@dqix/rom/unfold";
 export type Tile = { fill: number; stamps: number[] };
 export const MAX_STAMPS = 12;
 export const WINDOW_TILES = "data/ani/windata3.bncg";
-const BORDER = 1 << 23;
+export const BORDER = 1 << 23;
 const SMALL = 1 << 8;
 const RECT = 1 << 24;
 
@@ -43,7 +43,8 @@ export class Tiles {
   #borders?: Uint8Array;
   constructor(private readonly rom: Rom) {}
 
-  draw({ fill, stamps }: Tile, base?: Uint8Array) {
+  /** Keep the last stamp on each dot, even when it wrote the same colour. */
+  draw({ fill, stamps }: Tile, base?: Uint8Array, writers?: Uint32Array) {
     const tile = new Uint8Array(32);
     if (base) tile.set(base);
     else tile.fill(fill);
@@ -54,7 +55,8 @@ export class Tiles {
         const right = ((mark >> 10) & 7) + 1,
           bottom = ((mark >> 13) & 7) + 1;
         if (left >= right || top >= bottom) throw new Error("Invalid tile rectangle");
-        for (let y = top; y < bottom; y++) for (let x = left; x < right; x++) dot(tile, x, y, mark & 15);
+        for (let y = top; y < bottom; y++)
+          for (let x = left; x < right; x++) dot(tile, x, y, mark & 15, writers, mark);
         continue;
       }
       if (mark >>> 24) throw new Error("Invalid tile stamp");
@@ -76,7 +78,7 @@ export class Tiles {
           for (let x = Math.max(0, left); x < Math.min(8, left + 8); x++) {
             const src = index * 32 + (y - top) * 4 + ((x - left) >> 1);
             const colour = ((sheet[src] ?? 0) >>> (((x - left) & 1) * 4)) & 15;
-            if (colour) dot(tile, x, y, colour);
+            if (colour) dot(tile, x, y, colour, writers, mark);
           }
         continue;
       }
@@ -95,14 +97,22 @@ export class Tiles {
       for (let x = Math.max(0, x0); x < Math.min(8, x0 + glyph.columns.length); x++) {
         const bits = glyph.columns[x - x0] ?? 0;
         for (let y = Math.max(0, top); y < Math.min(8, top + ROWS); y++)
-          if (bits & (1 << (y - top))) dot(tile, x, y, colour);
+          if (bits & (1 << (y - top))) dot(tile, x, y, colour, writers, mark);
       }
     }
     return tile;
   }
 }
 
-function dot(tile: Uint8Array, x: number, y: number, colour: number) {
+function dot(
+  tile: Uint8Array,
+  x: number,
+  y: number,
+  colour: number,
+  writers: Uint32Array | undefined,
+  mark: number,
+) {
+  if (writers) writers[y * 8 + x] = mark;
   const i = y * 4 + (x >> 1),
     shift = (x & 1) * 4;
   tile[i] = ((tile[i] ?? 0) & ~(15 << shift)) | (colour << shift);

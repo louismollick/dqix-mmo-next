@@ -39,3 +39,21 @@ test("a texture key changes the dimensions used by subsequent UV transforms", ()
   clip.tracks[0]?.(m, 0, textureSet(new Uint8Array(tex.buffer)));
   expect(m.uv[1]).toBe(48 | (24 << 16));
 });
+
+test("a lower-left pivot rotates a shifted 4x2 texture and preserves aspect", () => {
+  const m = new Material();
+  m.transform = true;
+  m.uv.set([0x38, 0x20004, 4096, 4096, 4096, 4096, 4096, 1024, 512]);
+  expect(m.textureMatrix).toEqual(
+    Int32Array.of(0, 2048, 0, 0, -8192, 0, 0, 0, 0, 0, 0, 0, 229376, 98304, 0, 4096),
+  );
+});
+
+test("texture scale rounds down before wrapping even beyond double precision", () => {
+  const max = 0x7fffffff;
+  const m = new Material();
+  m.transform = true;
+  m.uv.set([0x3e, 0x20004, max, 4096, -max, 4096, 4096 << 16, 0, 0]);
+  // -(2^31 - 1)^2 is one below a multiple of 4096.
+  expect(m.textureMatrix?.[0]).toBe(0xfffff);
+});

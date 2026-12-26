@@ -1,11 +1,16 @@
-import { texturePaletteSlots, textureSlots } from "@dqix/wire/ghost";
+import type { Rom } from "@dqix/rom/rom";
+import type { Origin, Paint } from "@dqix/wire/art";
 import { REGIONS } from "@dqix/wire/picture";
+import type { Textures } from "@dqix/wire/textures";
+import { Tiles } from "@dqix/wire/tiles";
 
 /** Memory is watched for changes in pieces of 1 KB. */
 const PIECE = 10;
 
 /** One stretch of the DS's memory, with when each piece of it last changed. */
 export class Region {
+  readonly art = new Map<number, { sheet: string; offset: number; base?: Uint32Array }>();
+  readonly tiles = new Map<number, Uint32Array>();
   readonly bytes: Uint8Array;
   readonly halves: Uint16Array;
   readonly words: Uint32Array;
@@ -22,6 +27,9 @@ export class Region {
   /** Puts bytes at an offset and marks them as changed at `now`. */
   write(offset: number, data: Uint8Array, now: number) {
     this.bytes.set(data, offset);
+    const end = offset + data.length;
+    if (this.art.size) for (let i = offset & ~31; i < end; i += 32) this.art.delete(i);
+    if (this.tiles.size) for (let i = offset & ~31; i < end; i += 32) this.tiles.delete(i);
     this.changed.fill(now, offset >> PIECE, ((offset + data.length - 1) >> PIECE) + 1);
   }
 
@@ -32,12 +40,18 @@ export class Region {
     for (let i = offset >> PIECE; i << PIECE < end; i++) last = Math.max(last, this.changed[i] ?? 0);
     return last;
   }
+
+  // Empty tiles carry no visible ink. They may ride in a merged transfer
+  // between two changed tiles, or be absent altogether on a fresh connection.
+  emptyTile(at: number) {
+    const first = (at & ~31) >> 2;
+    for (let i = first; i < first + 8; i++) if (this.words[i]) return false;
+    return true;
+  }
 }
 
-/** Where each video memory bank (A to I) starts in `Memory.banks`. */
-export const BANK_START = [
-  0, 0x20000, 0x40000, 0x60000, 0x80000, 0x90000, 0x94000, 0x98000, 0xa0000,
-] as const;
+/** Where each extended palette bank (E to I) starts in `Memory.banks`. */
+const BANK_START = { 4: 0, 5: 0x10000, 6: 0x14000, 7: 0x18000, 8: 0x20000 } as const;
 
 /** What one of the two 2D chips reads. */
 export type Chip = {
@@ -68,7 +82,8 @@ export class Memory {
   /** The 3D chip's colours and tables, from address 0x04000330. */
   readonly tables = this.at(0x04000330);
   readonly palettes = this.at(0x05000000);
-  readonly banks = this.at(0x06800000);
+  readonly banks = this.at(0x06880000);
+  textures: Textures = [];
   readonly spriteLists = this.at(0x07000000);
   readonly main: Chip = {
     registers: this.at(0x04000000),
@@ -84,15 +99,51 @@ export class Memory {
   };
 
   /** Bytes the game wrote at an address since the last picture. */
-  write(address: number, data: Uint8Array) {
+  write(address: number, data: Uint8Array, paint?: readonly Paint[]) {
     const found = this.regions.find((r) => address >= r.address && address < r.address + r.region.size);
-    found?.region.write(address - found.address, data, this.now);
+    if (!found) return;
+    found.region.write(address - found.address, data, this.now);
+    if (paint) for (const piece of paint) this.paint(found.region, piece, piece.address - found.address);
+  }
+
+  private paint(region: Region, piece: Paint, offset: number) {
+    if ("sheet" in piece) {
+      for (let i = -offset & 31; i + 32 <= piece.length; i += 32) {
+        if (region.emptyTile(offset + i)) continue;
+        region.art.set(offset + i, {
+          sheet: piece.sheet,
+          offset: piece.offset + i,
+          ...(piece.base && { base: piece.base }),
+        });
+      }
+      return;
+    }
+    const { writers } = piece;
+    if (writers.length === 64 && !(offset & 31)) {
+      if (!region.emptyTile(offset)) region.tiles.set(offset, writers);
+      return;
+    }
+    // Clipped uploads can split one tile into several ordered pieces.
+    for (let i = 0; i < writers.length; i++) {
+      const dot = offset * 2 + i;
+      const at = (dot >> 6) * 32;
+      let tile = region.tiles.get(at);
+      if (!tile) {
+        if (region.emptyTile(at)) continue;
+        tile = new Uint32Array(64);
+        region.tiles.set(at, tile);
+      }
+      tile[dot & 63] = writers[i] ?? 0;
+    }
   }
 
   /** Takes over a whole picture's memory (in REGIONS' order), noticing by itself what is different. */
-  load(memory: readonly Uint8Array[]) {
+  load(memory: readonly Uint8Array[], origins?: readonly Origin[], rom?: Rom) {
     this.now++;
-    this.regions.forEach(({ region }, i) => {
+    const tiles = rom && new Tiles(rom);
+    this.regions.forEach(({ region, address }, i) => {
+      region.art.clear();
+      region.tiles.clear();
       const data = memory[i];
       if (!data) return;
       const words =
@@ -102,6 +153,26 @@ export class Memory {
         let same = words !== undefined;
         for (let w = from >> 2; same && w < end >> 2; w++) same = words?.[w] === region.words[w];
         if (!same) region.write(from, data.subarray(from, end), this.now);
+      }
+      // Development snapshots already include the pre-encoding recipes.
+      if (!origins) return;
+      for (const { start, end, offset, archive, tile, map } of origins) {
+        if (start < address || start >= address + region.size) continue;
+        if (tile && tiles) {
+          const writers = new Uint32Array(64);
+          tiles.draw(tile, undefined, writers);
+          this.paint(
+            region,
+            { address: start, writers: writers.subarray(2 * offset, 2 * (offset + end - start)) },
+            start - address,
+          );
+        } else if (!map && !tile && archive >= 0 && address >= 0x06000000 && address < 0x06800000) {
+          this.paint(
+            region,
+            { address: start, sheet: String(archive), offset, length: end - start },
+            start - address,
+          );
+        }
       }
     });
   }
@@ -120,15 +191,6 @@ export class Memory {
   private use(bank: number): { purpose: number; place: number } | undefined {
     const control = this.bankUse.bytes[bank < 7 ? bank : bank + 1] ?? 0;
     return control & 0x80 ? { purpose: control & 7, place: (control >> 3) & 3 } : undefined;
-  }
-
-  /** Where in `banks` each 128 KB of the texture memory is, or -1. */
-  textureSlots(): number[] {
-    return textureSlots(this.bankUse.bytes);
-  }
-
-  texturePaletteSlots(): number[] {
-    return texturePaletteSlots(this.bankUse.bytes);
   }
 
   /** Where in `banks` a background's extended palettes are (slot 0 to 3), or -1. */

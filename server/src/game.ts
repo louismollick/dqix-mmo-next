@@ -3,7 +3,7 @@ import type { HeroCollection, TitleId } from "@dqix/wire/collection";
 import type { Opening } from "@dqix/wire/messages";
 import { packPicture, unpackPicture } from "@dqix/wire/picture";
 import { readSnapshot, writeSnapshot } from "./checkpoint.ts";
-import { readCollection, recordMaps } from "./collection.ts";
+import { readCollection, recordProgress } from "./collection.ts";
 import { BUTTONS, Console, type Guest, type Input, type Language, type Program } from "./console.ts";
 import { takePicture } from "./picture.ts";
 import { hasAdventureLog, hasQuickSave, resumeSlot, SLOT, storable, summarize } from "./save.ts";
@@ -313,8 +313,9 @@ export class Game {
       .run(Number(automatic), save, Date.now(), this.hero);
     this.db.query("INSERT OR REPLACE INTO portable VALUES (?,?)").run(this.hero, this.frame);
     this.#save = save.slice();
-    this.title = readCollection(save)?.titles[0] ?? null;
-    return recordMaps(this.db, this.hero, save);
+    const { title, firsts } = recordProgress(this.db, this.hero, save);
+    this.title = title;
+    return firsts;
   }
 
   beforeFrame() {

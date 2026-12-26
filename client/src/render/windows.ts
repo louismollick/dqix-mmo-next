@@ -5,7 +5,7 @@
  *
  * The game draws some windows in 3D, as flat squares, and some in 2D; each kind is found in its own way.
  */
-import { type FlatPicture, HEIGHT, HOW, ON_TOP, WIDTH } from "./flat.ts";
+import { BRUSH, type FlatPicture, HEIGHT, HOW, ON_TOP, WIDTH } from "./flat.ts";
 import { NO_CORNER, type Polygons } from "./geometry.ts";
 import { meshBounds } from "./mesh.ts";
 import { formatOf } from "./textures.ts";
@@ -310,17 +310,13 @@ function connected(group: Uint8Array, end: number) {
   return out;
 }
 
-/** Whether sprites draw a white line across the top of these cells, as around a window. */
-function hasFrame(picture: FlatPicture, box: Box): boolean {
-  const across = wide(box) * 8 + 8;
-  for (let y = box.top * 8; y < Math.min(HEIGHT, box.top * 8 + 12); y++) {
-    let white = 0;
-    for (let i = y * WIDTH + box.left * 8; i < y * WIDTH + box.left * 8 + across; i++) {
-      const c = picture.front[i] ?? 0;
-      const isWhite = (c & 63) >= 52 && ((c >> 8) & 63) >= 52 && ((c >> 16) & 63) >= 52;
-      if (isWhite && ((picture.layers[i] ?? 0) & 15) === ON_TOP.SPRITE) white++;
+/** Window pieces in the sprite layer move together, even during palette fades. */
+function hasFrame(picture: FlatPicture, box: Box) {
+  for (let y = box.top * 8; y <= box.bottom * 8 + 7; y++)
+    for (let x = box.left * 8; x <= box.right * 8 + 7; x++) {
+      const i = y * WIDTH + x;
+      if (picture.brushes[i] === BRUSH.BORDER && ((picture.layers[i] ?? 0) & 15) === ON_TOP.SPRITE)
+        return true;
     }
-    if (white >= across * 0.6) return true;
-  }
   return false;
 }

@@ -50,14 +50,20 @@ void DMAMemsetSynchronous(int channel, unsigned int dst, unsigned int value, uns
     SetIRQInterruptState(prior);
 }
 
-void DMAMemcpySynchronous(int channel, unsigned int src, unsigned int dst, unsigned int len)
+unsigned int RecordWordDMA(int channel, unsigned int src, unsigned int dst, unsigned int len)
 {
     checkSource(channel, src);
     checkSource(channel, src + len);
-    if (!len) return;
+    if (!len) return 0;
     unsigned int count = (len >> 2) & COUNT_MASK;
     recordTransfer(channel, src, dst, WORDS | count);
-    if (dst >> 24 != 4) func_020ca408((const void*)src, (void*)dst, count * 4);
+    return count * 4;
+}
+
+void DMAMemcpySynchronous(int channel, unsigned int src, unsigned int dst, unsigned int len)
+{
+    unsigned int bytes = RecordWordDMA(channel, src, dst, len);
+    if (bytes && dst >> 24 != 4) func_020ca408((const void*)src, (void*)dst, bytes);
 }
 
 void DMAMemcpySynchronous16Bit(int channel, unsigned int src, unsigned int dst, unsigned int len)

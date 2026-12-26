@@ -1,4 +1,3 @@
-#include "host.h"
 #include <globaldefs.h>
 #include "std_library_functions.h"
 #include "NitroSDK/Cache.h"
@@ -86,7 +85,6 @@ extern "C" ARM void ShowLoadingIndicator_020db3f4(struct Struct_020db3f4* indica
     CleanCacheRange(indicator->pCharacterData_40_, indicator->characterDataSize_44_);
 
     char* backdropCharacterData = (char*)objVRAM + backdropCharacterDataOffset;
-    // The upload below copies VRAM onto itself, so record the fill here.
     int fill = -1;
     if (indicator->isScreenBlanked_53_ == 0 || indicator->brightness_6a_ == 0)
         fill = 0;
@@ -94,10 +92,7 @@ extern "C" ARM void ShowLoadingIndicator_020db3f4(struct Struct_020db3f4* indica
         fill = 0xff;
     else if (indicator->brightness_6a_ == 16)
         fill = 0xee;
-    if (fill >= 0) {
-        host_map_row(nullptr, backdropCharacterData, 0x800, fill);
-        memset(backdropCharacterData, fill, 0x800);
-    }
+    if (fill >= 0) memset(backdropCharacterData, fill, 0x800);
 
     CleanInvalidateCacheRange((const void*)(backdropCharacterData), 0x800);
     gLoadToObjVRAMProcs_020f28ec[indicator->isSubScreen_3c_](backdropCharacterData, backdropCharacterDataOffset, 0x800);

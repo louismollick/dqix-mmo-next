@@ -2,7 +2,7 @@ import type { TextBox } from "../game/reader-text";
 import { type Dictionary, dialogue, lookup } from "../language";
 import { LABEL_GAP, type ShownLetter } from "./flat.ts";
 import type { Polygons } from "./geometry.ts";
-import type { Letter, LetterFinder } from "./letters.ts";
+import type { Fonts, Letter } from "./letters.ts";
 
 // The tile path positions each glyph individually. Joining scripts and
 // combining sequences need a whole line from the browser's text shaper.
@@ -17,7 +17,7 @@ export type DisplayLetter = ShownLetter & { label?: string; width?: number };
  * ink remains in charge of colour, layering, masking and touch targets. */
 export function localize(
   letters: ShownLetter[],
-  finder: Pick<LetterFinder, "glyphOf">,
+  fonts: Pick<Fonts, "glyphOf">,
   book: Dictionary,
   names: ReadonlySet<string>,
   boxes?: TextBox[],
@@ -37,7 +37,7 @@ export function localize(
         l.isSprite === source.isSprite,
     )
   ) {
-    const key = sorted.map((l) => finder.glyphOf(l).text || "\0").join("");
+    const key = sorted.map((l) => fonts.glyphOf(l).text || "\0").join("");
     const boxed = source.y === 126 && source.x <= 16;
     const lines = (boxed ? dialogue(book, key, names) : book.centered.get(key))?.split("\n");
     if (lines && lines.length <= 3 && lines.every((line) => line.length <= 50 && separate(line))) {
@@ -91,7 +91,7 @@ export function localize(
         current.x - end >= LABEL_GAP
       )
         break;
-      const shape = finder.glyphOf(current);
+      const shape = fonts.glyphOf(current);
       if (current.x - end > 2) key += " ";
       key += shape.text || "\0";
       end = current.x + shape.columns.length;
@@ -138,7 +138,7 @@ type Quad = { index: number; text: string; x: number; y: number; end: number; fo
 export function captions(
   p: Polygons,
   glyphAt: (image: number, palette: number) => Letter | undefined,
-  finder: Pick<LetterFinder, "glyphOf">,
+  fonts: Pick<Fonts, "glyphOf">,
   book: Dictionary,
   names: ReadonlySet<string>,
   boxes?: TextBox[],
@@ -182,7 +182,7 @@ export function captions(
     )
       continue;
     missing.delete(i);
-    const shape = finder.glyphOf(letter);
+    const shape = fonts.glyphOf(letter);
     const item = {
       index: i,
       x,

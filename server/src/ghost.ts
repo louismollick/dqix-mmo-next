@@ -1,20 +1,10 @@
 import { ArtReader } from "@dqix/wire/art";
 import { MODEL_CONFIG } from "@dqix/wire/commands";
-import {
-  BITS,
-  COLOURS,
-  formatOf,
-  type Ghost,
-  heightOf,
-  PALETTES,
-  type ProjectedGhost,
-  texturePaletteSlots,
-  textureSlots,
-  widthOf,
-} from "@dqix/wire/ghost";
+import { BITS, COLOURS, formatOf, type Ghost, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
 import { MODEL, readModel } from "@dqix/wire/model";
 import { dictionary } from "@dqix/wire/model/materials";
 import { MAX_DRAWING } from "@dqix/wire/picture";
+import { type Binding, select } from "@dqix/wire/textures";
 import type { Console } from "./console.ts";
 import type { Game } from "./game.ts";
 import { readVitals } from "./vitals.ts";
@@ -33,52 +23,13 @@ export function fieldHero(c: Console, vitals = readVitals(c)) {
   return { place, words, begin, end };
 }
 
-type VisibleGhost = ProjectedGhost & { hero: string };
+type VisibleGhost = Ghost & { hero: string };
 type Capture = {
-  spans: [number, Uint8Array][];
+  bindings: readonly Binding[];
   model: VisibleGhost;
 };
 const previous = new WeakMap<Console, Capture>();
 const readers = new WeakMap<Console["models"]["program"], ArtReader>();
-
-type Snapshot = (from: number, size: number, old?: Uint8Array) => Uint8Array;
-
-/** Copy exactly the spans named by the Hero's materials, even across a
- * bank boundary. Do not send the other console's VRAM or bank registers. */
-function materials(snapshot: Snapshot, old?: Ghost) {
-  const control = snapshot(0x04000240, 7);
-  const dots = textureSlots(control);
-  const colours = texturePaletteSlots(control);
-  const addresses = new Map<number, number>();
-  const textures: Ghost["textures"] = new Map();
-  function copy(slots: number[], size: number, start: number, length: number, base: number) {
-    for (let at = start; at < start + length; ) {
-      const bank = slots[Math.floor(at / size)];
-      if (bank === undefined || bank < 0) return false;
-      const offset = at % size;
-      const span = Math.min(start + length - at, size - offset);
-      const from = 0x06800000 + bank + offset;
-      if ((textures.get(base + at)?.length ?? 0) < span) {
-        textures.set(base + at, snapshot(from, span, old?.textures.get(base + at)));
-        addresses.set(base + at, from);
-      }
-      at += span;
-    }
-    return true;
-  }
-  function add(image: number, palette: number) {
-    const format = formatOf(image);
-    // Hero materials use fixed palettes. A compressed 4x4 image would need
-    // its block table and individual colour ranges, never a whole palette bank.
-    if (format === 5) return false;
-    const length = (widthOf(image) * heightOf(image) * (BITS[format] ?? 0)) >> 3;
-    return (
-      copy(dots, 0x20000, (image & 0xffff) << 3, length, 0) &&
-      copy(colours, 0x4000, palette << (format === 2 ? 3 : 4), (COLOURS[format] ?? 0) * 2, PALETTES)
-    );
-  }
-  return { textures, addresses, add };
-}
 
 /** The local picture and every eligible viewer read the same post-movement drawing. */
 class Field {
@@ -96,33 +47,31 @@ class Field {
     if (this.current !== undefined) return this.current ?? undefined;
     const { words } = this.hero;
     const old = previous.get(this.c);
-    const { memory, origins } = this.c;
+    const bindings = this.c.textures.bindings();
     if (
       old &&
       old.model.hero === hero &&
-      old.model.source?.origins === origins.ranges &&
+      old.bindings === bindings &&
       !Buffer.compare(
         new Uint8Array(words.buffer, words.byteOffset, words.byteLength),
         new Uint8Array(old.model.drawing.buffer, old.model.drawing.byteOffset, old.model.drawing.byteLength),
-      ) &&
-      old.spans.every(([from, data]) => !Buffer.compare(memory.subarray(from, from + data.length), data))
+      )
     ) {
       this.current = old.model;
       return this.current;
     }
-    const spans: Capture["spans"] = [];
-    const model = modelOf(words, this.c, old?.model, spans);
+    const model = modelOf(words, this.c);
     if (!model) {
       this.current = null;
       return;
     }
     this.current = { ...model, hero };
-    previous.set(this.c, { spans, model: this.current });
+    previous.set(this.c, { bindings, model: this.current });
     return this.current;
   }
 }
 
-/** Discard after each tick. Even unchanged commands can point at new mesh or texture bytes. */
+/** Discard after each tick. Even unchanged commands can refer to new texture bytes. */
 export class FieldModels {
   private readonly fields = new Map<Console, Field>();
 
@@ -148,27 +97,21 @@ export class FieldModels {
   }
 }
 
-export function modelOf(
-  source: Uint32Array,
-  other: Console,
-  old?: Ghost,
-  spans?: Capture["spans"],
-): ProjectedGhost | undefined {
-  const snapshot: Snapshot = (from, size, before) => {
-    const bytes = other.memory.subarray(from, from + size);
-    const data = before && before.length === size && !Buffer.compare(bytes, before) ? before : bytes.slice();
-    spans?.push([from, data]);
-    return data;
-  };
+export function modelOf(source: Uint32Array, other: Console): Ghost | undefined {
   const drawing = source.slice();
-  const bank = materials(snapshot, old);
+  const bindings = other.textures.bindings();
+  if (!bindings.length) return;
+  const needed = new Map<number, number>();
+  function include(start: number, length: number) {
+    if (length) needed.set(start, Math.max(needed.get(start) ?? 0, start + length));
+  }
   const { program } = other.models;
   let reader = readers.get(program);
   if (!reader) {
     reader = new ArtReader(program.rom);
     readers.set(program, reader);
   }
-  // Equipment selects textures in private VRAM. Find those bindings in
+  // Select only the images and colours named by this Hero from
   // the same immutable resource snapshot the browser will use, even if
   // the game has already changed gear or freed the temporary inn model.
   for (let at = 0; at < drawing.length; ) {
@@ -185,15 +128,28 @@ export function modelOf(
       const offsets = dictionary(d, table + 4, (p) => table + d.getUint32(p, true));
       for (const p of offsets) {
         const image = d.getUint32(p + 20, true);
-        if (formatOf(image) && !bank.add(image, d.getUint16(p + 28, true) & 0x1fff)) return;
+        const format = formatOf(image);
+        if (!format) continue;
+        // Hero materials use fixed palettes, never 4x4 blocks.
+        if (format === 5) return;
+        const palette = d.getUint16(p + 28, true) & 0x1fff;
+        include((image & 0xffff) << 3, (widthOf(image) * heightOf(image) * (BITS[format] ?? 0)) >> 3);
+        include(PALETTES + (palette << (format === 2 ? 3 : 4)), (COLOURS[format] ?? 0) * 2);
       }
     }
     at += 1 + (header >>> 8);
   }
-  return {
-    drawing,
-    lists: new Map(),
-    textures: bank.textures,
-    source: { addresses: bank.addresses, origins: other.origins.ranges },
-  };
+  const textures: Binding[] = [];
+  let last = 0;
+  for (const [from, end] of [...needed].sort(([a], [b]) => a - b)) {
+    if (end <= last) continue;
+    last = Math.max(last, from);
+    for (const piece of select(bindings, last, end)) {
+      if (piece.start !== last) return;
+      textures.push(piece);
+      last = piece.end;
+    }
+    if (last !== end) return;
+  }
+  return { drawing, textures };
 }

@@ -1,7 +1,4 @@
-/**
- * The game's two fonts, from the player's ROM: letters of one bit a dot, 12 rows high. They are what the
- * letters in a picture are recognised by (letters.ts).
- */
+/** The player's local font sheets supply metrics, symbols and character names. */
 import { readFont } from "@dqix/rom/glyph";
 
 export { ROWS } from "@dqix/rom/glyph";

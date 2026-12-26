@@ -1,3 +1,4 @@
+#include "host.h"
 #include "Filesystem/BackgroundLoader.h"
 #include "GameState/GameState.h"
 #include "GameState/Field3b0.h"
@@ -117,6 +118,7 @@ extern "C" ARM void SetUpEnemyAppearance_ov003_0217bf78(Struct_ov003_0217bf78_2 
         }
         SetUpEnemyAppearanceBG_ov003_0217cb3c(legacyBossMapGift, 0, 0);
         unsigned short *screenEntry = (unsigned short *) GetSubBG0ScreenBase();
+        host_map_row(nullptr, screenEntry, 0x1000, 0);
         for (int i = 0; i < 0x800; i++)
             *screenEntry++ = 0;
         *(volatile unsigned int *) 0x4001000 &= ~0x1f00;
