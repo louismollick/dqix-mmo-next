@@ -186,8 +186,7 @@ CBool SetROMFilesystemRoot(const char* path)
 
 void OnCartridgeDataLoadCompletion(NitroHandle* handle)
 {
-    int result = func_020d1198() ? NITRO_RESULT_5 : NITRO_RESULT_SUCCESS;
-    NitroHandle_OnTaskCompletion(handle, result);
+    NitroHandle_OnTaskCompletion(handle, NITRO_RESULT_SUCCESS);
 }
 
 int ROMFilesystemLoadProc(NitroHandle* handle, void* dst, unsigned offset, unsigned len)

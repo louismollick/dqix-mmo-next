@@ -3,8 +3,6 @@
 #include "NitroSDK/Interrupts.h"
 #include "host.h"
 
-extern "C" void func_020d1118();
-
 void LoadDataFromCartridgeToMemory(unsigned int dmaChannel,
     unsigned int cartridgeOffset, void* dest, unsigned int length,
     CardReadManager::CompletionCallback onComplete, NitroHandle* handle, CBool async)
@@ -23,7 +21,6 @@ void InitializeCardReading()
 
     readManager->flags = (1 << CARTRIDGE_READ_CONTEXT_FLAG_0);
     InitializeCardReadManager();
-    func_020d1118();
 }
 
 void CartridgeReadContextLoop()

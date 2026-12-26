@@ -10,10 +10,7 @@ extern "C"
     HostInput gInput;
 }
 
-#define ANSWERED_CHANNELS 0x7b80 // no clock, touch or wireless requests
-
 #define SHARED(type, address) (*(volatile type*)(address))
-static unsigned int* const registeredHandlers = (unsigned int*)0x027fff88; // [0] the game's, [1] the ARM7's
 static IPCCommandHandler handlers[32];
 
 void Reply(unsigned int channel, unsigned int argument)
@@ -22,15 +19,11 @@ void Reply(unsigned int channel, unsigned int argument)
     gHost.replies[gHost.pendingReplies++] = { channel, argument, 0 };
 }
 
-void InitializeInterProcessorCommunication() { ZeroInitializeIPCCommandHandling(); }
-
-void ZeroInitializeIPCCommandHandling()
+void InitializeInterProcessorCommunication()
 {
     static bool isInitialized;
     if (isInitialized) return;
     isInitialized = true;
-    registeredHandlers[IPCSide_Arm9] = 0;
-    registeredHandlers[IPCSide_Arm7] = ANSWERED_CHANNELS;
     SetInterruptHandler(IRQ_MASK_FIFO_RECEIVE_NOT_EMPTY, (const void*)&HandleCommandReceivedFromArm7);
     EnableSpecificInterrupts(IRQ_MASK_FIFO_RECEIVE_NOT_EMPTY);
 }
@@ -38,11 +31,7 @@ void ZeroInitializeIPCCommandHandling()
 void SetArm9IPCCommandHandler(int channel, IPCCommandHandler handler)
 {
     handlers[channel] = handler;
-    if (handler != NULL) registeredHandlers[IPCSide_Arm9] |= 1u << channel;
-    else registeredHandlers[IPCSide_Arm9] &= ~(1u << channel);
 }
-
-bool IsIPCCommandHandlerRegistered(int channel, IPCSide side) { return registeredHandlers[side] & (1u << channel); }
 
 void HandleCommandReceivedFromArm7()
 {
@@ -148,28 +137,11 @@ extern "C" int func_020d0fc4(CardReadManager* manager, int command, int /*retrie
     return true;
 }
 
-// ---- requests
-
-IPCResult SendCommandToArm7(int channel, int argument, bool /*flag*/)
+// Power requests span several words. The first carries the command,
+// and the last queues its reply for the next interrupt.
+extern "C" void func_020ce870(int argument)
 {
-    // Power requests are several words: bit 25 on the first, which
-    // holds the command, and bit 24 on the last.
     static unsigned int powerCommand;
-    unsigned int command = (argument & 0x7f00) >> 8;
-    if (channel == POWER)
-    {
-        if (argument & 0x02000000) powerCommand = command;
-        command = powerCommand;
-        if (!(argument & 0x01000000)) return IPCResult_Success;
-    }
-    switch (channel)
-    {
-    case POWER:
-        Reply(POWER, command << 8);
-        break;
-    case RESET:
-        Reply(RESET, 0x1000);
-        break;
-    }
-    return IPCResult_Success;
+    if (argument & 0x02000000) powerCommand = argument & 0x7f00;
+    if (argument & 0x01000000) Reply(POWER, powerCommand);
 }
