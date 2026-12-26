@@ -62,7 +62,7 @@ export type Shown = {
   movie: Movie | null;
 };
 
-function validateDrawing(drawing: Uint32Array, begin = 0, end = 0, commands?: Command[]) {
+function validateDrawing(drawing: Uint32Array, commands?: Command[]) {
   let expanded = drawing.length;
   if (expanded > MAX_DRAWING) throw new Error("Oversized drawing");
   for (let i = 0; i < drawing.length; ) {
@@ -72,8 +72,6 @@ function validateDrawing(drawing: Uint32Array, begin = 0, end = 0, commands?: Co
     const count = op === (MODEL_CONFIG & 255) ? configArgs(drawing, i - 1) : header >>> 8;
     const expected = op === MODEL ? count : (kind?.args ?? COMMAND_WORDS[op]);
     if (count !== expected || i + count > drawing.length) throw new Error("Invalid drawing command");
-    if ((i <= begin && begin < i + count) || (i <= end && end < i + count))
-      throw Error("Drawing range splits a command");
     if (kind) {
       const size = kind.size(drawing, i - 1);
       expanded += size - count - 1;
@@ -85,9 +83,9 @@ function validateDrawing(drawing: Uint32Array, begin = 0, end = 0, commands?: Co
 }
 
 /** Live updates and offline pictures share the same command expansion. */
-export function decodeDrawing(raw: Uint32Array, begin = 0, end = 0) {
+export function decodeDrawing(raw: Uint32Array) {
   const commands: Command[] = [];
-  validateDrawing(raw, begin, end, commands);
+  validateDrawing(raw, commands);
   return { drawing: expandCommands(raw, commands), commands };
 }
 
@@ -399,6 +397,17 @@ export class Decoder {
     if (extras.guestModels) this.#guests = this.readGuests(extras.guestModels, this.#guests);
     if (extras.scene) this.#scene = extras.scene;
     if (extras.movie !== undefined) this.#movie = extras.movie && this.#art.movies.resolve(extras.movie);
+    if (this.#scene.hero) {
+      const [begin, end] = this.#scene.hero;
+      if (
+        !Number.isInteger(begin) ||
+        !Number.isInteger(end) ||
+        begin < 0 ||
+        begin >= end ||
+        end > this.#raw.length
+      )
+        throw Error("Invalid Hero range");
+    }
     const scene = expandedScene(this.#scene, this.#commands);
     const camera = this.#scene.hero && this.#raw.subarray(...this.#scene.hero);
     this.#projected = this.#ghosts.map((model, i) => {

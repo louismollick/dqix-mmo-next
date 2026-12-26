@@ -21,7 +21,7 @@ test("Hero setup restores all light registers and leaves adjacent commands untou
   const { drawing: restored, commands } = decodeDrawing(source);
   const scene = { map: "", place: 1, overlays: [], hero: [70, 132] as [number, number] };
   expect(expandedScene(scene, commands).hero).toEqual([85, 162]);
-  expect(() => decodeDrawing(source, 71, 132)).toThrow("splits a command");
+  expect(() => expandedScene({ ...scene, hero: [71, 132] }, commands)).toThrow("inside Hero");
   expect(() => expandedScene({ ...scene, hero: [70, 131] }, commands)).toThrow("inside Hero");
   expect(restored).toEqual(Uint32Array.of(...next, ...expected, ...next, ...expected, ...next));
   expect(decodeDrawing(restored).drawing).toBe(restored);

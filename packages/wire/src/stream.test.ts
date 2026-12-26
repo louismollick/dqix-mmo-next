@@ -147,6 +147,7 @@ test("message letters scroll without shifting portraits or corrupting later draw
   expect(previous.drawing).toEqual(view.drawing);
   expect(previous.scene.hero).toEqual([0, 3]);
   view.scene.hero = [9, 12];
+  expect(() => decoder.decode(encoder.background(view))).toThrow("Invalid Hero range");
 });
 
 test("animated sprite pieces retain palette units, tint and both dimensions beside text", () => {
@@ -164,7 +165,6 @@ test("animated sprite pieces retain palette units, tint and both dimensions besi
   ));
   expect(drawing[30]).toBe(0x02000100);
   expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
-  expect(() => decodeDrawing(raw, 3, 7)).toThrow("splits a command");
 });
 
 test("window borders resize across updates without moving the following portrait", () => {
