@@ -287,6 +287,18 @@ extern "C" void WriteGeometry(unsigned int base, unsigned int value, unsigned in
     }
 }
 
+// These five material commands have no matrix or visibility side effects.
+// Record them directly, in the same order as the packed FIFO submission.
+void DrawMaterial(unsigned int diffuse, unsigned int specular, unsigned int polygon,
+    unsigned int texture, unsigned int palette)
+{
+    write(0x130); write(diffuse);
+    write(0x131); write(specular);
+    write(0x129); write(polygon);
+    write(0x12a); write(texture);
+    write(0x12b); write(palette);
+}
+
 /** A list of commands that is drawn as it is: the client has it from the ROM. */
 void DrawFromMemory(const void* list, unsigned int length)
 {

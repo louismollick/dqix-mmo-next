@@ -45,6 +45,8 @@ void OverlayLoaded(int overlayId);
 /** One picture's 3D: commands of the DS's 3D chip, each a word (its number, and from bit 8 how many words follow). */
 struct DrawList { unsigned int length, words[0x20000]; };
 #define DRAW_FROM_MEMORY 0xf0 // our own command: a list at an address, of so many bytes
+void DrawMaterial(unsigned int diffuse, unsigned int specular, unsigned int polygon,
+    unsigned int texture, unsigned int palette);
 void DrawFromMemory(const void* list, unsigned int length);
 void DrawMessageGlyph(int x, int y, int z, unsigned int texture, unsigned int palette, int colour, int alpha, int top);
 /** A write to one of the 3D chip's ports. */

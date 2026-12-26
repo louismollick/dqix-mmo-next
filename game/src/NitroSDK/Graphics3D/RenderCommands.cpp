@@ -332,6 +332,34 @@ static void RenderCommand_3(Nitro3DRenderCommandHandler* handler, int modifier)
     handler->instructionPointer += 2;
 }
 
+// Optional scale, rotation and translation follow the material in that order.
+// A set bit omits the corresponding fields and selects the identity component.
+static void ReadTextureTransform(MaterialRenderData* out, const Nitro3DMaterial* material)
+{
+    out->flags |= 8 | ((material->flags >> 1) & 7);
+    const char* next = (const char*)(material + 1);
+    if (!(material->flags & 2))
+    {
+        const auto* scale = (const Nitro3DMaterial::ExtensionData_Bit1*)next;
+        out->extensionScaleX = scale->scaleX;
+        out->extensionScaleY = scale->scaleY;
+        next += sizeof(*scale);
+    }
+    if (!(material->flags & 4))
+    {
+        const auto* rotation = (const Nitro3DMaterial::ExtensionData_Bit2*)next;
+        out->rotationSine = rotation->sine;
+        out->rotationCosine = rotation->cosine;
+        next += sizeof(*rotation);
+    }
+    if (!(material->flags & 8))
+    {
+        const auto* offset = (const Nitro3DMaterial::ExtensionData_Bit3*)next;
+        out->translateX = offset->translateX;
+        out->translateY = offset->translateY;
+    }
+}
+
 static void MaterialBindProc(Nitro3DRenderCommandHandler* handler, int modifier, Nitro3DMaterial* material, unsigned int idx)
 {
     handler->boundMaterial = idx;
@@ -386,43 +414,7 @@ static void MaterialBindProc(Nitro3DRenderCommandHandler* handler, int modifier,
         targetData->paramTEXIMAGE_PARAMS = material->paramTEXIMAGE_PARAMS;
         targetData->texturePaletteBase = material->texturePaletteVRAMOffset;
 
-        if (material->flags & 1)
-        {
-            intptr_t extensionDataAddress = (intptr_t)(material + 1);
-            if (!(material->flags & 2))
-            {
-                Nitro3DMaterial::ExtensionData_Bit1* extensionData =
-                    (Nitro3DMaterial::ExtensionData_Bit1*)extensionDataAddress;
-                targetData->extensionScaleX = extensionData->scaleX;
-                targetData->extensionScaleY = extensionData->scaleY;
-                extensionDataAddress += sizeof(*extensionData);
-            }
-            else
-                targetData->flags |= 1;
-
-            if (!(material->flags & 4))
-            {
-                Nitro3DMaterial::ExtensionData_Bit2* extensionData =
-                    (Nitro3DMaterial::ExtensionData_Bit2*)extensionDataAddress;
-                targetData->rotationSine = extensionData->sine;
-                targetData->rotationCosine = extensionData->cosine;
-                extensionDataAddress += sizeof(*extensionData);
-            }
-            else
-                targetData->flags |= 2;
-
-            if (!(material->flags & 8))
-            {
-                Nitro3DMaterial::ExtensionData_Bit3* extensionData =
-                    (Nitro3DMaterial::ExtensionData_Bit3*)extensionDataAddress;
-                targetData->translateX = extensionData->translateX;
-                targetData->translateY = extensionData->translateY;
-            }
-            else
-                targetData->flags |= 4;
-
-            targetData->flags |= 8;
-        }
+        if (material->flags & 1) ReadTextureTransform(targetData, material);
 
         Nitro3DRenderContext* modelData = handler->context;
         if (modelData->materialAnimations != NULL && TestBitfieldBit(modelData->animatedMaterials, idx))
@@ -445,20 +437,8 @@ static void MaterialBindProc(Nitro3DRenderCommandHandler* handler, int modifier,
         handler->flags &= ~(1 << RCH_FLAG_1);
         if (!(handler->flags & (1 << RCH_FLAG_8)))
         {
-            uint32_t commands[7];
-            commands[0] = COMBINE_GXFIFO_COMMANDS3(
-                GXFifoCommand_DiffuseAmbientReflect,
-                GXFifoCommand_SpecularReflectEmit,
-                GXFifoCommand_SetPolygonAttr);
-            commands[1] = targetData->paramDIF_AMB;
-            commands[2] = targetData->paramSPE_EMI;
-            commands[3] = targetData->paramPOLYGON_ATTR;
-            commands[4] = COMBINE_GXFIFO_COMMANDS2(
-                GXFifoCommand_SetTexImageParams,
-                GXFifoCommand_SetTexturePaletteBase);
-            commands[5] = targetData->paramTEXIMAGE_PARAMS;
-            commands[6] = targetData->texturePaletteBase;
-            Nitro3Di_SendFifoCommand(commands[0], &commands[1], 6);
+            DrawMaterial(targetData->paramDIF_AMB, targetData->paramSPE_EMI, targetData->paramPOLYGON_ATTR,
+                targetData->paramTEXIMAGE_PARAMS, targetData->texturePaletteBase);
 
             if (targetData->flags & (0x10 | 0x08))
                 handler->pfnTextureMatrixCreate(targetData);
@@ -1399,9 +1379,6 @@ static void RenderCommand_13(Nitro3DRenderCommandHandler* handler, int modifier)
 
 void Nitro3D_RenderMeshWithMaterial(Nitro3DModel* model, unsigned int materialIdx, unsigned int meshIdx, int bind)
 {
-    uint32_t commandParams[7];
-    MaterialRenderData targetData;
-    
     fix32_t upScale = model->upScale;
     if (upScale != 1 << 12)
     {
@@ -1414,73 +1391,21 @@ void Nitro3D_RenderMeshWithMaterial(Nitro3DModel* model, unsigned int materialId
 
     if (bind && materialIdx < model->numMaterials)
     {
-        Nitro3DModelMaterials* materialData;
-        if (model != NULL && model->materialsOffset != 0)
-            materialData = (Nitro3DModelMaterials*)((intptr_t)model + model->materialsOffset);
-        else
-            materialData = NULL;
+        Nitro3DMaterial* material = model->GetMaterialData()->GetMaterialByIndex(materialIdx);
+        uint32_t polygon = material->paramPOLYGON_ATTR;
+        if ((polygon & 0x1f0000) == 0) return;
+        if (material->flags & 0x20) polygon &= ~0x1f0000;
+        DrawMaterial(material->paramDIF_AMB, material->paramSPE_EMI, polygon,
+            material->paramTEXIMAGE_PARAMS, material->texturePaletteVRAMOffset);
 
-        Nitro3DMaterial* material = materialData->GetMaterialByIndex(materialIdx);
-
-        // if alpha = 0 don't draw
-        if ((material->paramPOLYGON_ATTR & 0x1f0000) == 0)
-            return;
-        
-        commandParams[0] = COMBINE_GXFIFO_COMMANDS3(
-            GXFifoCommand_DiffuseAmbientReflect,
-            GXFifoCommand_SpecularReflectEmit,
-            GXFifoCommand_SetPolygonAttr);
-        commandParams[1] = material->paramDIF_AMB;
-        commandParams[2] = material->paramSPE_EMI;
-        commandParams[3] = material->paramPOLYGON_ATTR;
-        // conditionally don't specify alpha?
-        if (material->flags & 0x20)
-            commandParams[3] &= ~0x001f0000;
-        // 2a = TEXIMAGE_PARAMS, 2b = PLTT_BASE
-        commandParams[4] = COMBINE_GXFIFO_COMMANDS2(
-            GXFifoCommand_SetTexImageParams,
-            GXFifoCommand_SetTexturePaletteBase);
-        commandParams[5] = material->paramTEXIMAGE_PARAMS;
-        commandParams[6] = material->texturePaletteVRAMOffset;
-        Nitro3Di_SendFifoCommand(commandParams[0], &commandParams[1], 6);
-        
         if (material->flags & 1)
         {
-            targetData.flags = 8;
+            MaterialRenderData targetData = {};
+            ReadTextureTransform(&targetData, material);
             targetData.materialWidth = material->width;
             targetData.materialHeight = material->height;
             targetData.materialScaleX = material->xScale;
             targetData.materialScaleY = material->yScale;
-            intptr_t extraDataAddr = (intptr_t)(material + 1);
-            if (material->flags & 2)
-                targetData.flags |= 1;
-            else
-            {
-                Nitro3DMaterial::ExtensionData_Bit1* ext = (Nitro3DMaterial::ExtensionData_Bit1*)extraDataAddr;
-                targetData.extensionScaleX = ext->scaleX;
-                targetData.extensionScaleY = ext->scaleY;
-                extraDataAddr += sizeof(*ext);
-            }
-
-            if (!(material->flags & 4))
-            {
-                Nitro3DMaterial::ExtensionData_Bit2* ext = (Nitro3DMaterial::ExtensionData_Bit2*)extraDataAddr;
-                targetData.rotationSine = ext->sine;
-                targetData.rotationCosine = ext->cosine;
-                extraDataAddr += sizeof(*ext);
-            }
-            else
-                targetData.flags |= 2;
-
-            if (!(material->flags & 8))
-            {
-                Nitro3DMaterial::ExtensionData_Bit3* ext = (Nitro3DMaterial::ExtensionData_Bit3*)extraDataAddr;
-                targetData.translateX = ext->translateX;
-                targetData.translateY = ext->translateY;
-            }
-            else
-                targetData.flags |= 4;
-
             if (g_nitro3DLoadMaterialTextureMatrixProcs[model->materialCallbackType])
                 g_nitro3DLoadMaterialTextureMatrixProcs[model->materialCallbackType](&targetData);
         }
