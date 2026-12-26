@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { faces, readFont } from "@dqix/rom/glyph";
+import { faces, GLYPH_SIZE, glyphOrigin, readFont } from "@dqix/rom/glyph";
 import { Rom } from "@dqix/rom/rom";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
 import { Reader, Writer } from "@dqix/wire/bytes";
@@ -159,6 +160,39 @@ test.skipIf(!debug)("the host repeats origins along with overlapping halfword an
       expect(c.memory.slice(o.start, o.end)).toEqual(Uint8Array.of(3, 5, 7, 9).slice(0, width));
     }
   }
+});
+
+test.skipIf(!debug)("message staging matches every original letter in all three styles", () => {
+  if (!program) throw new Error("Missing debug program");
+  const c = new Console(program, { bootTime: 1760000000 });
+  for (let frame = 0; frame < 1000; frame++) c.frame({ buttons: 0 });
+  const game = c.game as typeof c.game & {
+    GetFontGlyph_020425b4(index: number, font: number): number;
+    AddMessageGlyph_020459b8(window: number, index: number, glyph: number, font: number): number;
+  };
+  const window = 0x02200000;
+  c.memory.fill(0, window, window + 0x2100);
+  c.view.setUint32(window + 0x1e28, window + 0x2000, true);
+  const dst = c.view.getUint32(0x02107800, true);
+  const hash = createHash("sha256");
+  for (const font of faces.keys()) {
+    for (let id = 0; ; id++) {
+      const glyph = game.GetFontGlyph_020425b4(id, font);
+      if (!glyph) break;
+      for (const [style, flags] of [0, 2, 0x80].entries()) {
+        c.memory[window + 0x195b] = flags;
+        c.memory[window + 0x2cc] = 0; // Reuse the first bitmap and slot.
+        c.memory[window + 0x17b8] = 0;
+        game.AddMessageGlyph_020459b8(window, id, glyph, font);
+        const [origin] = c.origins.overlapping(dst, dst + GLYPH_SIZE);
+        expect(origin?.archive).toBe(glyphOrigin(font, style));
+        expect(origin?.offset).toBe(id * GLYPH_SIZE);
+        hash.update(c.memory.subarray(dst, dst + GLYPH_SIZE));
+      }
+    }
+  }
+  // Frozen from the original game's per-letter rasterizer.
+  expect(hash.digest("hex")).toBe("3a077842651c00bd5d9e1d11e2e841ad1c49a4f32bf0476d31b09d6e594c1f34");
 });
 
 test.skipIf(!debug)(

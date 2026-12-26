@@ -7,7 +7,7 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { faces, GLYPH_SIZE, glyphOrigin, ROWS, readFont, SMALL_GLYPHS } from "@dqix/rom/glyph";
+import { faces, GLYPH_SIZE, glyphOrigin, glyphTextures, ROWS, readFont, SMALL_GLYPHS } from "@dqix/rom/glyph";
 import {
   COUP_HIGHLIGHTS,
   coupHighlights,
@@ -276,8 +276,13 @@ export class Console {
         },
         host_glyph: (dst: number, glyph: number, font: number, style: number) => {
           const index = this.#glyph(glyph, font);
-          if (index !== undefined)
-            this.origins.read(dst, GLYPH_SIZE, index * GLYPH_SIZE, glyphOrigin(font, style));
+          const face = faces[font];
+          const sheet = face && glyphTextures(program.rom, face)[style];
+          if (index === undefined || !sheet || (index + 1) * GLYPH_SIZE > sheet.length)
+            throw Error("Invalid message glyph");
+          const offset = index * GLYPH_SIZE;
+          this.memory.set(sheet.subarray(offset, offset + GLYPH_SIZE), dst);
+          this.origins.read(dst, GLYPH_SIZE, offset, glyphOrigin(font, style));
         },
         host_guest: (reset: number) => {
           if (reset) {
