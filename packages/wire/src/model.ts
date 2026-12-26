@@ -1,6 +1,6 @@
 /** MODEL is one length-prefixed command. Handles are local to the drawing.
  * Header, model, context flags, drawing defaults, part, hook, upright axis,
- * joint/material cache keys, then joint source, material source and visibility.
+ * joint/material cache keys, then joint and material sources.
  * Each source names its own model and clips so a shared pose needs no previous frame.
  * Resource suffixes carry handle, file, member, part, offset, length, patch word count and patch words.
  * Clip times and weights have 12 fractional bits. Track entries are packed u16 pairs.
@@ -44,7 +44,7 @@ export function readModel(
         weight = next() | 0,
         texture = next();
       const count = next();
-      if (count > 64) throw Error("Invalid track count");
+      if (count > 255 || count > 2 * (end - i)) throw Error("Invalid track count");
       const tracks = new Uint16Array(words.buffer, words.byteOffset + i * 4, count);
       i += (count + 1) >> 1;
       return { handle, time, weight, texture, tracks };
@@ -52,7 +52,6 @@ export function readModel(
   }
   const model = next(),
     flags = next(),
-    config = next(),
     inline = !!next();
   const global = defaults();
   const part = next();
@@ -67,7 +66,6 @@ export function readModel(
     materialArray = next();
   const joints = { model: next(), clips: clips() };
   const materials = { model: next(), ...defaults(), clips: clips() };
-  const visibility = clips();
   while (i < end) {
     const handle = next(),
       file = next(),
@@ -91,7 +89,6 @@ export function readModel(
   return {
     model,
     flags,
-    config,
     inline,
     ...global,
     single,
@@ -102,7 +99,6 @@ export function readModel(
     materialArray,
     joints,
     materials,
-    visibility,
     end,
   };
 }

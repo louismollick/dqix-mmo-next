@@ -173,6 +173,8 @@ void EvaluateBones(Nitro3DRenderContext* context)
             ip += 4 + store + restore;
             break;
         case 7: case 8:
+            // No gameplay bone read depends on a billboard's output matrix.
+            // Only the shared upright axis survives for later draws.
             if (draw && matrices && op == 8 && data_020ef0e8 && context->renderCommandHook &&
                 context->renderCommandHookCommandID == 8)
             {

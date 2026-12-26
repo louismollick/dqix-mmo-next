@@ -55,7 +55,8 @@ export function normalize(m: Int32Array, p: number) {
     z = get(m, p + 2);
   const sum = x * x + y * y + z * z;
   if (!sum) return;
-  const scale = (2048 * Math.floor(2 * Math.sqrt(sum))) / sum;
+  // The reciprocal is truncated before the square root is applied.
+  const scale = (Math.floor(2 ** 56 / sum) * Math.floor(2 * Math.sqrt(sum))) / 2 ** 45;
   m[p] = Math.round(x * scale);
   m[p + 1] = Math.round(y * scale);
   m[p + 2] = Math.round(z * scale);
@@ -143,7 +144,7 @@ export function jointClip(data: Uint8Array) {
         const j = key(frame, shift, last);
         const step = frame < last ? 1 << shift : 1;
         const next = frame + step - (frame % step) >= frames ? (options & 2 ? 0 : j) : j + 1;
-        const fraction = ((frame % step) * 4096 + (time & 4095)) / step;
+        const fraction = next === j ? 0 : ((frame % step) * 4096 + (time & 4095)) / step;
         if (other) {
           const a = u(start + j * 2);
           rotation(a, out);
@@ -172,7 +173,10 @@ export function jointClip(data: Uint8Array) {
             out[dest] = v;
             if (!fraction) continue;
             const right = value(next * stride + k);
-            if (!narrow && fraction === 2048 && !(time & 4095)) out[dest] = (v >> 1) + (right >> 1);
+            // Compressed whole-frame scales use a wide weighted sum.
+            // Subframe deltas wrap at 32 bits for both translation and scale.
+            if (scale && !(time & 4095)) out[dest] = v + Math.floor(((right - v) * fraction) / 4096);
+            else if (!narrow && fraction === 2048 && !(time & 4095)) out[dest] = (v >> 1) + (right >> 1);
             else out[dest] = v + Math.floor((Math.imul(right - v, fraction * step) >> 12) / step);
           }
         }
