@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
-import { MODEL_CONFIG } from "@dqix/wire/commands";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
-import { DRAW_FROM_MEMORY } from "@dqix/wire/picture";
+import { MODEL } from "@dqix/wire/model";
+import { ModelDrawing } from "@dqix/wire/model/drawing";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
@@ -98,7 +98,8 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
     expect(update.memory).toEqual([]);
     // Physical addresses and source spans are private to the encoder.
     expect(sent[0]?.source?.addresses.size).toBeGreaterThan(0);
-    expect(update.ghosts[0]?.lists).toEqual(sent[0]?.lists);
+    expect(sent[0]?.lists.size).toBe(0);
+    expect(update.ghosts[0]?.lists.size).toBeGreaterThan(0);
     expect(update.ghosts[0]?.textures).toEqual(sent[0]?.textures);
     const [ghost] = update.ghosts;
     if (!ghost) throw new Error("Missing field Hero");
@@ -140,17 +141,23 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const span = other.game.DrawnHero();
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
-  const original = decodeDrawing(source.drawing.subarray(begin, end)).drawing;
+  function expand(drawing: Uint32Array, lists: Map<number, Uint8Array>) {
+    const raw = new ModelDrawing(new ArtReader(program.rom)).expand(drawing, (id, data) =>
+      lists.set(id, data),
+    );
+    return decodeDrawing(raw).drawing;
+  }
+  const original = expand(source.drawing.subarray(begin, end), source.lists);
   const native = projected(original, source.lists);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
   expect(native.vertexCount).not.toBe(
-    projected(decodeDrawing(reverse.drawing).drawing, reverse.lists).vertexCount,
+    projected(expand(reverse.drawing, reverse.lists), reverse.lists).vertexCount,
   );
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
-  const local = decodeDrawing(takePicture(viewer).drawing.subarray(localStart)).drawing;
+  const local = expand(takePicture(viewer).drawing.subarray(localStart), new Map());
   const dx = ((((local[31] ?? 0) | 0) - ((original[31] ?? 0) | 0)) * (original[3] ?? 0)) / 4096;
   expect(Math.abs(dx)).toBeGreaterThan(10000);
   let worst = 0;
@@ -161,7 +168,7 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   expect(worst).toBeLessThan(0.1);
 
   // The commands and bank mapping can stay identical while a texture changes.
-  const snapshot = () => new FieldModels().visible(viewer, [player(other)], program.art)[0];
+  const snapshot = () => new FieldModels().visible(viewer, [player(other)])[0];
   const before = snapshot();
   expect(snapshot()).toBe(before);
   const texture = before?.source?.addresses.entries().next().value;
@@ -177,30 +184,24 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
 
   const words = fieldHero(other)?.words;
   if (!words) throw Error("Missing Hero");
-  // Every referenced mesh, including short equipment and shadow lists,
-  // must invalidate the capture even when the draw commands are unchanged.
-  let id = 0,
-    short = 0;
+  // The recorded model captures mesh changes at draw time. Later re-use of
+  // the source allocation must never change a queued snapshot.
+  let models = 0;
   for (let i = 0; i < words.length; i += 1 + ((words[i] ?? 0) >>> 8)) {
-    if (words[i] !== (0x200 | DRAW_FROM_MEMORY)) continue;
-    id++;
-    if ((words[i + 2] ?? 0) < 256) short++;
-    const mesh = words[i + 1] ?? 0;
-    const first = other.view.getUint8(mesh);
-    other.view.setUint8(mesh, first ^ 1);
-    const changed = snapshot();
-    other.view.setUint8(mesh, first);
-    expect(changed?.drawing).toEqual(after?.drawing);
-    expect(after?.lists.get(id)?.[0]).toBe(first);
-    expect(changed?.lists.get(id)?.[0]).toBe(first ^ 1);
+    if (((words[i] ?? 0) & 255) !== MODEL) continue;
+    const model = words[i + 1] ?? 0;
+    const first = other.view.getUint8(model);
+    other.view.setUint8(model, first ^ 1);
+    expect(snapshot()).toBe(after);
+    other.view.setUint8(model, first);
+    models++;
   }
-  expect(short).toBeGreaterThan(0);
-  expect(snapshot()?.lists).toEqual(after?.lists);
+  expect(models).toBeGreaterThan(1);
   other.memory.fill(0, 0x04000240, 0x04000247);
   expect(snapshot()).toBeUndefined();
 });
 
-withSaves("verified local poses match ordinary frames across motion, fallback and fresh streams", () => {
+withSaves("field Heroes use the same commands across movement, camera turns, menus and reconnects", () => {
   const program = loadProgram(DQIX_ROM);
   function open(changeGear = false) {
     const save = fixture("t0.sav", changeGear);
@@ -220,11 +221,8 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
   });
   let compact = connection("local"),
     plain = connection();
-  const missing = connection("local");
-  let eligible = 0,
-    compactModels = 0;
   let previous: Uint32Array | undefined;
-  const fallbacks: [number, number][] = [];
+  let received = 0;
   for (let i = 0; i < 145; i++) {
     if (i === 51) {
       compact = connection("local");
@@ -234,173 +232,32 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
       peer.console.frame({ buttons: i < 35 ? BUTTONS.left : i < 72 ? BUTTONS.right : 0 });
     viewer.frame({ buttons: i < 20 ? BUTTONS.r : i === 93 ? BUTTONS.x : i === 125 ? BUTTONS.b : 0 });
     const fields = new FieldModels();
-    const shown = shownBy(viewer, i + 1, program.art, fields);
+    if (i % 7 === 6 && i !== 20) continue;
+    const shown = shownBy(viewer, i + 1, fields);
+    const active = i === 36 ? [] : [...peers];
+    const models = fields.visible(viewer, active);
     if (i === 133) {
-      // A fresh encoder cannot rely on its last pose from before the menu.
-      compact = connection("local");
-      const resumed = viewer.copy();
-      const restored = shownBy(resumed, i + 1, program.art);
-      expect(restored.pose?.()).toBeDefined();
-      expect(restored.pose?.()).toEqual(shown.pose?.());
+      const restored = shownBy(viewer.copy(), i + 1);
+      expect(restored.drawing).toEqual(shown.drawing);
+      expect(restored.scene.hero).toBeDefined();
     }
-    let active = i === 36 ? [] : [...peers];
-    if (i === 28) {
-      // A fresh console without animation origins must fall back for both views.
-      const copy = peers[0].console.copy();
-      copy.origins.ranges = [];
-      active = [{ ...peers[0], console: copy }, peers[1]];
-      expect(shownBy(copy, i + 1, program.art, fields).pose?.()).toBeUndefined();
-    }
-    if (i === 110) expect(shown.scene.overlays).toContain(2);
-    if (i === 140) expect(shown.scene.overlays).not.toContain(2);
-    const models = fields.visible(viewer, active, program.art);
-    const vanilla = fields.visible(viewer, active);
-    if (i === 28) {
-      expect(models[0]).toBe(vanilla[0]);
-      const copy = active[0]?.console;
-      if (!copy) throw Error("Missing copied Hero");
-      copy.origins.ranges = peers[0].console.origins.ranges;
-      expect(new FieldModels().visible(viewer, active, program.art)[0]?.pose).toBeDefined();
-    }
-    const count = i >= 93 && i < 133 ? 0 : active.length;
-    expect(models.map((m) => m.hero)).toEqual(peers.slice(0, count).map((m) => m.hero));
-    eligible += count;
-    const shared = new Map();
-    const message = compact.encoder.encode(shown, [], i, models, shared);
-    const expected = plain.decoder.decode(plain.encoder.encode(shown, [], i, vanilla, shared));
-    if (i < 28) missing.decoder.decode(missing.encoder.encode(shown, [], i));
-    if (i === 28) expect(() => missing.decoder.decode(message)).toThrow("Lost pose history");
-    const actual = compact.decoder.decode(message);
-    expect(actual.frame).toBe(i + 1);
-    expect(actual.drawing).toEqual(expected.drawing);
-    expect(actual.ghosts).toHaveLength(count);
-    expect(expected.ghosts).toHaveLength(count);
-    for (const [slot, { pose, ...ghost }] of actual.ghosts.entries()) {
-      if (pose) compactModels++;
-      else fallbacks.push([i, slot]);
-      expect(Bun.deepEquals(ghost, expected.ghosts[slot]), `tick ${i}, slot ${slot}`).toBe(true);
-    }
+    const expected = plain.decoder.decode(plain.encoder.encode(shown, [], 0, models));
+    const actual = compact.decoder.decode(compact.encoder.encode(shown, [], 0, models));
+    expect(Bun.deepEquals(actual, expected), `tick ${i}`).toBe(true);
+    expect(actual.ghosts).toHaveLength(models.length);
+    received += actual.ghosts.length;
     const [regular, changed] = actual.ghosts;
     if (i === 0) expect(regular?.lists).not.toEqual(changed?.lists);
     if (i === 20) {
-      // Each viewer gets its own projection. Only the public pose remaps mesh addresses.
       const [second] = fields.visible(peers[1].console, active);
-      expect(second).toBe(vanilla[0]);
-      expect(second?.pose).toBeUndefined();
-      expect(second?.drawing).toBe(models[0]?.drawing);
-      expect(second?.lists).toBe(models[0]?.lists);
-      expect(second?.textures).toBe(models[0]?.textures);
-      const local = shownBy(peers[0].console, i + 1, program.art, fields);
-      const pose = local.pose?.();
-      expect(pose).toBeDefined();
-      expect(local.pose?.()).toBe(pose);
-      expect(pose).toEqual(shownBy(peers[0].console, i + 1, program.art).pose?.());
-      // The viewer turned, the source camera did not.
-      expect(regular?.drawing[22]).not.toBe(models[0] && decodeDrawing(models[0].drawing).drawing[22]);
+      expect(second).toBe(models[0]);
+      const local = fields.get(peers[0].console).hero;
+      expect(second?.drawing).toEqual(local?.words);
+      expect(regular?.drawing[22]).not.toBe(second?.drawing[18]);
       expect(regular?.drawing[22]).toBe(actual.drawing[(actual.scene.hero?.[0] ?? 0) + 22]);
     }
-    // A one-tick delay must fail even after the viewer stops turning.
-    if (i === 30) expect(previous).not.toEqual(expected.ghosts[0]?.drawing);
+    if (i === 30) expect(previous).not.toEqual(regular?.drawing);
     previous = regular?.drawing;
   }
-  // Hiding, a new stream or a menu return must never use the live clock
-  // of the next frame. Only the missing animation origins cause a fallback.
-  expect(fallbacks).toEqual([[28, 0]]);
-  expect(compactModels).toBe(eligible - 1);
+  expect(received).toBeGreaterThan(100);
 });
-
-withSaves(
-  "local Hero poses preserve the full drawing and Ghost camera through skipped frames and fallback",
-  () => {
-    const program = loadProgram(DQIX_ROM);
-    function open(gear: boolean) {
-      const c = new Console(program, { save: fixture("t0.sav", gear), bootTime: 1760000000, language: 1 });
-      for (let i = 0; i < 2000 && !c.game.party_ready(0); i++)
-        c.frame({ buttons: i % 60 < 4 ? BUTTONS.a : 0 });
-      for (let i = 0; i < 120; i++) c.frame({ buttons: 0 });
-      return c;
-    }
-    const viewer = open(true);
-    const peer = open(false);
-    const connection = (mode: boolean | "local") => ({
-      encoder: new Encoder(program.art, undefined, mode),
-      decoder: new Decoder(new ArtReader(program.rom)),
-    });
-    let plain = connection(false);
-    let compact = connection(true);
-    let local = connection("local");
-    let samples = 0,
-      delivered = 0,
-      localBytes = 0,
-      compactBytes = 0;
-    for (let i = 0; i < 180; i++) {
-      viewer.frame({
-        buttons: i < 40 ? BUTTONS.left : i < 80 ? BUTTONS.right | BUTTONS.r : i < 120 ? BUTTONS.l : 0,
-      });
-      peer.frame({ buttons: i < 80 ? BUTTONS.right : 0 });
-      if (i === 35 || i === 36 || i === 96) continue;
-      if (i === 63) {
-        plain = connection(false);
-        compact = connection(true);
-        local = connection("local");
-      }
-      const fields = new FieldModels();
-      const shown = shownBy(viewer, i + 1, program.art, fields);
-      const others = [{ console: peer, hero: "other" }];
-      const sources = fields.visible(viewer, others);
-      const models = fields.visible(viewer, others, program.art);
-      const range = shown.scene.hero;
-      if (!range) throw Error("Missing field Hero");
-      expect(shown.drawing[range[0]]).toBe(MODEL_CONFIG);
-      // The body, clothes and shadow use three compact configurations.
-      expect(decodeDrawing(shown.drawing.subarray(...range)).drawing.length).toBe(range[1] - range[0] + 45);
-      const sample = shown.pose;
-      shown.pose = () => {
-        samples++;
-        if (i >= 44 && i < 50) return;
-        const pose = sample?.();
-        if (!pose) throw Error(`Unexpected local fallback at tick ${i}`);
-        return pose;
-      };
-      const before = samples;
-      const expected = plain.decoder.decode(plain.encoder.encode(shown, [], 0, sources));
-      const previous = compact.encoder.encode(shown, [], 0, models);
-      const old = compact.decoder.decode(previous);
-      expect(samples).toBe(before);
-      const packet = local.encoder.encode(shown, [], 0, models);
-      const current = local.decoder.decode(packet);
-      expect(current.drawing).toEqual(decodeDrawing(shown.drawing).drawing);
-      expect(current.drawing).toEqual(expected.drawing);
-      expect(current.lists).toEqual(expected.lists);
-      expect(current.ghosts[0]?.drawing).toEqual(expected.ghosts[0]?.drawing);
-      expect(Bun.deepEquals(old, current), `tick ${i}`).toBe(true);
-      if (i === 0 || i === 44 || i === 50) {
-        // Force a second drawing with no display memory changes. Its format
-        // follows the frame number, input and region terminator.
-        local.encoder.invalidateDrawing();
-        const again = local.encoder.encode(shown, [], 0, models);
-        expect(again[3]).toBe(i === 44 ? 4 : 12);
-        expect(local.decoder.decode(again).drawing).toEqual(decodeDrawing(shown.drawing).drawing);
-      }
-      if (i !== 0 && i !== 63) {
-        localBytes += packet.length;
-        compactBytes += previous.length;
-      }
-      delivered++;
-    }
-    expect(samples).toBeGreaterThan(60);
-    expect(samples).toBeLessThan(delivered);
-    expect(localBytes).toBeLessThan(compactBytes);
-
-    // Unchanged mesh addresses do not guarantee unchanged contents. Damage
-    // only a private picture, leaving the game's memory alone.
-    const picture = takePicture(viewer);
-    const mesh = picture.lists.values().next().value;
-    if (!mesh) throw Error("Missing field mesh");
-    const encoder = new Encoder(program.art, undefined, "local");
-    encoder.background(picture);
-    mesh[0] = 0xff;
-    encoder.invalidateDrawing();
-    expect(() => encoder.background(picture)).toThrow("Unknown model command");
-  },
-);

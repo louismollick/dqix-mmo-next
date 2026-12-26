@@ -67,7 +67,7 @@ export function comparePictures(program: Program) {
     },
     check(c: Console, frame: number) {
       try {
-        const shown = shownBy(c, frame, program.art);
+        const shown = shownBy(c, frame);
         // Keep the comparison independent of dirty-page tracking.
         const { video, ...full } = shown;
         const raw = plain.encode(full, c.sound.messages, frame);
