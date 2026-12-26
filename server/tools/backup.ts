@@ -37,36 +37,24 @@ function verify(db: Database) {
 
 // VACUUM INTO includes committed WAL pages in a consistent read transaction.
 // Only publish a closed database in a new private directory.
-export async function copyDatabase<T>(
-  source: string,
-  directory: string,
-  name: string,
-  change?: (path: string) => Promise<T>,
-) {
+export async function backup(source: string, directory: string) {
   const original = new Database(source, { readonly: true, strict: true });
-  const revision = () =>
-    original.query<{ data_version: number }, []>("PRAGMA data_version").get()?.data_version;
   try {
     mkdirSync(directory, { mode: 0o700 });
     try {
       const file = join(directory, "working.sqlite");
-      const before = revision();
       original.query("VACUUM INTO ?").run(file);
       chmodSync(file, 0o600);
-      const result = await change?.(file);
       const db = new Database(file, { strict: true });
       try {
         verify(db);
-        if (!change && db.query("SELECT 1 FROM sqlite_schema WHERE name='transfer'").get())
-          throw new Error("Unfinished upgrade");
         db.exec("PRAGMA wal_checkpoint(TRUNCATE); PRAGMA journal_mode=DELETE");
       } finally {
         db.close();
       }
-      if (change && revision() !== before) throw new Error("Source changed during upgrade");
-      const path = join(directory, name);
+      const path = join(directory, "preview.sqlite");
       renameSync(file, path);
-      return { path, result };
+      return { path };
     } catch (error) {
       rmSync(directory, { recursive: true, force: true });
       throw error;
@@ -74,10 +62,6 @@ export async function copyDatabase<T>(
   } finally {
     original.close();
   }
-}
-
-export function backup(source: string, directory: string) {
-  return copyDatabase(source, directory, "preview.sqlite");
 }
 
 if (import.meta.main) {

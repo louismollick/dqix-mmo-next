@@ -7,58 +7,7 @@ const unavailable = "That Hero is unavailable.";
 
 /** Friendships link Heroes. Privacy, blocks and mutes apply to their accounts. */
 export class Friends {
-  constructor(private readonly db: Database) {
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS social_cards (
-        hero TEXT PRIMARY KEY REFERENCES heroes, name TEXT NOT NULL, code TEXT UNIQUE NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS privacy (
-        account TEXT PRIMARY KEY REFERENCES accounts, audience TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS reports (
-        reporter TEXT REFERENCES accounts, target TEXT REFERENCES accounts, reason TEXT NOT NULL, created INTEGER NOT NULL
-      );
-    `);
-    // Early preview databases keyed friendships by account. Retain the
-    // specific Heroes that sent and received each request.
-    db.transaction(() => {
-      const previous = db
-        .query("SELECT 1 FROM pragma_table_info('friends') WHERE name='sender' AND pk=1")
-        .get();
-      if (previous)
-        db.exec(`
-        DROP INDEX IF EXISTS incoming;
-        ALTER TABLE friends RENAME TO previous_friends;
-        ALTER TABLE protections RENAME TO previous_protections;
-      `);
-      db.exec(`
-      CREATE TABLE IF NOT EXISTS friends (
-        sender TEXT REFERENCES accounts, recipient TEXT REFERENCES accounts,
-        src TEXT REFERENCES social_cards, dst TEXT REFERENCES social_cards,
-        accepted INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(src,dst)
-      );
-      CREATE INDEX IF NOT EXISTS incoming ON friends(dst);
-      CREATE TRIGGER IF NOT EXISTS retire_friends AFTER UPDATE OF deleted ON heroes
-        WHEN NEW.deleted IS NOT NULL BEGIN
-          DELETE FROM friends WHERE src=NEW.id OR dst=NEW.id;
-        END;
-      CREATE TABLE IF NOT EXISTS protections (
-        owner TEXT REFERENCES accounts, target TEXT REFERENCES accounts,
-        handle TEXT NOT NULL, mode TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(owner,target)
-      );
-      `);
-      if (previous)
-        db.exec(`
-        INSERT INTO friends SELECT f.* FROM previous_friends f
-          JOIN heroes a ON a.id=f.src JOIN heroes b ON b.id=f.dst
-          WHERE a.deleted IS NULL AND b.deleted IS NULL;
-        INSERT INTO protections SELECT p.owner,p.target,p.hero,p.mode,c.name
-          FROM previous_protections p JOIN social_cards c ON c.hero=p.hero;
-        DROP TABLE previous_friends;
-        DROP TABLE previous_protections;
-      `);
-    })();
-  }
+  constructor(private readonly db: Database) {}
 
   owner(hero: string) {
     return (

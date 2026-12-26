@@ -6,12 +6,11 @@ import type { ServerWebSocket } from "bun";
 import { Accounts, externalDatabase, openDatabase, SESSION_SECONDS } from "./accounts.ts";
 import { announcement, type MapFirst, readCollection, registry } from "./collection.ts";
 import { type Language, loadProgram, type Program } from "./console.ts";
-import type { Game } from "./game.ts";
+import { Game, resetIncompatibleGames } from "./game.ts";
 import { FieldModels } from "./ghost.ts";
 import { Controls, parseMessage } from "./input.ts";
 import { Online } from "./online.ts";
 import { shownBy } from "./picture.ts";
-import { previousReleases, type Release, releaseFor } from "./releases.ts";
 import { summarize } from "./save.ts";
 import { restock, shopWeek } from "./shop.ts";
 import { identityProvider, type SignIn, sessionCookie } from "./signin.ts";
@@ -29,7 +28,6 @@ type Connection = {
   visit?: Visit;
   skipping?: boolean;
   online?: boolean;
-  retired?: boolean;
   roster?: string;
   lastSocial: number;
   credit: number;
@@ -59,7 +57,6 @@ export function start(
     dictionaries?: string;
     illustration?: string;
     origin?: string;
-    previous?: ReadonlyMap<string, Release>;
     login?: SignIn;
     seats?: number;
     metrics?: boolean;
@@ -68,15 +65,7 @@ export function start(
   const { site, login } = options;
   if (options.origin !== login?.origin) throw new Error("Authentication origin mismatch");
   if (externalDatabase(accounts.db) !== !!login) throw new Error("Wrong sign-in mode for database");
-  const versions = accounts.db
-    .query<{ version: string }, []>(
-      "SELECT DISTINCT version FROM games JOIN heroes ON hero=id WHERE deleted IS NULL",
-    )
-    .all();
-  for (const { version } of versions) {
-    if (version !== program.version && options.previous?.get(version)?.program.version !== version)
-      throw new Error(`Missing previous game build ${version}`);
-  }
+  resetIncompatibleGames(accounts.db, program.version);
   const art = program.art;
   const tables = treasureTables(program.rom);
   const sockets = new Map<string, Socket>();
@@ -252,24 +241,14 @@ export function start(
         old?.close(4002, "Opened on another device");
         const active = () => sockets.get(hero) === socket;
         try {
-          const release = releaseFor(accounts.db, hero, program, options.previous);
-          socket.data.retired = release.program !== program;
           if (old?.data.game) {
             socket.data.game = old.data.game;
             if (old.data.visit) socket.data.visit = old.data.visit;
           } else {
-            const member = await online.resume(socket, release.program, release.Visit);
+            const member = await online.resume(socket, program);
             if (!active()) return;
             socket.data.game =
-              member ??
-              (await release.Game.open(
-                accounts.db,
-                release.program,
-                hero,
-                row.save,
-                socket.data.language,
-                active,
-              ));
+              member ?? (await Game.open(accounts.db, program, hero, row.save, socket.data.language, active));
           }
           if (!active()) return;
           const background = socket.data.game.background();
@@ -340,14 +319,11 @@ export function start(
     }
   }
 
-  // One durable sync per tick. The existing per-game and per-Visit transactions
-  // become savepoints, so an individual stale write can still fail independently.
-  const commitFrame = accounts.db.transaction((groups: Set<Visit>, ready: Set<Socket>, batch: Game[]) => {
+  function commitFrame(groups: Set<Visit>, ready: Set<Socket>) {
     const firsts: MapFirst[] = [];
     // Every seat runs exactly once, even if its owner cannot receive pictures.
     for (const group of groups) {
       const games = [...group.seats.values()];
-      batch.push(...games);
       try {
         const inputs = [];
         for (const [slot, game] of group.seats) {
@@ -356,8 +332,6 @@ export function start(
         }
         firsts.push(...group.advance(inputs));
       } catch (e) {
-        if (!accounts.db.inTransaction) throw e;
-        batch.length -= games.length;
         stopped += games.length;
         online.stop(games, e);
       }
@@ -367,20 +341,17 @@ export function start(
     for (const socket of ready) {
       const { game, controls, visit } = socket.data;
       if (!game || visit || sockets.get(game.hero) !== socket) continue;
-      batch.push(game);
       try {
         const guests = socket.data.innTick++ % 60 === 0 ? online.guests(socket) : undefined;
         const news = game.advance(controls.advance(), guests);
         if (news) firsts.push(...news);
       } catch (e) {
-        if (!accounts.db.inTransaction) throw e;
-        batch.pop();
         stopped++;
         online.stop([game], e);
       }
     }
     return firsts;
-  });
+  }
 
   function advance() {
     const now = Date.now();
@@ -406,17 +377,7 @@ export function start(
       else data.listen = true;
     }
     if (!sockets.size) return;
-    const batch: Game[] = [];
-    let firsts: MapFirst[];
-    try {
-      firsts = commitFrame(groups, ready, batch);
-    } catch (e) {
-      // A failed outer commit invalidates all consoles that stepped, including
-      // absent seats and any Visit that dissolved during this frame.
-      stopped += batch.length;
-      online.stop(batch, e);
-      return;
-    }
+    const firsts = commitFrame(groups, ready);
     // Only successful commits return news. Boot and replay never publish it.
     for (const first of firsts) {
       const event = announcement(tables, first);
@@ -504,7 +465,6 @@ if (import.meta.main) {
   );
   const program = loadProgram(env.DQIX_ROM ?? "rom/dqix.nds");
   const server = start(program, accounts, {
-    previous: await previousReleases(env.DQIX_ROM ?? "rom/dqix.nds"),
     port: Number(env.PORT ?? 8080),
     seats: Number(env.DQIX_SEATS ?? 8),
     metrics: env.DQIX_METRICS === "1",

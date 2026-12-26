@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Accounts, openDatabase } from "../src/accounts.ts";
@@ -17,12 +17,10 @@ function fixture(path = ":memory:") {
   return { db, hero, save, read };
 }
 
-test("a legacy checkpoint converts on write and an aborted replacement keeps every prior part", () => {
+test("an aborted replacement keeps every prior checkpoint part", () => {
   const { db, hero, save, read } = fixture();
   try {
     const original = new Uint8Array(180000).fill(5);
-    db.query("INSERT INTO snapshots VALUES (?,?)").run(hero, Bun.zstdCompressSync(original));
-    expect(Buffer.compare(read(), original)).toBe(0);
     expect(() => writeSnapshot(db, hero, original)).toThrow("Invalid checkpoint write");
     save(original);
     const changed = original.slice();
@@ -79,5 +77,28 @@ test("incomplete or stale parts prevent recovery and never publish a backup", as
   } finally {
     db.close();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("invalid backups never publish a partial restore or overwrite an existing destination", async () => {
+  const root = mkdtempSync(join(tmpdir(), "backup-"));
+  const file = join(root, "source.sqlite");
+  const target = join(root, "restored");
+  const db = openDatabase(file);
+  try {
+    const accounts = new Accounts(db);
+    const hero = accounts.create(accounts.provision().id);
+    if (!hero) throw new Error("No Hero");
+    db.query("INSERT INTO games VALUES (?,'test',0,0,'')").run(hero.id);
+    await expect(backup(file, target)).rejects.toThrow("checkpoint");
+    expect(existsSync(target)).toBe(false);
+    db.exec("DELETE FROM games");
+    const result = await backup(file, target);
+    const prior = readFileSync(result.path);
+    await expect(backup(file, target)).rejects.toThrow();
+    expect(readFileSync(result.path)).toEqual(prior);
+  } finally {
+    db.close();
+    rmSync(root, { recursive: true });
   }
 });
