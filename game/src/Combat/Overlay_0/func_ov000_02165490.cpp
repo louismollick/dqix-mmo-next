@@ -68,7 +68,8 @@ struct Struct_ov000_02165490 {
     unsigned int evasionClass_d_6_ : 3;
     unsigned int blockClass_e_1_ : 3;
     unsigned int actionChoiceTiming_e_4_ : 2;
-    char unknown_f_[0x18];
+    unsigned int padding_e_6_ : 10;
+    char susceptibility_10_[0x18];
     int rewardExp_28_;
     int rewardGold_2c_;
     unsigned char dropRateIndex_30_;
@@ -169,7 +170,7 @@ static inline char* inline_ov000_02165490(Struct_ov000_02165490_2* arg0) {
 
 static inline char* inline_ov000_02165490_2(Struct_ov000_02165490* arg0) {
     SDK_NULL_ASSERT(arg0);
-    return arg0->unknown_f_;
+    return arg0->susceptibility_10_;
 }
 
 static inline Struct_ov000_02165490_5* inline_ov000_02165490_3(Struct_ov000_02165490_14* arg0) {
