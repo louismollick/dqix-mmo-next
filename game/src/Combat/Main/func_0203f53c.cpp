@@ -19,7 +19,7 @@ struct Struct_0203f53c_3 {
     unsigned int* pFrameTextureIndices_10_;
 };
 struct Struct_0203f53c_4 {
-    unsigned int unknown_0_, unknown_4_;
+    unsigned short x, y, logWidth, logHeight;
     int size_8_;
     const unsigned char* data_c_;
 };
@@ -33,7 +33,9 @@ struct Struct_0203f53c {
     unsigned char unknown_10_[0xc];
     Vector3i scale_1c_;
     short slotIndex_28_;
-    unsigned char unknown_2a_[0x44 - 0x2a];
+    unsigned short tint;
+    short alpha, polygon;
+    unsigned char unknown_30_[0x44 - 0x30];
     unsigned int displayedAnimationIndex_44_, displayedFrameIndex_48_;
     int textureVRAMOffset_4c_;
     unsigned int flags_50_;
@@ -53,8 +55,9 @@ extern "C" void func_020c51c0(int);
 extern "C" void func_020ca528(const void*, void*);
 extern "C" void func_02031278(void*);
 extern "C" void func_02031234(int);
-extern "C" void func_0203f98c(Struct_0203f53c*, Struct_0203f53c_4*, int, unsigned int,
-    unsigned short, unsigned short, unsigned short);
+extern "C" void DrawNPCPiece(unsigned texture, unsigned palette, unsigned polygon, unsigned style,
+    unsigned position, unsigned dimensions, unsigned bounds);
+extern unsigned short gSpriteTextureSizes_020e79d8[];
 extern Matrix3x3 gNPCSpriteRotationMatrix_020e79e8;
 extern Vector3i gNPCSpriteScale_020e79c0;
 extern Struct_020e79cc gInitialNPCSpriteBoxTestParameters_020e79cc;
@@ -137,8 +140,15 @@ extern "C" ARM int DrawNPCSprite_0203f53c(Struct_0203f53c* sprite, void* camera,
             offset = (piece->data_c_[0] | piece->data_c_[1] << 8) << 3;
             if (slot->spriteData_10_.textureFormat_4_ == 2) palette >>= 1;
         }
-        func_0203f98c(sprite, piece, offset, palette,
-            slot->spriteData_10_.textureFormat_4_, texture->width_0_, texture->height_2_);
+        const unsigned format = slot->spriteData_10_.textureFormat_4_;
+        const unsigned image = ((unsigned)offset >> 3) | (format << 26) | 0x60000000 |
+            (piece->logWidth << 20) | (piece->logHeight << 23);
+        const unsigned polygon = 0x80c0 | (sprite->polygon << 24) | (sprite->alpha << 16);
+        const unsigned dimensions = gSpriteTextureSizes_020e79d8[piece->logWidth] |
+            (gSpriteTextureSizes_020e79d8[piece->logHeight] << 16);
+        DrawNPCPiece(image, palette >> (format == 2 ? 3 : 4), polygon,
+            sprite->tint | ((sprite->flags_50_ & 6) << 16), piece->x | (piece->y << 16),
+            dimensions, texture->width_0_ | (texture->height_2_ << 16));
         ++i;
         pieceTextureOffset += piece->size_8_;
         ++piece;

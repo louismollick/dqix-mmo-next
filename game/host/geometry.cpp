@@ -589,6 +589,16 @@ static void saveQuadMatrix()
     runMatrixCommand(0x12, &one);
 }
 
+// The server has already tested visibility and chosen this frame. Only
+// the browser needs the four vertices, mirrored within the complete sprite.
+extern "C" void DrawNPCPiece(unsigned texture, unsigned palette, unsigned polygon, unsigned style,
+    unsigned position, unsigned dimensions, unsigned bounds)
+{
+    saveQuadMatrix();
+    const unsigned words[] = { 0x7fd, texture, palette, polygon, style, position, dimensions, bounds };
+    copyWords(words, 8);
+}
+
 extern "C" void BeginSky()
 {
     const unsigned material[] = {0x130, 0, 0x131, 0, 0x12a, 0, 0x129, 0x1f00c0};

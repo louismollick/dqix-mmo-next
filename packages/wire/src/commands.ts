@@ -15,6 +15,7 @@ export const TEXTURE_TRANSFORM = 0xf8;
 export const DRAW_WINDOW = 0x16f9;
 export const DRAW_BILLBOARD = 0xfa;
 export const DRAW_SKY = 0xfc;
+export const DRAW_NPC_PIECE = 0xfd;
 
 // SubmitModelConfig uses several ordinary headers so that a sparse update
 // can change the camera without resending the lights or object transform.
@@ -29,6 +30,7 @@ const texture: Kind = {
   draw: textureMatrix,
 };
 export const COMMANDS: Record<number, Kind> = {
+  [DRAW_NPC_PIECE]: { args: 7, size: () => 38, draw: npcPiece },
   [DRAW_SKY]: { args: 3, size: () => 44, draw: sky },
   [DRAW_BILLBOARD]: { args: 7, size: () => 25, draw: billboard },
   [DRAW_WINDOW & 255]: { args: DRAW_WINDOW >>> 8, size: windowSize, draw: drawWindow },
@@ -265,6 +267,40 @@ function glyph(raw: Uint32Array, at: number) {
     0x122, 0x1000000, 0x223, 0, 0,
     0x41, 0x112, 1, 0x112, 1, 0x112, 1,
   ];
+}
+
+// An NPC can face either way. Reflect each piece about the full frame
+// and reverse its texture coordinates without changing vertex order.
+function npcPiece(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
+  const style = raw[at + 4] ?? 0;
+  const position = raw[at + 5] ?? 0;
+  const dimensions = raw[at + 6] ?? 0;
+  const bounds = raw[at + 7] ?? 0;
+  const w = dimensions & 65535,
+    h = dimensions >>> 16;
+  const x = position & 65535,
+    y = position >>> 16;
+  const flipX = style & 0x20000,
+    flipY = style & 0x40000;
+  const left = flipX ? (bounds & 65535) - w - x : x;
+  const top = flipY ? (bounds >>> 16) - h - y : y;
+  const u = (w << 4) & 65535,
+    v = h << 20;
+  const u0 = flipX ? u : 0,
+    u1 = flipX ? 0 : u;
+  const v0 = flipY ? 0 : v,
+    v1 = flipY ? v : 0;
+  // biome-ignore format: one transform or vertex per line
+  out.set([
+    0x11, 0x12a, raw[at + 1] ?? 0, 0x12b, raw[at + 2] ?? 0, 0x129, raw[at + 3] ?? 0,
+    0x31c, left << 12, top << 12, 0, 0x31b, w << 12, h << 12, 4096,
+    0x140, 1, 0x120, style & 65535,
+    0x122, u0 | v0, 0x125, 0x10000000,
+    0x122, u1 | v0, 0x125, 0x10001000,
+    0x122, u1 | v1, 0x125, 0x1000,
+    0x122, u0 | v1, 0x125, 0,
+    0x41, 0x112, 1,
+  ], to);
 }
 
 /** One visible piece of an animated sprite, including battle numbers and target cursors. */

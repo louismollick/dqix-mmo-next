@@ -367,3 +367,33 @@ test("texture scale rounds down before wrapping even beyond double precision", (
   // -(2^31 - 1)^2 is one below a multiple of 4096.
   expect(decodeDrawing(raw).drawing[3]).toBe(0xfffff);
 });
+
+test("NPC pieces mirror inside the whole frame and preserve the next operation", () => {
+  for (const [flip, x, y, first, opposite] of [
+    [0, 3, 5, 0x1000000, 0x80],
+    [2, 13, 5, 0x1000080, 0],
+    [4, 3, -1, 0, 0x1000080],
+    [6, 13, -1, 0x80, 0x1000000],
+  ] as const) {
+    const raw = Uint32Array.of(0x7fd, 17, 18, 19, (flip << 16) | 31, 0x50003, 0x100008, 0x140018, 0x150, 1);
+    const { drawing } = decodeDrawing(raw);
+    expect([...drawing.slice(0, 11)]).toEqual([
+      0x11,
+      0x12a,
+      17,
+      0x12b,
+      18,
+      0x129,
+      19,
+      0x31c,
+      x << 12,
+      (y << 12) >>> 0,
+      0,
+    ]);
+    expect(drawing[18]).toBe(31);
+    expect(drawing[20]).toBe(first);
+    expect(drawing[28]).toBe(opposite);
+    expect([...drawing.slice(35)]).toEqual([0x41, 0x112, 1, 0x150, 1]);
+    expect(() => decodeDrawing(raw.subarray(0, 7))).toThrow("Invalid drawing command");
+  }
+});
