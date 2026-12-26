@@ -65,18 +65,20 @@ export function Minimap({ map, windows, talking }: Props) {
     return () => observer.disconnect();
   }, [map, windows, talking, on, source]);
 
+  // A warp can remount the map behind an open menu. Keep both canvases hidden
+  // until the first ResizeObserver callback checks for overlapping windows.
   if (!map) return null;
   return (
     <>
       <canvas
         ref={disc}
         aria-label="Minimap"
-        className="minimap pointer-events-none absolute right-2 top-2 size-(--map-size) rounded-full bg-black/35 transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
+        className="minimap off pointer-events-none absolute right-2 top-2 size-(--map-size) rounded-full bg-black/35 transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
       />
       <canvas
         ref={plate}
         aria-label="Location"
-        className="place pointer-events-none absolute right-2 top-[calc(var(--map-size)+14px)] h-4 max-w-(--map-size) object-contain object-right [image-rendering:pixelated] transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
+        className="place off pointer-events-none absolute right-2 top-[calc(var(--map-size)+14px)] h-4 max-w-(--map-size) object-contain object-right [image-rendering:pixelated] transition-[opacity,visibility] duration-150 [&.off]:invisible [&.off]:opacity-0"
       />
     </>
   );
