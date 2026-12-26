@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
+import { decodeDrawing } from "@dqix/wire/stream";
 import { Console, loadProgram } from "../src/console.ts";
 import { bootTime } from "./replay.ts";
 
@@ -277,4 +278,61 @@ test.skipIf(!debug)("joint scale modes preserve submitted words and live clip an
     }
   // Recorded using the three separate FIFO routines before retiring their dispatch table.
   expect(hash.digest("hex")).toBe("e1812b1c8c24ed14f665cac88f92c5439e6ffe06efc86e84ef7730ac4bf4f033");
+});
+
+test.skipIf(!debug)("billboards preserve the saved projection and the next bone read", () => {
+  if (!program) throw Error("Missing debug program");
+  const c = new Console(program, { bootTime });
+  const chip = c.game as typeof c.game & {
+    StartGeometry(): void;
+    gDrawing: WebAssembly.Global;
+    WriteGeometry(port: number, value: number, offset: number): void;
+    func_020e2fdc(handler: number): void;
+    func_020c54fc(clip: number): number;
+    func_020c552c(normal: number): number;
+  };
+  const handler = 0x02300000,
+    context = handler + 256,
+    model = context + 256,
+    result = model + 256;
+  c.memory.fill(0, handler, result + 100);
+  c.view.setUint32(handler + 4, context, true);
+  c.view.setUint32(context + 4, model, true);
+  chip.StartGeometry();
+  const send = (op: number, ...words: number[]) => {
+    for (const word of words) chip.WriteGeometry(0x04000400 + 4 * op, word, 0);
+  };
+  const one = 4096;
+  send(0x10, 0);
+  send(0x1b, 2 * one, one, one);
+  send(0x10, 2);
+  send(0x17, 0, -one, 0, 2 * one, 0, 0, 0, 0, 3 * one, 7, -4, 42);
+  const draw = c.view.getUint32(chip.gDrawing.value, true);
+  const start = c.view.getUint32(draw, true);
+  chip.func_020e2fdc(handler);
+  const words = new Uint32Array(c.memory.buffer, draw + 4 + 4 * start, c.view.getUint32(draw, true) - start);
+  expect(words.length).toBe(8);
+  const matrix = [one, 0, 0, 0, 2 * one, 0, 0, 0, 3 * one, 7, -4, 42];
+  expect(decodeDrawing(words).drawing).toEqual(
+    Uint32Array.of(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2, 0xc17, ...matrix, 0x31b, one, one, one),
+  );
+  expect(c.view.getUint32(handler + 8, true)).toBe(0x40);
+  send(0x10, 0);
+  send(0x15, 0);
+  send(0x14, 1);
+  chip.func_020c54fc(result);
+  chip.func_020c552c(result + 64);
+  // biome-ignore format: matrix rows
+  expect([...new Int32Array(c.memory.buffer, result, 16)]).toEqual([
+    2 * one, 0, 0, 0,
+    0, 2 * one, 0, 0,
+    0, 0, 3 * one, 0,
+    14, -4, 42, one,
+  ]);
+  expect([...new Int32Array(c.memory.buffer, result + 64, 9)]).toEqual(matrix.slice(0, 9));
+  c.view.setUint32(handler + 8, 0x100, true);
+  const end = c.view.getUint32(draw, true);
+  chip.func_020e2fdc(handler);
+  expect(c.view.getUint32(draw, true)).toBe(end);
+  expect(c.view.getUint32(handler + 8, true)).toBe(0x140);
 });

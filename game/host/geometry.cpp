@@ -4,6 +4,7 @@
 // (tools/rewrite.ts).
 #include "host.h"
 #include "Graphics/Model3D.h"
+#include "Graphics/Vector.h"
 #include "NitroSDK/Graphics3D/Internal.h"
 #include "NitroSDK/Graphics3D/RenderConfig.h"
 #include "Graphics/SPRSprite.h"
@@ -681,3 +682,72 @@ extern "C" void DrawFadeQuad_ov023_021dacd4(void*, int colour, int alpha)
 {
     drawFade(MenuFade, colour, alpha);
 }
+
+// A free billboard faces the camera directly. Scenery keeps its upright
+// axis, shared across every billboard until the game requests a new one.
+extern char gOffsetBoneName_020ee9b8[];
+extern int data_020ef0e8;
+static Vector3fix upright = {0, 4096, 0};
+
+static void billboard(Nitro3DRenderCommandHandler* handler, bool free)
+{
+    handler->flags |= 0x40; // skip the SDK's default billboard
+    if (handler->flags & 0x100) return;
+    // The old projection push, identity, read and pop exposed position
+    // directly and left the projection in its single saved slot.
+    geometry.savedProjection = geometry.projection;
+    geometry.projectionLevel = 0;
+    geometry.mode = 2;
+    Matrix4x4 view;
+    __builtin_memcpy(&view, &geometry.position, sizeof(view));
+    Vector3fix origin = view.rows[3].xyz;
+    Vector3fix basis;
+    if (free)
+    {
+        basis = {Vector3fix_Length(&view.rows[0].xyz), Vector3fix_Length(&view.rows[1].xyz),
+                 Vector3fix_Length(&view.rows[2].xyz)};
+        auto& bones = handler->context->model->boneList;
+        int index = Nitro3D_GetNameListIndex(&bones, gOffsetBoneName_020ee9b8);
+        if (index >= 0 && fix32abs(origin.z) >= 4)
+        {
+            const auto* bone = bones.GetEntryFromu32Offset<Nitro3DBoneMatrix>(index);
+            const auto* offset = (const Nitro3DBoneMatrix::Translation*)(bone + 1);
+            int depth = (bone->flags & 1) ? 0 : FIX32_MULTIPLY(basis.z, offset->z);
+            int slope = fix32_Divide(origin.x, origin.z);
+            origin.x += FIX32_MULTIPLY(depth, slope);
+        }
+    }
+    else
+    {
+        if (data_020ef0e8 && (view.rows[1].y || view.rows[1].z))
+        {
+            Vector3fix_Normalize(&view.rows[1].xyz, &upright);
+            data_020ef0e8 = 0;
+        }
+        basis = upright;
+    }
+    write(0xfa | 7 << 8);
+    write(free);
+    copyWords(&basis, 3);
+    copyWords(&origin, 3);
+    // Keep the resulting matrix for future game-side reads.
+    Matrix m = IDENTITY;
+    if (free)
+    {
+        m.m[0] = basis.x;
+        m.m[5] = basis.y;
+        m.m[10] = basis.z;
+    }
+    else
+    {
+        m.m[4] = basis.x;
+        m.m[5] = m.m[10] = basis.y;
+        m.m[6] = basis.z;
+        m.m[9] = -basis.z;
+    }
+    __builtin_memcpy(m.m + 12, &origin, sizeof(origin));
+    load(m);
+}
+
+extern "C" void func_020e2fc0(Nitro3DRenderCommandHandler* handler) { billboard(handler, false); }
+extern "C" void func_020e2fdc(Nitro3DRenderCommandHandler* handler) { billboard(handler, true); }

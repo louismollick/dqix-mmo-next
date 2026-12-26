@@ -13,6 +13,7 @@ export const DRAW_SPRITE = 0xf5;
 export const DRAW_FADE = 0xf6;
 export const TEXTURE_TRANSFORM = 0xf8;
 export const DRAW_WINDOW = 0x16f9;
+export const DRAW_BILLBOARD = 0xfa;
 
 // SubmitModelConfig uses several ordinary headers so that a sparse update
 // can change the camera without resending the lights or object transform.
@@ -27,6 +28,7 @@ const texture: Kind = {
   draw: textureMatrix,
 };
 export const COMMANDS: Record<number, Kind> = {
+  [DRAW_BILLBOARD]: { args: 7, size: () => 25, draw: billboard },
   [DRAW_WINDOW & 255]: { args: DRAW_WINDOW >>> 8, size: windowSize, draw: drawWindow },
   [DRAW_GLYPH]: { args: 8, size: () => 64, draw: (r, i, out, to) => out.set(glyph(r, i), to) },
   [MODEL_CONFIG & 255]: config,
@@ -47,6 +49,20 @@ export function configArgs(raw: Uint32Array, i: number) {
   )
     throw Error("Invalid model configuration");
   return config.args;
+}
+
+// Axis-aligned scenery shares a camera-facing up vector. Freely
+// facing sprites have independent scales on the three axes.
+function billboard(raw: Uint32Array, at: number, out: Uint32Array, to: number) {
+  const free = raw[at + 1];
+  if (free !== 0 && free !== 1) throw Error("Invalid billboard");
+  const x = raw[at + 2] ?? 0,
+    y = raw[at + 3] ?? 0,
+    z = raw[at + 4] ?? 0;
+  out.set([0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2, 0xc17], to);
+  out.set(free ? [x, 0, 0, 0, y, 0, 0, 0, z] : [4096, 0, 0, x, y, z, 0, -z, y], to + 9);
+  out.set(raw.subarray(at + 5, at + 8), to + 18);
+  out.set([0x31b, 4096, 4096, 4096], to + 21);
 }
 
 const LIGHTS = [0x132, 0x132, 0x132, 0x132, 0x130, 0x131, 0x129, 0x160, 0x133, 0x133, 0x133, 0x133];
