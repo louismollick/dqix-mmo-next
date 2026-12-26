@@ -38,28 +38,3 @@
 
 #define GX_FOG_COLOR (*(volatile unsigned int*)0x04000358)
 #define GX_FOG_OFFSET (*(volatile unsigned int*)0x0400035c)
-
-#define DIVCNT (*(volatile unsigned short*)0x04000280)
-
-// Not volatile, see func_020cddec
-#define DIV_NUMER_64 (*(unsigned long long*)0x04000290)
-#define DIV_NUMER_LOW (*(unsigned int*)0x04000290)
-#define DIV_NUMER_HIGH (*(unsigned int*)0x04000294)
-
-#define DIV_DENOM_64 (*(unsigned long long*)0x04000298)
-#define DIV_DENOM_LOW (*(unsigned int*)0x04000298)
-#define DIV_DENOM_HIGH (*(unsigned int*)0x0400029c)
-
-#define DIV_RESULT_64 (*(volatile unsigned long long*)0x040002a0)
-#define DIV_RESULT_LOW (*(volatile unsigned int*)0x040002a0)
-#define DIV_RESULT_HIGH (*(volatile unsigned int*)0x040002a4)
-
-#define DIVREM_RESULT_64 (*(volatile unsigned long long*)0x040002a8)
-#define DIVREM_RESULT_LOW (*(volatile unsigned int*)0x040002a8)
-#define DIVREM_RESULT_HIGH (*(volatile unsigned int*)0x040002ac)
-
-#define SQRTCNT (*(volatile unsigned short*)0x040002b0)
-#define SQRT_RESULT (*(volatile unsigned int*)0x040002b4)
-#define SQRT_PARAM_64 (*(volatile unsigned long long*)0x040002b8)
-#define SQRT_PARAM_LOW (*(volatile unsigned int*)0x040002b8)
-#define SQRT_PARAM_HIGH (*(volatile unsigned int*)0x040002bc)

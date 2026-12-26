@@ -248,49 +248,19 @@ extern "C"
     void Mat4x4_WriteProjectionUnknown(fix32_t a, fix32_t b, fix32_t c, fix32_t d, fix32_t e, fix32_t f, fix32_t g, Matrix4x4* out);
 
 
-    // usa: func_020c2bf4
-    // performs synchronous division of fixed-point numbers using the hardware divider
     fix32_t fix32_Divide(fix32_t num, fix32_t denom);
-    // usa: func_020c2c04
-    // calculates square root for a fixed-point number using the hardware sqrt register
     fix32_t fix32_Sqrt(fix32_t x);
 
-    // usa: func_020c2c38
-    int64_t GetHardwareDividerResult();
-    // usa: func_020c2c5c
-    // gets the hardware divider result right shifted 20 places.
-    // use this in conjunction with fix32_QueueComputeReciprocal
-    // or fix32_QueueComputeQuotient for async division of fix32 values.
-    fix32_t fix32_GetDivisionResult();
-    // usa: func_020c2c94
-    // primes the hardware divider to compute 2^44 / n, where n is an integer.
-    // thus for a fixed-point number x, the hardware divider will compute
-    // the fixed point representation of 2^20 / x.
-    // use in conjunction with fix32_GetDivisionResult to get the fixed point
-    // representation of 1/x.
+    // Queuing computes immediately. The next read can use the full quotient
+    // (32 fractional bits) or the rounded fix32 value (12 fractional bits).
     void fix32_QueueComputeReciprocal(fix32_t x);
-
-    // usa: func_020c2cc4
-    // not used outside of this library
-    // gets the hardware sqrt result right shifted 10 places.
-    fix32_t fix32_GetSqrtResult();
-    // usa: func_020c2cf0
-    // primes the hardware divider to compute the integer (2^32*a) / b, where
-    // a and b are integers. thus for fixed-point numbers x and y, the hardware
-    // divider will compute the fixed-point representation of 2^20*(x/y).
-    // use in conjunction with fix32_GetDivisionResult to get the fixed point
-    // representation of x/y.
     void fix32_QueueComputeQuotient(fix32_t num, fix32_t denom);
+    int64_t GetHardwareDividerResult();
+    fix32_t fix32_GetDivisionResult();
+    fix32_t fix32_GetSqrtResult();
 
-    // usa: func_020c2d18
-    // computes a/b using the hardware divider and returns the result.
-    // only used in overlay 31
     int32_t FastIntDivide(int32_t a, int32_t b);
-    // usa: func_020c2d54
-    // computes a%b using the hardware divider and returns the result.
-    // only used in overlay 31
     int32_t FastIntModulus(int32_t a, int32_t b);
-
 
     // usa: func_020c2d90
     void Vector3fix_Add(const Vector3fix* a, const Vector3fix* b, Vector3fix* out);

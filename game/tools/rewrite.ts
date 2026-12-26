@@ -192,24 +192,21 @@ export function rewrite(wasm: Uint8Array, isChecked = false): Uint8Array {
           pieces.push(wasm.subarray(from, at), Uint8Array.from([0x10, ...leb(to)]));
           from = r.at;
         }
-        if (op >= 0x36 && op <= 0x3e) {
+        if (op >= 0x28 && op <= 0x3e) {
           const align = r.u();
           const offset = r.u();
-          const check = stores.get(op);
-          if (offset >= 0x04000400 && offset < 0x04000600)
-            throw Error("Unexpected geometry register write. Submit a complete drawing operation.");
-          if (!privateStores.has(imported + i)) {
-            if (check === undefined) throw Error("Untracked store");
-            pieces.push(wasm.subarray(from, at), checks(align, offset, check));
-            from = r.at;
-          }
-          divisorIsKnown = false;
-          continue;
-        }
-        if (isChecked && op >= 0x28 && op <= 0x35) {
-          const align = r.u();
-          const offset = r.u();
-          if (align) {
+          if (offset >= 0x04000280 && offset < 0x040002c0)
+            throw Error("Unexpected math register access. Use the fixed-point functions.");
+          if (op >= 0x36) {
+            if (offset >= 0x04000400 && offset < 0x04000600)
+              throw Error("Unexpected geometry register write. Submit a complete drawing operation.");
+            if (!privateStores.has(imported + i)) {
+              const check = stores.get(op);
+              if (check === undefined) throw Error("Untracked store");
+              pieces.push(wasm.subarray(from, at), checks(align, offset, check));
+              from = r.at;
+            }
+          } else if (isChecked && align) {
             // The check hands the address on to the load itself.
             pieces.push(wasm.subarray(from, at), checks(align, offset, checkedLoad));
             from = at;

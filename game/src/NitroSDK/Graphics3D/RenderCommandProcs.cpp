@@ -107,13 +107,9 @@ extern "C" void SubmitTextureTransform(const MaterialRenderData* material, unsig
 
 static void SubmitRotatableTexture(MaterialRenderData* material, unsigned type)
 {
-    // Only the last aspect ratio is observable after the draw. Keep the
-    // divider operands, quotient and remainder for subsequent game reads.
+    // A later read can still see the last aspect ratio.
     if (!(material->flags & 2))
-    {
         fix32_QueueComputeQuotient(material->materialWidth << 12, material->materialHeight << 12);
-        fix32_GetDivisionResult();
-    }
     SubmitTextureTransform(material, type);
 }
 
