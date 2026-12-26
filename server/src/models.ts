@@ -4,9 +4,12 @@ import type { Console, Program } from "./console.ts";
 
 export class Models {
   sources = new Map<number, { context: number; field: number; words: number[] }>();
-  // Models and clips stay in place for many ticks. Equal bytes keep their name,
-  // so one native comparison replaces the search and the word by word patch.
-  readonly #named = new Map<number, { length: number | undefined; bytes: Uint8Array; ref: ModelResource }>();
+  // Models and clips stay in place for many ticks. While the source and the
+  // bytes are the same, one native comparison replaces the word by word patch.
+  readonly #named = new Map<
+    number,
+    { archive: number; offset: number; length: number | undefined; bytes: Uint8Array; ref: ModelResource }
+  >();
   constructor(
     readonly c: Console,
     readonly program: Program,
@@ -132,23 +135,25 @@ export class Models {
     const resources = new Map<number, ModelResource>();
     const add = (handle: number, length?: number) => {
       if (!handle || resources.has(handle)) return;
+      const ranges = this.c.origins.ranges;
+      const o = ranges[firstEndingAfter(ranges, handle)];
+      if (!o || o.start > handle) throw Error(`Missing origin ${handle.toString(16)}`);
+      const { archive } = o;
+      const offset = o.offset + handle - o.start;
       const named = this.#named.get(handle);
       if (
-        named &&
+        named?.archive === archive &&
+        named.offset === offset &&
         named.length === length &&
         !Buffer.compare(named.bytes, memory.subarray(handle, handle + named.bytes.length))
       ) {
         resources.set(handle, named.ref);
         return;
       }
-      const ranges = this.c.origins.ranges;
-      const o = ranges[firstEndingAfter(ranges, handle)];
-      if (!o || o.start > handle) throw Error(`Missing origin ${handle.toString(16)}`);
-      const offset = o.offset + handle - o.start;
       const src = this.program.art.models
-        .get(o.archive)
+        .get(archive)
         ?.find((s) => s.start <= offset && offset < s.start + s.data.length);
-      if (!src) throw Error(`Missing source ${handle.toString(16)} ${o.archive}.${offset}`);
+      if (!src) throw Error(`Missing source ${handle.toString(16)} ${archive}.${offset}`);
       const pos = offset - src.start;
       const size = length ?? src.data.length - pos;
       const changes: number[] = [];
@@ -163,6 +168,8 @@ export class Models {
       resources.set(handle, ref);
       if (this.#named.size >= 256) this.#named.clear();
       this.#named.set(handle, {
+        archive,
+        offset,
         length,
         // Unchanged resources share the program's copy of the ROM.
         bytes: changes.length ? memory.slice(handle, handle + size) : src.data.subarray(pos, pos + size),
