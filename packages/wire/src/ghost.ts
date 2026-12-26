@@ -1,8 +1,8 @@
 import type { Picture } from "./picture.ts";
 
-/** One field Hero in the viewer's camera. Lists use local IDs. Only the
+/** One field Hero in the viewer's camera. MODEL records name the parts. Only the
  * selected images and colours travel, at logical offsets in a private bank. */
-export type Ghost = Pick<Picture, "drawing" | "lists"> & {
+export type Ghost = Pick<Picture, "drawing"> & {
   textures: Map<number, Uint8Array>;
 };
 

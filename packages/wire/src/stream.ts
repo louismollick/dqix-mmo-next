@@ -7,7 +7,7 @@
  *   message: number of the frame, number of the last input the game has seen
  *            [region + 1][word][words][art or register/sprite data], then 0
  *            drawing change count + 1 (zero retains the last picture), changed meshes, signed changes
- *            Ghost count, then each Hero’s drawing changes, meshes and textures
+ *            Ghost count, then each Hero’s drawing changes and textures
  *            the Extras that changed, as JSON; or nothing
  */
 import type { SoundMessage } from "@dqix/sound/messages";
@@ -137,12 +137,10 @@ export function decodeDrawing(raw: Uint32Array, begin = 0, end = 0) {
 export function writeModel(
   out: Writer,
   art: ArtIndex,
-  { drawing, lists, textures, source }: ProjectedGhost,
+  { drawing, textures, source }: ProjectedGhost,
   old?: Ghost,
 ) {
-  for (const [id, size] of drawn(drawing)) {
-    if (!size || lists.get(id)?.length !== size) throw new Error("Invalid Ghost mesh");
-  }
+  for (const _ of drawn(drawing)) throw Error("Invalid Ghost mesh");
   const previous = old?.drawing;
   if (previous && drawing.length === previous.length && next(drawing, previous, 0) === drawing.length)
     out.number(0);
@@ -151,17 +149,15 @@ export function writeModel(
     out.number(changes.length + 1);
     writeChanges(out, changes);
   }
-  assets(out, art, lists, old?.lists, true);
-  assets(out, art, textures, old?.textures, false, source);
+  assets(out, art, textures, old?.textures, source);
 }
 
-/** [key + 1][words][art]. Zero words remove a mesh or texture. Zero key ends the changes. */
+/** [key + 1][words][art]. Zero words remove a texture. Zero key ends the changes. */
 function assets(
   out: Writer,
   art: ArtIndex,
   now: Map<number, Uint8Array>,
   old: Map<number, Uint8Array> | undefined,
-  mesh: boolean,
   source?: ProjectedGhost["source"],
 ) {
   for (const [id, bytes] of now) {
@@ -172,8 +168,7 @@ function assets(
     out.number(id + 1);
     out.number(words.length);
     const address = source?.addresses.get(id);
-    if (mesh) art.meshes.write(out, words);
-    else if (source && address !== undefined) art.upload(out, words, address, source.origins);
+    if (source && address !== undefined) art.upload(out, words, address, source.origins);
     else art.upload(out, words, 0, []);
   }
   if (old)
@@ -314,7 +309,6 @@ export class Encoder {
       if (ghost === previous) {
         // This viewer already received this exact immutable snapshot.
         out.number(0); // drawing
-        out.number(0); // meshes
         out.number(0); // textures
         return;
       }
@@ -521,35 +515,28 @@ export class Decoder {
     const size = from.number();
     const previous = old?.drawing ?? new Uint32Array();
     const drawing = size ? apply(previous, readChanges(from, size - 1)) : previous;
-    const lists = this.#assets(from, old?.lists, true);
-    const textures = this.#assets(from, old?.textures, false);
-    if (old && !size && lists === old.lists && textures === old.textures) return old;
-    return { drawing, lists, textures };
+    const textures = this.#assets(from, old?.textures);
+    if (old && !size && textures === old.textures) return old;
+    return { drawing, textures };
   }
 
   #display(model: Ghost, camera?: Uint32Array): DisplayGhost {
     const raw = camera ? inCamera(model.drawing, camera) : model.drawing;
-    const commands: Command[] = [];
-    for (const [id, bytes] of drawn(raw, 0, raw.length, commands))
-      if (!bytes || model.lists.get(id)?.length !== bytes) throw new Error("Missing model mesh");
-    const drawing = expandCommands(raw, commands);
+    const { drawing } = decodeDrawing(raw);
     return { ...model, drawing, models: this.#resources.resolve(drawing) };
   }
 
   // Older pictures may still be waiting to be drawn. Never edit their maps.
-  #assets(from: Reader, old: Map<number, Uint8Array> | undefined, mesh: boolean) {
+  #assets(from: Reader, old: Map<number, Uint8Array> | undefined) {
     let key = from.number();
     if (!key && old) return old;
     const assets = new Map(old);
     for (; key; key = from.number()) {
       const words = from.number();
-      if (!mesh) {
-        const offset = key - 1;
-        const end = offset < PALETTES ? PALETTES : PALETTES + 6 * 0x4000;
-        if (offset >= end || offset + words * 4 > end) throw new Error("Invalid Ghost texture span");
-      }
-      if (words)
-        assets.set(key - 1, mesh ? this.#art.mesh(from, words * 4) : this.#art.read(from, words * 4));
+      const offset = key - 1;
+      const end = offset < PALETTES ? PALETTES : PALETTES + 6 * 0x4000;
+      if (offset >= end || offset + words * 4 > end) throw new Error("Invalid Ghost texture span");
+      if (words) assets.set(key - 1, this.#art.read(from, words * 4));
       else assets.delete(key - 1);
     }
     return assets;

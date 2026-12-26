@@ -122,7 +122,7 @@ class Field {
   }
 }
 
-/** Discard after each tick. Even unchanged commands can point at new mesh or texture bytes. */
+/** Discard after each tick. Even unchanged commands can refer to new texture bytes. */
 export class FieldModels {
   private readonly fields = new Map<Console, Field>();
 
@@ -192,7 +192,6 @@ export function modelOf(
   }
   return {
     drawing,
-    lists: new Map(),
     textures: bank.textures,
     source: { addresses: bank.addresses, origins: other.origins.ranges },
   };
