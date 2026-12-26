@@ -440,13 +440,13 @@ void MemoryMapClearTexture()
 void LoadClearImage(const void* data, unsigned int length)
 {
     unsigned int writeAddr = data_0211125c.clearTextureMapAddress_26c_;
-    upload(data, writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void LoadClearDepthBuffer(const void* data, unsigned int length)
 {
     unsigned int writeAddr = data_0211125c.clearTextureMapAddress_26c_ + 0x20000;
-    upload(data, writeAddr, length);
+    texture(data, writeAddr, length);
 }
 
 void MemoryUnmapClearTexture()
