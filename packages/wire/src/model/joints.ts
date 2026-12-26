@@ -227,7 +227,7 @@ export class Pose {
   inherited: Int32Array | undefined;
   readonly #sample = joint();
   readonly #mixed = joint();
-  evaluate(i: number, base: Joint, layers: readonly JointLayer[], parent?: Int32Array) {
+  evaluate(i: number, base: Joint, layers: readonly JointLayer[], parent?: Int32Array, root?: Int32Array) {
     this.inherited = parent;
     this.last = base;
     if (!layers.length) return base;
@@ -246,7 +246,10 @@ export class Pose {
       m = out.values;
     out.channels = 0;
     m.fill(0);
-    if (parent) this.inherited = this.#parent.fill(0);
+    if (parent || root) this.#parent.fill(0);
+    if (parent) this.inherited = this.#parent;
+    root?.fill(4096);
+    let scaled = false;
     for (const l of layers) {
       const track = mapped(l, i);
       if (!track || !l.weight) continue;
@@ -254,6 +257,19 @@ export class Pose {
       this.last = this.#sample;
       out.channels |= this.#sample.channels;
       const weight = Math.floor((l.weight * 4096) / sum);
+      // A self-parented root writes back to its own scale slot. Each
+      // contributing layer therefore sees the product through that layer.
+      if (root) {
+        const inherited = scaled;
+        if (this.#sample.channels & SCALE) {
+          scaled = true;
+          for (let k = 0; k < 6; k++)
+            root[k] = Math.floor((get(root, k) * get(this.#sample.values, 12 + k)) / 4096);
+        }
+        if (inherited) this.inherited = this.#parent;
+        else for (let k = 0; k < 6; k++) this.#parent[k] = get(this.#parent, k) + weight;
+        parent = inherited ? root : undefined;
+      }
       if (parent)
         for (let k = 0; k < 6; k++)
           this.#parent[k] = get(this.#parent, k) + Math.floor((get(parent, k) * weight) / 4096);
