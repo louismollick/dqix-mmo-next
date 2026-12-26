@@ -1,6 +1,6 @@
 import { type Rom, view } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
-import { HERO_CONFIG } from "./hero.ts";
+import { MODEL_CONFIG } from "./commands.ts";
 
 /** One or two authoritative animation clocks, in 1/4096 frames. */
 export type PoseState = readonly [
@@ -286,7 +286,7 @@ export class PlayerModel {
     check(parts.length === 11 || parts.length === 12, "joint layout");
     const transforms = [...body.blends, ...gear.blends];
     check(
-      words[0] === HERO_CONFIG &&
+      words[0] === MODEL_CONFIG &&
         words[17] === 0xc17 &&
         words[43] === 0xc19 &&
         words[56] === 0x31b &&

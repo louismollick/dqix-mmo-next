@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
+import { COMMANDS, DRAW_GLYPH } from "@dqix/wire/commands";
 import { REGIONS } from "@dqix/wire/picture";
-import { DRAW_GLYPH, QUADS } from "@dqix/wire/quads";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { BUTTONS, loadProgram } from "../src/console.ts";
@@ -113,9 +113,11 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       // letters for that choice, including the single-row item view.
       function highlight() {
         const raw = shownBy(game.console, game.frame).drawing;
-        const { drawing, quads } = decodeDrawing(raw);
+        const { drawing, commands } = decodeDrawing(raw);
         expect(displayed).toEqual(drawing);
-        const first = quads.find(({ at, kind }) => kind === QUADS[DRAW_GLYPH] && raw[at + 6] === 0xf0a)?.at;
+        const first = commands.find(
+          ({ at, kind }) => kind === COMMANDS[DRAW_GLYPH] && raw[at + 6] === 0xf0a,
+        )?.at;
         return first === undefined ? undefined : raw[first + 2];
       }
       expect(highlight()).toBe(6);

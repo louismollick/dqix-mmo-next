@@ -135,7 +135,7 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   const chip = c.game as typeof c.game & {
     BeginHero(body: number, cloth: number): void;
     EndHero(drawn: number): void;
-    SubmitHeroConfig(config: number): number;
+    SubmitModelConfig(config: number): void;
     SubmitHeroJoint(model: number, joint: number): number;
     SubmitHeroSkin(model: number, normal: number, position: number): number;
     WriteGeometry(port: number, value: number, offset: number): void;
@@ -165,9 +165,10 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
     return new Int32Array(c.memory.buffer, at + 1024, 25);
   };
   const swap = () => chip.WriteGeometry(0x04000540, 0, 0);
-  expect(chip.SubmitHeroConfig(at)).toBe(0);
+  chip.SubmitModelConfig(at);
+  expect([...read().slice(12)]).toEqual([7, 9, 11, one, ...identity]);
   chip.BeginHero(body, 0);
-  expect(chip.SubmitHeroConfig(at)).toBe(1);
+  chip.SubmitModelConfig(at);
   expect(chip.SubmitHeroJoint(model + 1, joint)).toBe(0);
   expect(chip.SubmitHeroJoint(model, joint)).toBe(1);
   expect([...read().slice(12)]).toEqual([25, 19, 22, one, ...identity]);
@@ -176,11 +177,11 @@ test.skipIf(!debug)("Hero transforms preserve geometry, repeated draws and the n
   chip.EndHero(1);
   expect(chip.SubmitHeroJoint(model, joint)).toBe(0);
   chip.BeginHero(body, 0);
-  expect(chip.SubmitHeroConfig(at)).toBe(1);
+  chip.SubmitModelConfig(at);
   chip.EndHero(1);
   swap();
-  // First pass consists of a 77-word setup, 13-word joint and 28-word skin.
-  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([118, 195]);
+  // A non-Hero setup, then a 62-word setup, 13-word joint and 28-word skin.
+  expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([165, 227]);
   swap();
   expect([...new Uint32Array(c.memory.buffer, chip.DrawnHero(), 2)]).toEqual([0, 0]);
 });

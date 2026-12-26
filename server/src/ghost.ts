@@ -1,4 +1,5 @@
 import type { ArtIndex } from "@dqix/wire/art";
+import { MODEL_CONFIG } from "@dqix/wire/commands";
 import {
   BITS,
   COLOURS,
@@ -30,10 +31,9 @@ export function fieldHero(c: Console, vitals = readVitals(c)) {
   const span = state ?? game.DrawnHero();
   const begin = view.getUint32(span, true);
   const end = view.getUint32(span + 4, true);
-  const rawBegin = state ? view.getUint32(span + 8, true) : begin;
-  const rawEnd = state ? view.getUint32(span + 12, true) : end;
-  if (rawEnd <= rawBegin || rawEnd > view.getUint32(at, true) || end > 0x20000) return;
-  const words = new Uint32Array(memory.buffer, at + 4 + 4 * rawBegin, rawEnd - rawBegin);
+  if (end <= begin || end > view.getUint32(at, true)) return;
+  const words = new Uint32Array(memory.buffer, at + 4 + 4 * begin, end - begin);
+  if (state && words[0] !== MODEL_CONFIG) return;
   // Retained runtimes marked a range without identifying its camera.
   if (
     !state &&
@@ -46,7 +46,7 @@ export function fieldHero(c: Console, vitals = readVitals(c)) {
       words.length < VIEW + 12)
   )
     return;
-  return { place, words, begin, end, rawBegin, rawEnd };
+  return { place, words, begin, end };
 }
 
 // Keep at most one set of immutable assets per console. Motion changes

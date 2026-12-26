@@ -14,11 +14,11 @@ extern "C" { DrawList* gDrawing = &gDrawLists[0]; DrawList* gDrawn = &gDrawLists
 // A frame may have no Hero at all. Keep the range with its own draw buffer.
 struct HeroSpan
 {
-    unsigned int begin, end, rawBegin, rawEnd;
+    unsigned int begin, end;
     const Nitro3DModel *body, *cloth;
     const void *clip, *second;
     int time, otherTime, weight;
-    unsigned int transformCount, transforms[32], configs;
+    unsigned int transformCount, transforms[32];
 };
 static HeroSpan heroSpans[2];
 static HeroSpan* hero;
@@ -27,10 +27,7 @@ static const Nitro3DRenderContext* bodyContext;
 extern "C" void BeginHero(Nitro3DRenderContext* body, Model3D* cloth)
 {
     hero = &heroSpans[gDrawing - gDrawLists];
-    // A capture can draw the actor more than once into one buffer. Each
-    // earlier configuration expands from 62 words to 77 in the browser.
-    unsigned int extra = hero->begin - hero->rawBegin + 15 * hero->configs;
-    *hero = {gDrawing->length + extra, 0, gDrawing->length};
+    *hero = {gDrawing->length};
     bodyContext = body;
     hero->cloth = cloth ? cloth->renderContext_.model : nullptr;
 }
@@ -54,11 +51,7 @@ static void captureMotion()
 
 extern "C" void EndHero(bool drawn)
 {
-    if (drawn && hero->configs)
-    {
-        hero->rawEnd = gDrawing->length;
-        hero->end = hero->begin + (hero->rawEnd - hero->rawBegin) + 15 * hero->configs;
-    }
+    if (drawn) hero->end = gDrawing->length;
     hero = nullptr;
 }
 
@@ -279,7 +272,7 @@ static void transform(unsigned int op, const int* data)
 {
     const int count = wordsOf(op);
     write(op | count << 8);
-    if (hero->transformCount < 32) hero->transforms[hero->transformCount] = gDrawing->length - hero->rawBegin;
+    if (hero->transformCount < 32) hero->transforms[hero->transformCount] = gDrawing->length - hero->begin;
     hero->transformCount++;
     copyWords(data, count);
     runMatrixCommand(op, data);
@@ -318,11 +311,9 @@ extern "C" bool SubmitHeroJoint(const Nitro3DModel* model, const BoneMatrixRende
 // Keep the game-visible matrix state, including direction before scale.
 // The browser supplies the fixed mode changes and light register commands.
 // Group parameters in chunks of at most 32 for sparse drawing deltas.
-extern "C" bool SubmitHeroConfig(const Nitro3DRenderConfig* config)
+extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config)
 {
-    if (!hero || (!hero->configs && hero->rawBegin != gDrawing->length)) return false;
-    if (!hero->configs) captureMotion();
-    hero->configs++;
+    if (hero && hero->begin == gDrawing->length) captureMotion();
     write(0x10f4);
     copyWords(&config->projectionMatrix, 16);
     write(0xc17);
@@ -343,7 +334,6 @@ extern "C" bool SubmitHeroConfig(const Nitro3DRenderConfig* config)
     load(matrixOf(0x17, (const int*)&config->viewMatrix));
     apply(matrixOf(0x19, (const int*)&config->objectRotationPosition));
     runMatrixCommand(0x1b, (const int*)&config->objectScale);
-    return true;
 }
 
 /** The chip ignores other numbers; the game never sends any, so it means that words got lost. */

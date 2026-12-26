@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtIndex, ArtReader } from "@dqix/wire/art";
+import { MODEL_CONFIG } from "@dqix/wire/commands";
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
-import { expandConfigs, HERO_CONFIG } from "@dqix/wire/hero";
 import { Decoder, decodeDrawing, Encoder } from "@dqix/wire/stream";
 import { Geometry } from "../../client/src/render/geometry.ts";
 import { Memory } from "../../client/src/render/memory.ts";
@@ -98,17 +98,17 @@ withSaves("a Ghost keeps the moving Hero's gear and projects every vertex into t
   const span = other.game.DrawnHero();
   const begin = other.view.getUint32(span, true),
     end = other.view.getUint32(span + 4, true);
-  const original = source.drawing.subarray(begin, end);
+  const original = decodeDrawing(source.drawing.subarray(begin, end)).drawing;
   const native = new Geometry().run(original, source.lists);
   const [reverse] = new FieldModels().visible(other, [player(viewer)]);
   if (!reverse) throw new Error("Missing viewer");
   expect(native.vertexCount).not.toBe(
-    new Geometry().run(expandConfigs(reverse.drawing), reverse.lists).vertexCount,
+    new Geometry().run(decodeDrawing(reverse.drawing).drawing, reverse.lists).vertexCount,
   );
   expect(moving.vertexCount).toBe(native.vertexCount);
   expect(moving.coordinates).toEqual(native.coordinates);
   const localStart = viewer.view.getUint32(viewer.game.DrawnHero(), true);
-  const local = takePicture(viewer).drawing.subarray(localStart);
+  const local = decodeDrawing(takePicture(viewer).drawing.subarray(localStart)).drawing;
   const dx = ((((local[31] ?? 0) | 0) - ((original[31] ?? 0) | 0)) * (original[3] ?? 0)) / 4096;
   expect(Math.abs(dx)).toBeGreaterThan(10000);
   let worst = 0;
@@ -193,8 +193,8 @@ withSaves("verified local poses match ordinary frames across motion, fallback an
       // Two viewers with different cameras share the very same source model.
       expect(vanilla[0]).toBe(basic.visible(peers[1].console, active)[0]);
       // The viewer turned, the source camera did not.
-      expect(regular?.drawing[22]).not.toBe(models[0] && expandConfigs(models[0].drawing)[22]);
-      expect(regular?.drawing[22]).toBe(actual.drawing[(shown.scene.hero?.[0] ?? 0) + 22]);
+      expect(regular?.drawing[22]).not.toBe(models[0] && decodeDrawing(models[0].drawing).drawing[22]);
+      expect(regular?.drawing[22]).toBe(actual.drawing[(actual.scene.hero?.[0] ?? 0) + 22]);
     }
     // A one-tick delay must fail even after the viewer stops turning.
     if (i === 30) expect(previous).not.toEqual(expected.ghosts[0]?.drawing);
@@ -247,9 +247,9 @@ withSaves(
       const models = new FieldModels(program.art).visible(viewer, others);
       const range = shown.scene.hero;
       if (!range) throw Error("Missing field Hero");
-      expect(shown.drawing[range[0]]).toBe(HERO_CONFIG);
+      expect(shown.drawing[range[0]]).toBe(MODEL_CONFIG);
       // The body, clothes and shadow use three compact configurations.
-      expect(shown.poseEnd).toBe(range[1] - 45);
+      expect(decodeDrawing(shown.drawing.subarray(...range)).drawing.length).toBe(range[1] - range[0] + 45);
       const sample = shown.pose;
       shown.pose = () => {
         samples++;

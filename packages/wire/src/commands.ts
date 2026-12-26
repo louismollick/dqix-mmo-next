@@ -1,48 +1,87 @@
 import type { Scene } from "./picture.ts";
 
-type QuadKind = {
+type Kind = {
   args: number;
   size: (raw: Uint32Array, at: number) => number;
-  draw: (raw: Uint32Array, at: number) => number[];
+  draw: (raw: Uint32Array, at: number, out: Uint32Array, to: number) => void;
 };
 
 export const DRAW_GLYPH = 0xf3;
+export const MODEL_CONFIG = 0x10f4;
+export const MODEL_LIGHTS = 0xcf4;
 export const DRAW_SPRITE = 0xf5;
 export const DRAW_FADE = 0xf6;
-export const QUADS: Record<number, QuadKind> = {
-  [DRAW_GLYPH]: { args: 8, size: () => 64, draw: glyph },
-  [DRAW_SPRITE]: { args: 7, size: () => 42, draw: sprite },
-  [DRAW_FADE]: { args: 3, size: fadeSize, draw: fade },
+
+// SubmitModelConfig uses several ordinary headers so that a sparse update
+// can change the camera without resending the lights or object transform.
+const config: Kind = { args: 61, size: () => 77, draw: model };
+export const COMMANDS: Record<number, Kind> = {
+  [DRAW_GLYPH]: { args: 8, size: () => 64, draw: (r, i, out, to) => out.set(glyph(r, i), to) },
+  [MODEL_CONFIG & 255]: config,
+  [DRAW_SPRITE]: { args: 7, size: () => 42, draw: (r, i, out, to) => out.set(sprite(r, i), to) },
+  [DRAW_FADE]: { args: 3, size: fadeSize, draw: (r, i, out, to) => out.set(fade(r, i), to) },
 };
 
-export type Quad = { at: number; kind: QuadKind; size: number };
-
-/** The Hero's offsets count compact words. Quads belong outside that span. */
-export function quadScene(scene: Scene, quads: readonly Quad[]): Scene {
-  if (!scene.hero || !quads.length) return scene;
-  const [begin, end] = scene.hero;
-  let shift = 0;
-  for (const { at, kind, size } of quads) {
-    if (at >= end) break;
-    if (at + 1 + kind.args > begin) throw Error("Quad inside Hero");
-    shift += size - (1 + kind.args);
-  }
-  return shift ? { ...scene, hero: [begin + shift, end + shift] } : scene;
+export function configArgs(raw: Uint32Array, i: number) {
+  if (
+    raw[i] !== MODEL_CONFIG ||
+    raw[i + 17] !== 0xc17 ||
+    raw[i + 30] !== MODEL_LIGHTS ||
+    raw[i + 43] !== 0xc19 ||
+    raw[i + 56] !== 0x31b ||
+    raw[i + 60] !== 0x12a ||
+    i + 62 > raw.length
+  )
+    throw Error("Invalid model configuration");
+  return config.args;
 }
 
-export function expandQuads(raw: Uint32Array, quads: readonly Quad[]) {
-  if (!quads.length) return raw;
+const LIGHTS = [0x132, 0x132, 0x132, 0x132, 0x130, 0x131, 0x129, 0x160, 0x133, 0x133, 0x133, 0x133];
+function model(raw: Uint32Array, i: number, out: Uint32Array, to: number) {
+  out.set([0x110, 0, 0x1016], to);
+  out.set(raw.subarray(i + 1, i + 17), to + 3);
+  out.set([0x110, 2], to + 19);
+  out.set(raw.subarray(i + 17, i + 30), to + 21);
+  to += 34;
+  for (let j = 0; j < LIGHTS.length; j++) {
+    out[to++] = LIGHTS[j] ?? 0;
+    out[to++] = raw[i + 31 + j] ?? 0;
+  }
+  out.set(raw.subarray(i + 43, i + 62), to);
+}
+
+export type Command = { at: number; kind: Kind; size: number };
+
+/** Positions refer to the displayed buffer only after all commands expand. */
+export function expandedScene(scene: Scene, commands: readonly Command[]): Scene {
+  if (!scene.hero || !commands.length) return scene;
+  const [begin, end] = scene.hero;
+  let start = begin,
+    stop = end;
+  for (const { at, kind, size } of commands) {
+    if (at >= end) break;
+    const after = at + 1 + kind.args;
+    const shift = size - (1 + kind.args);
+    if (after <= begin) start += shift;
+    else if (at < begin || after > end || kind !== config) throw Error("Invalid command inside Hero");
+    stop += shift;
+  }
+  return stop === end ? scene : { ...scene, hero: [start, stop] };
+}
+
+export function expandCommands(raw: Uint32Array, commands: readonly Command[]) {
+  if (!commands.length) return raw;
   let length = raw.length;
-  for (const { kind, size } of quads) length += size - (1 + kind.args);
+  for (const { kind, size } of commands) length += size - (1 + kind.args);
   if (length > 0x20000) throw Error("Oversized drawing");
   const out = new Uint32Array(length);
   let from = 0,
     to = 0;
-  for (const { at, kind, size } of quads) {
+  for (const { at, kind, size } of commands) {
     out.set(raw.subarray(from, at), to);
     to += at - from;
     from = at + 1 + kind.args;
-    out.set(kind.draw(raw, at), to);
+    kind.draw(raw, at, out, to);
     to += size;
   }
   out.set(raw.subarray(from), to);

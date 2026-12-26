@@ -1,6 +1,5 @@
 import { latin1 } from "@dqix/rom/rom";
 import type { ArtIndex } from "@dqix/wire/art";
-import { expandConfigs } from "@dqix/wire/hero";
 import { DRAW_FROM_MEMORY, type Movie, type Picture, REGIONS, type Scene } from "@dqix/wire/picture";
 import type { Shown } from "@dqix/wire/stream";
 import type { Console } from "./console.ts";
@@ -18,7 +17,7 @@ export function takePicture(game: Console): Picture {
   const { memory, view } = game;
   const at = view.getUint32(game.game.gDrawn.value, true);
   const length = view.getUint32(at, true);
-  const drawing = expandConfigs(new Uint32Array(memory.slice(at + 4, at + 4 + length * 4).buffer));
+  const drawing = new Uint32Array(memory.slice(at + 4, at + 4 + length * 4).buffer);
   const lists = new Map<number, Uint8Array>();
   for (let i = 0; i < drawing.length; i += 1 + ((drawing[i] ?? 0) >>> 8)) {
     if (((drawing[i] ?? 0) & 0xff) !== DRAW_FROM_MEMORY) continue;
@@ -85,11 +84,7 @@ export function shownBy(game: Console, frame: number, art?: ArtIndex): Shown {
   if (hero) scene.hero = [hero.begin, hero.end];
   return {
     frame,
-    // A multi-pass capture must expand the earlier configurations too.
-    // Offer a local pose only for the usual single field submission.
-    ...(hero &&
-      hero.rawBegin === hero.begin &&
-      art && { poseEnd: hero.rawEnd, pose: () => motion(game, art, hero.words) }),
+    ...(hero && art && { pose: () => motion(game, art, hero.words) }),
     ...(game.video && { video: game.video }),
     guestModels: game.guestModels,
     origins: game.origins.ranges,

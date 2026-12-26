@@ -40,16 +40,16 @@ function sample(c: Console, art: ArtIndex, full: Uint32Array) {
   const field = (offset: number) => c.view.getUint32(state + offset, true);
   const model = (p: number) => ref(p, word(p));
   const clip = (p: number) => ref(p, word(p - 60) - 68);
-  const count = field(44);
+  const count = field(36);
   if (count < 22 || count > 32) return;
   return pack(art.rom, full, {
-    transforms: new Uint32Array(c.memory.buffer, state + 48, count),
-    body: model(field(16)),
-    cloth: model(field(20)),
-    clip: clip(field(24)),
-    second: field(28) ? clip(field(28)) : "",
-    t: field(32),
-    u: field(36),
-    weight: field(40),
+    transforms: new Uint32Array(c.memory.buffer, state + 40, count),
+    body: model(field(8)),
+    cloth: model(field(12)),
+    clip: clip(field(16)),
+    second: field(20) ? clip(field(20)) : "",
+    t: field(24),
+    u: field(28),
+    weight: field(32),
   });
 }

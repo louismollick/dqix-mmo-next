@@ -1,6 +1,5 @@
 import type { Rom } from "@dqix/rom/rom";
 import { PlayerModel } from "./animation.ts";
-import { expandConfigs } from "./hero.ts";
 
 // Represent a source pose as normal drawing commands with references to
 // verified joints. Compare these against the previous compact drawing just
@@ -158,5 +157,5 @@ export function expand(rom: Rom, words: Uint32Array) {
       throw Error("Invalid skin position");
     drawing.set(values, at);
   }
-  return expandConfigs(drawing);
+  return drawing;
 }

@@ -17,43 +17,6 @@ static inline void ArrayCopyVec3(void* dst, const void* src)
 
 void Nitro3DRenderConfig::Reset()
 {
-    g_nitro3DRenderConfig.magicCommands_0 = COMBINE_GXFIFO_COMMANDS4(
-        GXFifoCommand_SetMatrixMode,
-        GXFifoCommand_LoadMat4x4,
-        GXFifoCommand_SetMatrixMode,
-        GXFifoCommand_LoadMat4x3
-    );
-
-    g_nitro3DRenderConfig.magicParam_4 = 0;
-    g_nitro3DRenderConfig.magicParam_48 = 2;
-
-    g_nitro3DRenderConfig.magicCommands_7c = COMBINE_GXFIFO_COMMANDS4(
-        GXFifoCommand_SetLightVector,
-        GXFifoCommand_SetLightVector,
-        GXFifoCommand_SetLightVector,
-        GXFifoCommand_SetLightVector
-    );
-
-    g_nitro3DRenderConfig.magicCommands_90 = COMBINE_GXFIFO_COMMANDS4(
-        GXFifoCommand_DiffuseAmbientReflect,
-        GXFifoCommand_SpecularReflectEmit,
-        GXFifoCommand_SetPolygonAttr,
-        GXFifoCommand_SetViewport
-    );
-
-    g_nitro3DRenderConfig.magicCommands_a4 = COMBINE_GXFIFO_COMMANDS4(
-        GXFifoCommand_SetLightColor,
-        GXFifoCommand_SetLightColor,
-        GXFifoCommand_SetLightColor,
-        GXFifoCommand_SetLightColor
-    );
-
-    g_nitro3DRenderConfig.magicCommands_b8 = COMBINE_GXFIFO_COMMANDS3(
-        GXFifoCommand_MultiplyMat4x3,
-        GXFifoCommand_ScaleMatrix,
-        GXFifoCommand_SetTexImageParams
-    );
-
     Mat4x3_WriteIdentity(&g_nitro3DRenderConfig.viewMatrix);
     Mat4x4_WriteIdentity(&g_nitro3DRenderConfig.projectionMatrix);
 
@@ -96,15 +59,12 @@ void Nitro3DRenderConfig::Reset()
     g_nitro3DRenderConfig.targetVector.z = -1 << 12;
 }
 
-extern "C" bool SubmitHeroConfig(const Nitro3DRenderConfig* config);
+extern "C" void SubmitModelConfig(const Nitro3DRenderConfig* config);
 
 void Nitro3DRenderConfig::SubmitToFifo()
 {
     Nitro3DRenderConfig* instance = &g_nitro3DRenderConfig;
-    uint32_t* commands = 
-    (uint32_t*)0x0210a010; // i hate this
-    if (!SubmitHeroConfig(instance)) Nitro3Di_SendFifoCommand(instance->magicCommands_0, commands + 1, 0x3e);
-
+    SubmitModelConfig(instance);
     instance->flags &= ~(1 << RENDER_CONFIG_FLAG_0);
     instance->flags &= ~(1 << RENDER_CONFIG_FLAG_1);
 }

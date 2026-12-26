@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Rom } from "@dqix/rom/rom";
 import { PlayerModel } from "@dqix/wire/animation";
-import { expandConfigs } from "@dqix/wire/hero";
 import { expand, pack } from "@dqix/wire/pose";
 import { BUTTONS, Console, loadProgram } from "./console.ts";
 import { fieldHero, modelOf } from "./ghost.ts";
@@ -31,7 +30,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
   const name = (i: number) => pose.subarray(i, i + 4).join(".");
   const at = c.game.DrawnHeroState?.();
   if (!at) throw Error("Missing Hero state");
-  const transforms = new Uint32Array(c.memory.buffer, at + 48, c.view.getUint32(at + 44, true));
+  const transforms = new Uint32Array(c.memory.buffer, at + 40, c.view.getUint32(at + 36, true));
   const state = {
     transforms,
     body: name(1),
@@ -69,7 +68,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
     const packed = pack(rom, projection, state);
     expect(sample).not.toHaveBeenCalled();
     expect(matrices).toHaveBeenCalledTimes(1);
-    expect(expand(rom, packed)).toEqual(expandConfigs(projection));
+    expect(expand(rom, packed)).toEqual(projection);
     expect(() => pack(rom, changed(27, 4096), state)).toThrow("Pose mismatch");
 
     for (const at of transforms) {
@@ -90,7 +89,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)("shared pose samples still verify th
     ]) {
       expect(() => pack(rom, full, { ...state, ...change })).toThrow();
     }
-    expect(expand(rom, pack(rom, full, state))).toEqual(expandConfigs(full));
+    expect(expand(rom, pack(rom, full, state))).toEqual(full);
   } finally {
     sample.mockRestore();
     matrices.mockRestore();
@@ -115,7 +114,7 @@ test.skipIf(!DQIX_ROM || !DQIX_PARTY_SAVES)(
     pose.fill(0);
     const verified = motion(c, program.art, words);
     if (!verified) throw Error("Missing cached pose");
-    expect(expand(program.rom, verified)).toEqual(expandConfigs(words));
+    expect(expand(program.rom, verified)).toEqual(words);
     // Perturb the camera without updating its dependent skin transforms.
     words[27] = (words[27] ?? 0) ^ 4096;
     expect(motion(c, program.art, words)).toBeUndefined();
