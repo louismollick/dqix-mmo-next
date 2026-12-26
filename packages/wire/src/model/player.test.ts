@@ -109,6 +109,10 @@ test("a camera target stores its joint but emits neither materials nor meshes", 
   const r = command();
   r.flags = 4;
   expect(player.words(r)).toEqual(Uint32Array.of(0x31c, 5, 0, 0, 0x113, 3));
+  r.flags = 12;
+  expect(player.words(r)).toEqual(Uint32Array.of(0x114, 3));
+  r.flags = 2;
+  expect(player.words(r)).toHaveLength(0);
 });
 
 test("an intervening bounds test preserves stack depth and overwrites the next slot", () => {
@@ -146,4 +150,16 @@ test("a free billboard rounds depth first and skips near-zero camera Z", () => {
     player.draw(r);
     expect(player.matrices.current.position[9]).toBe(x);
   }
+});
+
+test("an upright billboard can use depth when its up axis collapses", () => {
+  const data = shape();
+  data.set([8, 0, 1], 84);
+  const player = new ModelPlayer(() => data);
+  const r = command();
+  r.joints.clips = [];
+  player.matrices.current.position[4] = 0;
+  player.draw(r);
+  expect(player.matrices.current.normal[4]).toBe(4096);
+  expect(player.matrices.current.normal[8]).toBe(4096);
 });

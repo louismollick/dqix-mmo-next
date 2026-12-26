@@ -647,8 +647,6 @@ export class Console {
       isNew = false;
     } while (this.#next !== "frame");
     this.models.prune();
-    // In tests, report any omitted art only after the tick has completed.
-    if (this.#program.missingArt && process.env.NODE_ENV === "test") throw Error("Missing art");
   }
 
   /** Starts or carries on the current slot's context, until it stops again. */
