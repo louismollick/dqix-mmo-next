@@ -11,6 +11,7 @@ import type { Rom } from "@dqix/rom/rom";
 import { unfold } from "@dqix/rom/unfold";
 import type { Reader, Writer } from "./bytes.ts";
 import { MeshIndex, readMesh } from "./meshes.ts";
+import type { ModelResource } from "./model.ts";
 import { Movies } from "./movies.ts";
 import { MAX_STAMPS, type Tile, Tiles } from "./tiles.ts";
 
@@ -552,6 +553,40 @@ export class ArtReader {
     this.#rom = rom;
     for (const [path, id] of rom.paths) if (!NOT_ART.test(path)) this.#artFiles.add(id);
     this.#members = new Kept(most, (parts) => parts.reduce((sum, part) => sum + part.length, 0));
+  }
+
+  /** Resolve a newly bound MODEL handle. A private copy keeps patches local
+   * to this instance and avoids pinning the entire archive in the player. */
+  model({ file, member, part, offset, length, changes }: ModelResource) {
+    const data = this.#member(file, member)[part];
+    if (
+      data?.[0] !== 66 ||
+      data[3] !== 48 ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      !Number.isSafeInteger(length) ||
+      length <= 0 ||
+      length % 4 ||
+      offset + length > data.length ||
+      changes.length % 2
+    )
+      throw Error("Invalid model resource");
+    const result = new Uint8Array(data.subarray(offset, offset + length));
+    const words = new Uint32Array(result.buffer);
+    for (let i = 0; i < changes.length; i += 2) {
+      const index = changes[i],
+        value = changes[i + 1];
+      if (
+        index === undefined ||
+        value === undefined ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= words.length
+      )
+        throw Error("Invalid model patch");
+      words[index] = value;
+    }
+    return result;
   }
 
   mesh(from: Reader, size: number) {
