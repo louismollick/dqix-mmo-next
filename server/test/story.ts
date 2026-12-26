@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ArtReader } from "@dqix/wire/art";
-import { Decoder, Encoder } from "@dqix/wire/stream";
+import { Decoder, Encoder, type Update } from "@dqix/wire/stream";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
 import { shownBy } from "../src/picture.ts";
 import { hasQuickSave, summarize } from "../src/save.ts";
@@ -15,6 +15,38 @@ import { inlineScenery, normalizeSetup } from "./scenery.ts";
 
 const digest = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const windowSize = 360;
+
+// Reading the current bone temporarily replaces the projection with identity
+// and restores it without drawing. Match only whole commands at a boundary.
+const trackingRead = [0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2];
+export function withoutTrackingReads(picture: Update): Update {
+  const { drawing, scene } = picture;
+  let out: Uint32Array | undefined;
+  let to = 0,
+    begin = 0,
+    end = 0;
+  for (let at = 0; at < drawing.length; ) {
+    if (at === scene.hero?.[0]) begin = to;
+    if (at === scene.hero?.[1]) end = to;
+    const header = drawing[at] ?? 0;
+    if (header === 0x110 && trackingRead.every((word, i) => drawing[at + i] === word)) {
+      out ??= drawing.slice();
+      at += trackingRead.length;
+      continue;
+    }
+    const size = 1 + (header >>> 8);
+    if (out) out.copyWithin(to, at, at + size);
+    to += size;
+    at += size;
+  }
+  if (!out) return picture;
+  if (scene.hero?.[1] === drawing.length) end = to;
+  return {
+    ...picture,
+    drawing: out.subarray(0, to),
+    scene: scene.hero ? { ...scene, hero: [begin, end] } : scene,
+  };
+}
 
 export function comparePictures(program: Program) {
   let misses = 0;
@@ -74,7 +106,7 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   function tick(input: Input) {
     frame++;
     c.frame(input);
-    const legacy = normalizeSetup(inlineScenery(viewers.check(c, frame), kept));
+    const legacy = withoutTrackingReads(normalizeSetup(inlineScenery(viewers.check(c, frame), kept)));
     const state = 0x020f33d8;
     const player = c.view.getUint32(state + 8, true);
     // The decoders can share a bug. Also compare what they produced with
