@@ -13,7 +13,6 @@ extern "C"
 #define ANSWERED_CHANNELS 0x7be0 // the ones above without WIRELESS: the game then has no wireless
 
 #define SHARED(type, address) (*(volatile type*)(address))
-extern "C" unsigned int* data_021142c0; // what the sound code shares with the ARM7: see sound.cpp
 static unsigned int* const registeredHandlers = (unsigned int*)0x027fff88; // [0] the game's, [1] the ARM7's
 static IPCCommandHandler handlers[32];
 
@@ -100,7 +99,6 @@ void ReadInput()
     // Both registers have a 0 where a button is held.
     SHARED(unsigned short, 0x04000130) = ~gInput.buttons & 0x3ff;
     SHARED(unsigned short, 0x027fffa8) = ~(gInput.buttons >> 10) << 10 & 0x2c00;
-    if (data_021142c0 != NULL) data_021142c0[1] = gInput.soundPlayers;
     PassSoundAlarms();
     if (!gHost.isTouchSampled) return;
     // The panel's own units; the calibration in StartGame turns them back into pixels.
@@ -164,9 +162,6 @@ IPCResult SendCommandToArm7(int channel, int argument, bool /*flag*/)
         if (command == 1) gHost.isTouchSampled = true;
         if (command == 2) gHost.isTouchSampled = false;
         Reply(TOUCH, 0x01000000 | command << 8);
-        break;
-    case SOUND:
-        if (argument != 0) RunSoundCommands((const void*)argument);
         break;
     case POWER:
         Reply(POWER, command << 8);

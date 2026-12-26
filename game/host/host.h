@@ -56,8 +56,10 @@ extern "C" void SubmitDrawList(const unsigned int* words, unsigned int bytes);
 enum Channel { CLOCK = 5, TOUCH = 6, SOUND = 7, POWER = 8, MICROPHONE = 9, WIRELESS = 10, SAVE = 11, RESET = 12, CARTRIDGE_SLOT = 13, CARD = 14 };
 /** An answer of the ARM7, for when the game next takes interrupts. */
 void Reply(unsigned int channel, unsigned int argument);
-/** A list of sound commands, as the game made it. */
-void RunSoundCommands(const void* list);
+/** Run pending sound commands in order before the game reuses their files. */
+extern "C" void FlushSoundCommands();
+unsigned int CurrentSoundBatch();
+bool SoundBatchDone(unsigned int batch);
 /** Sends the answers of the sound alarms that are due. */
 void PassSoundAlarms();
 
