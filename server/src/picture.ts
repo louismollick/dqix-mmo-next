@@ -75,7 +75,7 @@ export function shownBy(game: Console, frame: number, fields = new FieldModels()
   if (hero) scene.hero = [hero.begin, hero.end];
   return {
     frame,
-    ...(game.video && { video: game.video }),
+    video: game.video,
     guestModels: game.guestModels,
     origins: game.origins.ranges,
     memory,
