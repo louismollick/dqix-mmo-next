@@ -1,0 +1,238 @@
+import { expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { Console, loadProgram, type Program } from "../src/console.ts";
+import { readDump } from "./harvest.ts";
+import { bootTime } from "./replay.ts";
+
+const { DQIX_ROM = "", DQIX_CARTRIDGE = "" } = process.env;
+const ram = 0x02000000;
+const state = 0x020f33d8;
+
+// Trusted DeSmuME main RAM immediately before the ARM call and at its return.
+// Names encode movie frame, routine and arguments in ABI order (hex).
+// Run only the named synchronous routine. A frame needs stacks and devices
+// that aren't in these dumps.
+function replay(program: Program, name: string) {
+  const [frame, routine, ...args] = name.split("-");
+  const values = args.map((arg) => Number.parseInt(arg, 16));
+  const before = readDump(join(DQIX_CARTRIDGE, `${name}.before.gz`));
+  const after = readDump(join(DQIX_CARTRIDGE, `${name}.after.gz`));
+  const c = new Console(program, { bootTime });
+  // The loader singleton lives in a C++ static outside DS RAM. Bind it
+  // before restoring the captured queue and its loaded experience table.
+  const loader = c.game as typeof c.game & { _ZN16BackgroundLoader17InitializeOrResetEv(at: number): void };
+  loader._ZN16BackgroundLoader17InitializeOrResetEv(before.readUInt32LE(0x104308));
+  c.memory.set(before, ram);
+  c.memory[0x01ffd364] = 0;
+  c.view.setUint32(c.game.gHost.value + 812, 17, true);
+  const word = (at: number) => c.view.getUint32(at, true);
+  // Keep pointers the game has already changed. Only rebind original
+  // function references from the overlays live at this call.
+  const overlays = routine === "save" ? ["ov002"] : ["ov000", routine === "turn" ? "ov024" : "ov023"];
+  for (const id of ["main", "ov017", ...overlays]) {
+    const module = program.modules.find((m) => m.name === id);
+    if (!module) throw Error(id);
+    const rom = new DataView(module.bytes.buffer, module.bytes.byteOffset, module.bytes.byteLength);
+    for (const [at, index] of program.build.fixups[id] ?? []) {
+      if (word(at) === rom.getUint32(at - module.base, true))
+        c.view.setUint32(at, index < 0 ? 0 : word(c.game.ds_functions.value + 4 * index), true);
+    }
+  }
+  function compare(label: string, at: number, size: number) {
+    const offset = at - ram;
+    if (offset < 0 || offset + size > after.length) throw Error(`Invalid ${label}`);
+    const diff = after.subarray(offset, offset + size).findIndex((byte, i) => c.memory[at + i] !== byte);
+    if (diff >= 0)
+      throw Error(
+        `${frame} ${routine} ${label} +0x${diff.toString(16)} expected ${after[offset + diff]}, got ${c.memory[at + diff]}`,
+      );
+  }
+  const game = c.game as typeof c.game & {
+    WriteSaveData_020a9eb8(progress: number, scratch: number, options: number, quick: number): number;
+    ProcessCombatTurn(battle: number, allocator: number): void;
+    UpdateBattleEndRewardsPhase_ov023_021edf54(scene: number): number;
+    ReadLevelEntries_02082490(...args: number[]): number;
+  };
+  const [at, allocator] = values;
+  if (!at) throw Error(name);
+  switch (routine) {
+    case "save": {
+      const [, scratch, options, quick, ticks] = values;
+      if (!scratch || options === undefined || !quick || !ticks) throw Error(name);
+      c.view.setBigUint64(c.game.gHost.value, (BigInt(ticks) - 1n) << 6n, true);
+      const buffer = word(at + 4);
+      expect(game.WriteSaveData_020a9eb8(at, scratch, options, quick)).toBe(1);
+      compare("Quick Save", buffer, 0x7000);
+      break;
+    }
+    case "turn":
+      if (!allocator) throw Error(name);
+      game.ProcessCombatTurn(at, allocator);
+      // Compare the ordered action graph in place, including every link.
+      compare("RNG", at, 8);
+      compare("actors", at + 0x20, 0xea0);
+      compare("targets", at + 0xec0, 0x1320);
+      compare("effects", at + 0x21e0, 0x5fd0);
+      compare("encounter", at + 0x81b0, 0x6c);
+      compare("actions", at + 0x821c, 0xb40);
+      compare("defeats and outcome", at + 0x8d5c, 0x158);
+      for (let i = 0; i < 0xe9; i++) {
+        const actor = word(state + 8 + i * 4);
+        if (actor && word(actor) & 0x80) compare(`combatant ${i} stats`, word(actor + 0x138), 0x5c);
+      }
+      break;
+    case "reward":
+      expect(game.UpdateBattleEndRewardsPhase_ov023_021edf54(at)).toBe(2);
+      compare("experience and gold", at + 0x5758, 0x14);
+      compare("totals and drops", at + 0x58c0, 0x42);
+      compare("treasure map", at + 0x6e24, 6);
+      break;
+    case "level":
+      expect(values.length).toBe(5);
+      game.ReadLevelEntries_02082490(...values);
+      compare("level and stat gains", at, 0x54);
+      break;
+    default:
+      throw Error(name);
+  }
+  compare("party", state + 0x474, 4 * 0x964);
+}
+
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
+  "cartridge battle turns, rewards, levels and Quick Save",
+  () => {
+    const program = loadProgram(DQIX_ROM, "");
+    const names = readdirSync(DQIX_CARTRIDGE)
+      .filter((n) => n.endsWith(".before.gz"))
+      .sort();
+    for (const routine of ["turn", "reward", "level", "save"])
+      expect(names.some((n) => n.includes(`-${routine}-`))).toBe(true);
+    for (const name of names) replay(program, name.slice(0, -10));
+  },
+  120000,
+);
+
+// ARM9 QueueSoundCommand captures use archive/file/offset, independent of
+// which free player each driver picked. A prepare alone makes no sound.
+function starts() {
+  const prepared = new Map<number, string>();
+  const cues: string[] = [];
+  return {
+    cues,
+    queue(op: number, player: number, id: string) {
+      if (op === 2) prepared.set(player, id);
+      if (op === 0) cues.push(id);
+      if (op === 3) {
+        const cue = prepared.get(player);
+        if (!cue) throw Error("Missing prepared sequence");
+        cues.push(cue);
+      }
+    },
+  };
+}
+
+// Both cold boots stop on field control. The emulator can interrupt a move
+// between displacement and collision resolution. Sample its settled updates,
+// then compare changes only, including the final position after loading.
+test.skipIf(!DQIX_ROM || !DQIX_CARTRIDGE)(
+  "cartridge field routes",
+  () => {
+    const program = loadProgram(DQIX_ROM, "");
+    const bleeps = readFileSync(join(DQIX_CARTRIDGE, "field", "bleeps"), "utf8")
+      .trim()
+      .split("\n");
+    for (const route of ["menu", "chest", "stairs", "shop", "inn", "command"]) {
+      const dir = join(DQIX_CARTRIDGE, "field", route);
+      const lines = (file: string) => readFileSync(join(dir, file), "utf8").trim().split("\n");
+      const original = starts(),
+        server = starts();
+      for (const line of lines("cues")) {
+        const [, op, player, archive, file, offset] = line.split(" ").map(Number);
+        if (op === undefined || player === undefined) throw Error(route);
+        original.queue(op, player, `${["bgm", "se_btl", "se_norm"][archive ?? -1]} ${file} ${offset}`);
+      }
+      const controls = lines("controls");
+      const rows = lines("field.tsv");
+      expect(rows.length).toBe(controls.length);
+      const c = new Console(program, { bootTime, save: readFileSync(join(dir, "input.sav")) });
+      for (let i = 0; i < 2400 && !c.game.party_ready(0); i++) c.frame({ buttons: i % 24 < 4 ? 1 : 0 });
+      expect(c.game.party_ready(0)).toBe(1);
+      c.view.setBigUint64(0x02108ddc, 2n, true);
+      const word = (at: number) => c.view.getUint32(at, true);
+      const xyz = (at: number) => [word(at + 68) | 0, word(at + 72) | 0, word(at + 76) | 0];
+      const actual: string[] = [],
+        expected: string[] = [];
+      function append(track: string[], row: number[]) {
+        const entry = row.join(" ");
+        if (track.at(-1) !== entry) track.push(entry);
+      }
+      const triggers: string[] = [],
+        referenceTriggers: string[] = [];
+      // On the chest route DeSmuME interrupts the collision step on even VBlanks.
+      const settled = route === "chest" ? 1 : 0;
+      let loading = false;
+      const first = c.view.getUint16(0x020fb3f0, true);
+      for (const [i, input] of controls.entries()) {
+        c.frame({ buttons: Number.parseInt(input, 10) });
+        for (const m of c.sound.messages) {
+          if (m.type === "startPrepared") server.queue(3, m.player, "");
+          if (m.type === "prepare" || m.type === "start")
+            server.queue(m.type === "prepare" ? 2 : 0, m.player, `${m.archive} ${m.sequence} ${m.offset}`);
+        }
+        const map = c.view.getUint16(0x020fb3f0, true);
+        const row = rows[i]?.split("\t");
+        if (!row?.[2]) throw Error(route);
+        const [, place, , fighting, , , , progress, x, y, z, , , gold] = row;
+        const resources = word(state);
+        const task = word(resources + 0x3734);
+        const manager = word(resources + 0x3718);
+        const event = task && c.memory[task + 3] ? c.view.getUint16(task + 8, true) : 0;
+        const battle = Number(!!(manager && word(manager + 0x6ac)));
+        append(triggers, [event, battle]);
+        append(referenceTriggers, [Number.parseInt(row[2], 16), Number(fighting)]);
+        // During a warp the old actor continues sliding after the map ID
+        // changes. Compare the destination and the landing once it settles.
+        const end = i === controls.length - 1;
+        loading ||= map !== first;
+        if (!loading || end)
+          append(actual, [map, ...xyz(word(state + 8)), word(state + 0x5cbc), word(state + 0x3970)]);
+        if ((i % 2 === settled && Number(place) === first) || end)
+          append(expected, [place, x, y, z, progress, gold].map(Number));
+      }
+      // A script can hand off to battle within one tick, or leave one idle VBlank.
+      const started = (events: string[]) => events.filter((entry) => entry !== "0 0");
+      expect(started(triggers), route).toEqual(started(referenceTriggers));
+      expect(actual, route).toEqual(expected);
+      // The text bleeps repeat as letters appear. Loading delays change
+      // how many play before the next button dismisses a dialogue page.
+      const ordered = (cues: string[]) =>
+        cues.filter((cue, i) => cue !== cues[i - 1] || !bleeps.includes(cue));
+      expect(ordered(server.cues), route).toEqual(ordered(original.cues));
+      const dump = readDump(join(dir, `${controls.length - 1}.bin.gz`));
+      for (const [at, size] of [
+        [0x02108844, 0x333],
+        [state + 0x5cb0, 16],
+        [state + 0x5cd0, 12],
+        [state + 0x2a10, 0xf60],
+        [state + 0x474 + 0x454, 0x112],
+      ] as const) {
+        expect(
+          Buffer.compare(c.memory.subarray(at, at + size), dump.subarray(at - ram, at - ram + size)),
+          route,
+        ).toBe(0);
+      }
+      if (route === "shop" || route === "stairs") {
+        for (let i = 4; i < 0xe9; i++) {
+          const ptr = state + 8 + i * 4;
+          const ref = dump.readUInt32LE(ptr - ram);
+          if (ref)
+            expect(xyz(word(ptr)), `${route} actor ${i}`).toEqual(
+              [68, 72, 76].map((off) => dump.readInt32LE(ref - ram + off)),
+            );
+        }
+      }
+    }
+  },
+  120000,
+);
