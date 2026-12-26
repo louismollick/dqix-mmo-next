@@ -28,7 +28,7 @@ import { readMap } from "./collection.ts";
 import { modelOf } from "./ghost.ts";
 import { Models } from "./models.ts";
 import { Origins } from "./origins.ts";
-import { hasQuickSave, keepsRoster, resumeSlot, SLOT, storable, summarize } from "./save.ts";
+import { hasQuickSave, keepsRoster, resumeSlot, SAVE_SIZE, SLOT, storable, summarize } from "./save.ts";
 import { readSales, type Sales, SHOP, shopWeek, stock } from "./shop.ts";
 import { Sound } from "./sound.ts";
 import { readVitals } from "./vitals.ts";
@@ -150,8 +150,6 @@ export const BUTTONS = {
 
 /** The buttons held (a sum of BUTTONS) and the pen on the lower screen. */
 export type Input = { buttons: number; week?: number; touch?: { x: number; y: number } | undefined };
-
-export const SAVE_SIZE = 0x10000;
 
 /** Firmware order: English, French, German, Italian, Spanish. */
 export type Language = 1 | 2 | 3 | 4 | 5;

@@ -117,8 +117,7 @@ export interface HeroSummary {
 }
 
 /** The Hero of the slot the title resumes, or null when there is none. */
-export function summarize(save: Uint8Array): HeroSummary | null {
-  const o = resumeSlot(save);
+export function summarize(save: Uint8Array, o = resumeSlot(save)): HeroSummary | null {
   if (o === null) return null;
   const v = view(save);
   // The Hero is the first character after those waiting at Patty's.

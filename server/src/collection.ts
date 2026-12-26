@@ -49,8 +49,7 @@ const CHARACTERS = 136;
 const CHARACTER = 572;
 
 /** The collection of the slot the title resumes, or null when there is none. */
-export function readCollection(save: Uint8Array): Collection | null {
-  const o = resumeSlot(save);
+export function readCollection(save: Uint8Array, o = resumeSlot(save)): Collection | null {
   if (o === null) return null;
   const v = new DataView(save.buffer, save.byteOffset, save.byteLength);
   const bit = (at: number, n: number) => ((save[o + at + (n >> 3)] ?? 0) >> (n & 7)) & 1;
@@ -69,7 +68,7 @@ export function readCollection(save: Uint8Array): Collection | null {
 
   const records = v.getUint32(o + RECORDS + 0x0c, true);
   const tally = (k: Category, have: number): Tally => ({ have: Math.min(have, TOTALS[k]), total: TOTALS[k] });
-  const maps = mapRecords(save).flatMap((r) => readMap(r) ?? []);
+  const maps = mapRecords(save, o).flatMap((r) => readMap(r) ?? []);
 
   const c: Omit<Collection, "titles"> = {
     storyCleared: v.getUint16(o + RECORDS + 0x90, true) > 0 || (save[o + RECORDS + 0x92] ?? 0) > 0,
@@ -112,8 +111,7 @@ export function readCollection(save: Uint8Array): Collection | null {
 }
 
 /** The raw 28-byte entries of the map list in the slot the title resumes (none without one). */
-export function mapRecords(save: Uint8Array): Uint8Array[] {
-  const o = resumeSlot(save);
+export function mapRecords(save: Uint8Array, o = resumeSlot(save)): Uint8Array[] {
   if (o === null) return [];
   const held = Math.min(save[o + MAP_COUNT] ?? 0, MAP_MAX);
   return Array.from({ length: held }, (_, i) =>
@@ -180,13 +178,21 @@ export type MapFirst = {
   clear: boolean;
 };
 
-/** Called in the same transaction as the completed save. A copied map can
- * carry a namesake's name. Credit discovery only with an earlier unnamed copy. */
-export function recordMaps(db: Database, id: string, save: Uint8Array): MapFirst[] {
-  const name = summarize(save)?.name;
-  if (!name) return [];
+/** The title and the Registry must describe the same slot of this save. */
+export function recordProgress(db: Database, id: string, save: Uint8Array) {
+  const slot = resumeSlot(save);
+  const collection = readCollection(save, slot);
+  const name = summarize(save, slot)?.name;
+  return {
+    title: collection?.titles[0] ?? null,
+    firsts: name && collection ? recordMaps(db, id, name, collection.maps) : [],
+  };
+}
+
+// A copied map can carry a namesake's name. Credit discovery only with
+// an earlier unnamed copy. Write in the same transaction as the save.
+function recordMaps(db: Database, id: string, name: string, maps: readonly TreasureMap[]): MapFirst[] {
   const firsts = new Map<string, MapFirst>();
-  const maps = mapRecords(save).flatMap((m) => readMap(m) ?? []);
   const now = Date.now();
   for (const map of maps) {
     const key = mapKey(map);
