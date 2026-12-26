@@ -8,6 +8,7 @@ import { Decoder, Encoder, type Update } from "@dqix/wire/stream";
 import { type Binding, TextureReader, type Textures } from "@dqix/wire/textures";
 import { Geometry, type Polygons } from "../../client/src/render/geometry.ts";
 import { BUTTONS, Console, type Input, loadProgram, type Program } from "../src/console.ts";
+import { FieldModels } from "../src/ghost.ts";
 import { shownBy } from "../src/picture.ts";
 import { hasQuickSave, summarize } from "../src/save.ts";
 import { readVitals } from "../src/vitals.ts";
@@ -33,8 +34,10 @@ export function geometryDigest(p: Polygons) {
       let id = meshes.get(draw.mesh);
       if (!id) {
         const { vertices, corners } = draw.mesh;
+        // JSON omits undefined fields. Keep missing attributes distinct from black and (0, 0).
+        const points = vertices.map((v) => ({ ...v, colour: v.colour ?? null, uv: v.uv ?? null }));
         id = createHash("sha256")
-          .update(JSON.stringify([vertices, corners]))
+          .update(JSON.stringify([points, corners]))
           .digest("hex");
         meshes.set(draw.mesh, id);
       }
@@ -260,13 +263,50 @@ function scenario(program: Program, save: Uint8Array, inputs: Input[], expected?
   return { rows, misses: viewers.misses };
 }
 
+// Both Heroes walk into the lounge. The visitor appears in the viewer's
+// camera as a Ghost and in the inn's guest atlas as a separate model.
+function lounge(program: Program, saves: string) {
+  function enter(index: number) {
+    const save = readFileSync(join(saves, `${index}.sav`));
+    const c = new Console(program, { save, bootTime: 1760000000 });
+    for (let i = 0; i < 2000 && !c.guestbook; i++)
+      c.frame({ buttons: i >= 600 && i % 200 < 5 ? BUTTONS.a : 0 });
+    return c;
+  }
+  const viewer = enter(1),
+    other = enter(2);
+  if (!viewer.canvass({ player: other, greeting: true })) throw Error("Could not register guest");
+  for (let i = 0; i < 240; i++)
+    for (const c of [viewer, other]) c.frame({ buttons: i < 90 ? BUTTONS.left : 0 });
+  const fields = new FieldModels();
+  const visible = fields.visible(viewer, [{ console: other, hero: "visitor" }]);
+  const packet = new Encoder(program.art).encode(shownBy(viewer, 240, fields), [], 240, visible);
+  const { ghosts, guests } = new Decoder(new ArtReader(program.rom)).decode(packet);
+  if (ghosts.length !== 1 || guests.length !== 1) throw Error("Expected one Ghost and one inn guest");
+  const hash = createHash("sha256");
+  for (const actor of [...ghosts, ...guests]) {
+    const polygons = new Geometry().run(actor);
+    if (!polygons.count || !actor.textures.length) throw Error("Empty lounge model");
+    hash.update(geometryDigest(polygons));
+    for (const { start, end, offset, size, name, bytes } of actor.textures)
+      hash.update(JSON.stringify([start, end, offset, size, name])).update(bytes);
+  }
+  return hash.digest("hex");
+}
+
 if (import.meta.main) {
-  const { DQIX_STORY_SAVES: dir, DQIX_MOVIE_INPUT: movie, DQIX_ROM: rom } = process.env;
+  const {
+    DQIX_PARTY_SAVES: party,
+    DQIX_STORY_SAVES: dir,
+    DQIX_MOVIE_INPUT: movie,
+    DQIX_ROM: rom,
+  } = process.env;
   const [mode, baseline, part = "0/1", ...extra] = process.argv.slice(2);
   // Processes share a check by position. 0/8 to 7/8 cover everything, 0/40 alone is a sample.
   const [index = Number.NaN, count = Number.NaN] = part.split("/").map(Number);
   const whole = part === "0/1";
   if (
+    !party ||
     !dir ||
     !rom ||
     !movie ||
@@ -276,7 +316,7 @@ if (import.meta.main) {
     (mode !== "check" && !(mode === "record" && whole))
   )
     throw Error(
-      "Usage: set DQIX_STORY_SAVES, DQIX_ROM, DQIX_MOVIE_INPUT and run bun server/test/story.ts record BASELINE | check BASELINE [PART/PARTS]",
+      "Usage: set DQIX_PARTY_SAVES, DQIX_STORY_SAVES, DQIX_ROM, DQIX_MOVIE_INPUT and run bun server/test/story.ts record BASELINE | check BASELINE [PART/PARTS]",
     );
   const files = readdirSync(dir)
     .filter((name) => /^\d{7}\.sav$/.test(name))
@@ -294,6 +334,12 @@ if (import.meta.main) {
   )
     throw Error("Save list and baseline differ");
   const program = loadProgram(rom, "");
+  if (index === 0) {
+    const path = join(baseline, "lounge.txt");
+    const actors = lounge(program, party);
+    if (mode === "record") writeFileSync(path, actors, { mode: 0o600, flag: "wx" });
+    else if (readFileSync(path, "utf8") !== actors) throw Error("Different lounge Ghost or inn guest");
+  }
   const inputs: Input[] = [];
   const end = Number.parseInt(files.at(-1) ?? "", 10) + windowSize;
   for await (const input of referenceMovie(movie)) {
