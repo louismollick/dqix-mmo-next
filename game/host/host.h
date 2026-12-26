@@ -117,6 +117,14 @@ extern "C"
     extern unsigned char gSaveMemory[0x10000];
 }
 
+// Pulse and fade colours are additive tints of the window's black ink.
+// Only the drawing routines call this, never the generic upload path.
+inline void host_window_tint(void* slot, unsigned short colour)
+{
+    host_canvas_palette(slot, 1);
+    host_tint(slot, slot, 2, colour);
+}
+
 extern "C" __attribute__((import_module("env"), import_name("host_party"))) int host_party(void* records);
 void ExchangePartyRecords(unsigned char* wireless);
 void CaptureGuestProgress();

@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "Combat/MapDisplay.h"
 #include "Filesystem/BackgroundLoader.h"
@@ -49,17 +50,20 @@ extern "C" ARM int RunSetUpTextScreenScriptCommand_ov001_0215e5b0(void) {
     unsigned int characterDataSize = 0x6400;
     memset(characterData, 0, characterDataSize);
     memset(characterData + 0x20, 0x11111111, 0x20);
+    host_map_row(nullptr, characterData + 0x20, 0x20, 0x11);
     CleanInvalidateCacheRange((const void*)(characterData), characterDataSize);
     LoadToSubBG0CharacterData(characterData, 0, characterDataSize);
 
     unsigned short* screenEntry = (unsigned short*)GetSubBG0ScreenBase();
     unsigned short tileIndex = 3;
+    host_tile_run(screenEntry, 0x300, tileIndex, true);
     for (unsigned short i = 0; i < 0x300; i++) {
         *screenEntry++ = tileIndex;
         tileIndex++;
     }
 
     screenEntry = (unsigned short*)GetSubBG1ScreenBase();
+    host_tile_run(screenEntry, 0x300, 1, false);
     for (unsigned short i = 0; i < 0x300; i++) {
         *screenEntry++ = 1;
     }

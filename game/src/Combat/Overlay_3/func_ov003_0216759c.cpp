@@ -1,3 +1,4 @@
+#include "host.h"
 #include "Combat/MenuNodeChain.h"
 #include "Combat/MapDisplay.h"
 #include <globaldefs.h>
@@ -122,6 +123,7 @@ extern "C" ARM int UpdateMemberInfoPanelLoad_ov003_0216759c(Struct_ov003_0216759
         *(volatile unsigned short*)0x400100e = (*(volatile unsigned short*)0x400100e & ~3) | 3;
         *(volatile unsigned int*)0x4001000 = (*(volatile unsigned int*)0x4001000 & ~0x1f00) | 0x1300;
         CleanInvalidateCacheRange((const void*)(data_ov003_0217f4dc), 2);
+        host_menu_ink(data_ov003_0217f4dc, 3);
         LoadToSubBGStandardPalette(data_ov003_0217f4dc,2,2);
         _Z15CleanCacheRangePKvj(data_ov003_0217f4dc,2);
         CleanInvalidateCacheRange((const void*)(data_ov003_0217f4dc), 2);

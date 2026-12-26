@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include <Filesystem/BackgroundLoader.h>
 #include <Memory/SafeAllocator.h>
@@ -213,6 +214,7 @@ extern "C" ARM int UpdatePlayerInfoPanelLoad_ov023_021e76c4(Struct_ov023_021e76c
         panel->loadStep_5e0_ = 0;
         LoadPartyMemberColors_020dc7e8(2, -1);
         CleanInvalidateCacheRange((const void*)(&data_ov023_021fd760), 2);
+        host_menu_ink(&data_ov023_021fd760, 3);
         LoadToSubBGStandardPalette(&data_ov023_021fd760, 2, 2);
         CleanCacheRange(&data_ov023_021fd760, 2);
         CleanInvalidateCacheRange((const void*)(&data_ov023_021fd760), 2);

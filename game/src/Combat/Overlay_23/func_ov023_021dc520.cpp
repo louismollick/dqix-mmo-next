@@ -1,3 +1,4 @@
+#include "host.h"
 #include <globaldefs.h>
 #include "Graphics/SpriteAffineTransform.h"
 #include "NitroSDK/Cache.h"
@@ -114,6 +115,7 @@ extern "C" ARM void DrawItemInfoPanelSprites_ov023_021dc520(Struct_ov023_021dc52
                     if (red < 0) red = 0;
                     if (greenBlue < 0) greenBlue = 0;
                     unsigned short color = red | (greenBlue << 5) | (greenBlue << 10);
+                    host_window_tint(&color, color);
                     int colorOffset = inline_ov023_021dc520(i);
                     CleanInvalidateCacheRange((const void*)(&color), 2);
                     int paletteOffset = 0xe0 + colorOffset;
