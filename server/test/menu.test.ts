@@ -59,10 +59,15 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       // Include the transitional menu graphics that have already disappeared
       // by the time the player reconnects on the equipment screen.
       let live = new Encoder(program.art);
-      const through = (end: number, buttons = 0) => {
+      let decoder: Decoder | undefined;
+      let displayed: Uint32Array | undefined;
+      const through = (end: number, buttons = 0, touch?: { x: number; y: number }) => {
         while (game.frame < end) {
-          game.advance({ buttons });
-          if (game.frame >= 795) live.encode(shownBy(game.console, game.frame), [], 0);
+          game.advance({ buttons, touch });
+          if (game.frame >= 795) {
+            const packet = live.encode(shownBy(game.console, game.frame), [], 0);
+            displayed = decoder?.decode(packet).drawing;
+          }
         }
       };
       const tap = (frame: number, buttons: number) => {
@@ -83,7 +88,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       if (!background) throw new Error("Missing field");
       expect(background.scene.place).toBe(100);
       live = new Encoder(program.art);
-      const decoder = new Decoder(new ArtReader(program.rom));
+      decoder = new Decoder(new ArtReader(program.rom));
       const field = decoder.decode(live.background(background));
       expect(field.frame).toBe(0);
       expect(field.input).toBe(0);
@@ -95,9 +100,7 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       const menu = decoder.decode(live.encode(shown, [], 0));
       expect(menu.scene.overlays[0]).toBe(5);
       expect(menu.frame).toBe(1101);
-      const { drawing, letters } = decodeDrawing(shown.drawing);
-      expect(letters.length).toBeGreaterThan(0);
-      expect(menu.drawing).toEqual(drawing);
+      displayed = menu.drawing;
       for (const [start, size] of REGIONS) {
         const region = new Uint8Array(size);
         for (const picture of [field, menu])
@@ -105,8 +108,27 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
             if (address >= start && address < start + size) region.set(data, address - start);
         expect(Buffer.compare(region, shown.memory.subarray(start, start + size))).toBe(0);
       }
-      tap(1140, BUTTONS.b);
-      through(1210);
+      // The server selects and colours the row. The browser builds the
+      // letters for that choice, including the single-row item view.
+      function highlight() {
+        const raw = shownBy(game.console, game.frame).drawing;
+        const { drawing, letters } = decodeDrawing(raw);
+        expect(displayed).toEqual(drawing);
+        const first = letters.find((i) => raw[i + 6] === 0xf0a);
+        return first === undefined ? undefined : raw[first + 2];
+      }
+      expect(highlight()).toBe(6);
+      tap(1120, BUTTONS.down);
+      through(1170);
+      expect(highlight()).toBe(30);
+      through(1176, 0, { x: 196, y: 85 });
+      through(1240);
+      expect(highlight()).toBe(28);
+      tap(1240, BUTTONS.b);
+      through(1310);
+      expect(highlight()).toBe(78);
+      tap(1310, BUTTONS.b);
+      through(1380);
       expect(game.background()).toBeNull();
     } finally {
       db.close();
