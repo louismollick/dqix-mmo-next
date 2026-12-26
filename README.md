@@ -4,7 +4,7 @@ A development build of an online DQIX. Bun runs the C++ game on the server. A br
 
 This is an unofficial fan project with no connection to the game's makers. It contains no ROM, save, artwork or music. You need your own copy of the game.
 
-**Keep this build on loopback.** The client build excludes game code. The browser rebuilds tiles, palettes, textures and meshes from local files and drawing commands. A temporary unknown image keeps its last verified pixels for up to two frames. A third consecutive failure stops the session. Untested screens can still trigger this, and other display commands and text still need review. The game links with checks for missing calls and unknown table entries. Replaced and unused callbacks are listed in `game/build/cleared-pointers.txt`. The regression suite covers selected routes through the ending and some postgame systems. It does not cover every story branch or side quest. Keep all accounts, saves and databases separate from the live service.
+**Keep this build on loopback.** The client build excludes game code. The server names models, animations, textures, tiles and letters by their place in the ROM and the browser reads them from the player's copy. When the server cannot name something, the browser keeps the previous picture of it, the game continues and `missingArt` in the metrics counts it. The recorded story has no such miss. Untested screens still can. The game links with checks for missing calls and unknown table entries. Replaced and unused callbacks are listed in `game/build/cleared-pointers.txt`. The regression suite covers selected routes through the ending and some postgame systems. It does not cover every story branch or side quest. Keep all accounts, saves and databases separate from the live service.
 
 ## Run locally
 
@@ -54,7 +54,7 @@ E2E_BROWSER=webkit bun run e2e
 
 Each scenario runs a separate loopback server and temporary database. The cases cover creation, solo combat, recovery, chat, a two-player Visit and phone controls. Chromium also checks that a damaged packet reconnects only the affected player. Recovery kills the server with a menu open, then tests the downloaded save in a second account. Set `E2E_SHOTS` to a private directory outside the checkout for local inspection. WebKit and phone-sized windows are useful compatibility checks. Test on hardware before drawing conclusions about phone performance.
 
-The server sends signed changes to drawing commands, model placements and animation times in one stream, with a full picture on reconnect. The browser reads models and clips from the local ROM, evaluates the joints and materials, and draws cached meshes on the GPU.
+The server sends changes to drawing commands, model placements and animation times in one stream, with a full picture on reconnect. The browser reads models and clips from the local ROM, evaluates the joints and materials, and draws cached meshes on the GPU.
 
 Each solo game or Visit commits before sending pictures or rewards. A failed write stops only that game or group. SQLite uses WAL with `synchronous=NORMAL`. After a process crash the server replays inputs through the last committed frame. A power cut can lose recent commits while leaving the database consistent.
 
