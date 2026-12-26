@@ -29,22 +29,6 @@ export class Matrices {
   mode = 2;
   level = 0;
 
-  /** Import the DS's 4x4 position and direction matrices as affine rows. */
-  load(state: Int32Array) {
-    this.mode = get(state, 0);
-    this.level = get(state, 3 + 68 * 16 + 1);
-    function load(m: Int32Array, at: number) {
-      for (let i = 0; i < 12; i++) m[i] = get(state, at + i + Math.floor(i / 3));
-    }
-    load(this.current.position, 19);
-    load(this.current.normal, 35);
-    for (let i = 0; i < 32; i++) {
-      const s = get(this.slots, i);
-      load(s.position, 67 + i * 16);
-      load(s.normal, 67 + (32 + i) * 16);
-    }
-  }
-
   store(index: number) {
     copy(get(this.slots, index), this.current);
   }

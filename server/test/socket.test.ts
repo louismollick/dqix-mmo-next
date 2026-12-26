@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Reader } from "@dqix/wire/bytes";
+import { STALE_CLIENT } from "@dqix/wire/messages";
 import { Accounts, openDatabase } from "../src/accounts.ts";
 import { loadProgram } from "../src/console.ts";
 import { start } from "../src/main.ts";
@@ -19,10 +20,13 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
     const hero = accounts.list(a.id)[0]?.id;
     const site = mkdtempSync(join(tmpdir(), "preview-"));
     mkdirSync(join(site, "assets"));
+    const build = "/assets/index-current.js";
+    writeFileSync(join(site, "index.html"), `<script type="module" src="${build}"></script>`);
     const server = start(program, accounts, { port: 0, site, seats: 4 });
     try {
       const origin = server.url.origin;
-      const url = `${origin.replace("http", "ws")}/game?hero=${hero}`;
+      const base = `${origin.replace("http", "ws")}/game?hero=${hero}`;
+      const url = `${base}&build=${build}`;
       const login = await fetch(`${origin}/api/session`, {
         method: "POST",
         body: a.code,
@@ -46,8 +50,8 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
           })
         ).status,
       ).toBe(404);
-      function connect() {
-        const socket = new WebSocket(url, { headers: { origin, cookie } });
+      function connect(address = url) {
+        const socket = new WebSocket(address, { headers: { origin, cookie } });
         socket.binaryType = "arraybuffer";
         const frames: { frame: number; number: number }[] = [];
         const closed = new Promise<number>((resolve) => {
@@ -65,6 +69,12 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
       }
       const one = connect();
       await one.ready;
+      for (const address of [base, `${base}&build=/assets/index-old.js`]) {
+        const stale = connect(address);
+        expect(await stale.closed).toBe(STALE_CLIENT);
+        expect(stale.frames).toHaveLength(0);
+        expect(one.socket.readyState).toBe(WebSocket.OPEN);
+      }
       one.socket.send(JSON.stringify({ type: "input", number: 1, buttons: 1 }));
       one.socket.send(JSON.stringify({ type: "input", number: 2, buttons: 0 }));
       for (let i = 0; i < 100 && one.frames.at(-1)?.number !== 2; i++) await Bun.sleep(10);
@@ -102,7 +112,9 @@ test.skipIf(!DQIX_ROM || !DQIX_BASE_SAVE)(
         });
       });
       const peers = await Promise.all(active);
-      const refused = await fetch(`${origin}/game?hero=${hero}`, { headers: { origin, cookie } });
+      const refused = await fetch(`${origin}/game?hero=${hero}&build=${build}`, {
+        headers: { origin, cookie },
+      });
       expect(refused.status).toBe(503);
       expect(current()).toBe(held);
       for (const peer of peers) peer.close();

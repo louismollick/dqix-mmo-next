@@ -160,7 +160,8 @@ async function compile(): Promise<Map<string, string>> {
       }
     }
   };
-  await Promise.all(Array.from({ length: cpus().length }, worker));
+  const jobs = Number(process.env.JOBS) || cpus().length;
+  await Promise.all(Array.from({ length: jobs }, worker));
   if (failed.length) {
     writeFileSync(join(OUT, "failed.txt"), failed.sort().join("\n\n"));
     console.log(`${failed.length} files don't compile: ${relative(process.cwd(), join(OUT, "failed.txt"))}`);

@@ -12,7 +12,7 @@ import {
   SCALE,
   TRANSLATION,
 } from "./joints.ts";
-import { Material, materialClip, textureSet, visibilityClip } from "./materials.ts";
+import { Material, materialClip, textureSet } from "./materials.ts";
 import { Matrices } from "./matrices.ts";
 import { model } from "./model.ts";
 
@@ -39,8 +39,7 @@ function cache<T>(parse: (data: Uint8Array) => T) {
 const read = cache(model),
   joints = cache(jointClip),
   materials = cache(materialClip),
-  textures = cache(textureSet),
-  visibility = cache(visibilityClip);
+  textures = cache(textureSet);
 
 function length(m: Int32Array, i: number) {
   const x = get(m, i),
@@ -135,7 +134,15 @@ export class ModelPlayer {
     const x = length(m, 0),
       y = length(m, 3),
       z = length(m, 6);
-    if (!free && refresh) {
+    const upright = !!(m[4] || m[5]);
+    const fromDepth = !free && !upright && r.hook !== kind;
+    if (fromDepth) {
+      // A collapsed Y axis still leaves the depth row to orient the quad.
+      axis[0] = get(m, 6);
+      axis[1] = get(m, 8);
+      axis[2] = -get(m, 7);
+      normalize(axis, 0);
+    } else if (!free && upright && refresh) {
       axis[0] = get(m, 3);
       axis[1] = get(m, 4);
       axis[2] = get(m, 5);
@@ -146,17 +153,18 @@ export class ModelPlayer {
     m[0] = 4096;
     m[1] = 0;
     m[2] = 0;
-    m[3] = free ? 0 : get(axis, 0);
+    m[3] = free || fromDepth ? 0 : get(axis, 0);
     m[4] = a;
     m[5] = b;
-    m[6] = 0;
+    m[6] = fromDepth ? get(axis, 0) : 0;
     m[7] = -b;
     m[8] = a;
     if (r.hook === kind) {
       if (free) {
-        if (offset && m[11]) {
-          const slope = Math.round((get(m, 9) * 4096) / m[11]);
-          m[9] = get(m, 9) + Math.round((slope * offset * z) / (4096 * 4096));
+        if (offset && Math.abs(get(m, 11)) >= 4) {
+          const slope = Math.round((get(m, 9) * 4096) / get(m, 11));
+          const depth = Math.round((offset * z) / 4096);
+          m[9] = get(m, 9) + Math.round((slope * depth) / 4096);
         }
         m[0] = x;
         m[4] = y;
@@ -179,6 +187,7 @@ export class ModelPlayer {
       normal.set(m);
       this.#scale(x, y, z);
     }
+    return !free && upright;
   }
   #bind(r: ModelRecord, index: number, bind?: Bind) {
     const m = this.#pending,
@@ -225,16 +234,15 @@ export class ModelPlayer {
       visible = true,
       opaque = true,
       refresh = r.refresh;
+    // A tracked camera still evaluates joints and their stored matrices.
+    const pose = !(r.flags & 2),
+      draw = !(r.flags & 6);
     for (const cmd of data.commands) {
+      if (!draw && cmd.kind !== 9 && !(pose && cmd.kind === 6)) continue;
       switch (cmd.kind) {
-        case 2: {
+        case 2:
           visible = cmd.visible;
-          for (const c of r.visibility) {
-            const entry = c.tracks[cmd.index] ?? 0;
-            if ((entry & 0x300) === 0x100) visible = visibility(this.resolve, c.handle)(entry & 255, c.time);
-          }
           break;
-        }
         case 3:
           if (visible) {
             this.trace?.emit(0x114, cmd.index);
@@ -253,6 +261,13 @@ export class ModelPlayer {
         case 6:
         case 7:
         case 8: {
+          if (cmd.kind === 6 && r.flags & 8) {
+            if (cmd.store >= 0) {
+              this.trace?.emit(0x114, cmd.store);
+              this.matrices.restore(cmd.store);
+            }
+            break;
+          }
           if (cmd.restore >= 0) {
             this.trace?.emit(0x114, cmd.restore);
             this.matrices.restore(cmd.restore);
@@ -261,8 +276,8 @@ export class ModelPlayer {
             const base = source.joints[cmd.index] ?? get(data.joints, cmd.index);
             this.#joint(base, cmd.index, cmd.parent, data.rule, layers);
           } else {
-            this.#billboard(r, cmd.kind, refresh || r.hook !== cmd.kind, data.billboardOffset);
-            if (cmd.kind === 8) refresh = false;
+            if (this.#billboard(r, cmd.kind, refresh || r.hook !== cmd.kind, data.billboardOffset))
+              refresh = false;
           }
           if (cmd.store >= 0) {
             this.trace?.emit(0x113, cmd.store);

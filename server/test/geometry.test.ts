@@ -341,3 +341,38 @@ test.skipIf(!debug)(
     }
   },
 );
+
+test.skipIf(!debug)(
+  "a missing model leaves the drawing cursor in place and releases its cache with the owner",
+  () => {
+    const local = loadProgram(DQIX_ROM, "");
+    const c = new Console(local, { bootTime });
+    const chip = c.game as typeof c.game & {
+      BeginModel(model: number, context: number, material: number, mesh: number, bind: number): void;
+      gDrawing: WebAssembly.Global;
+    };
+    const ctx = 0x02320000,
+      model = ctx + 256,
+      joints = ctx + 512;
+    c.memory.fill(0, ctx, joints + 88);
+    c.view.setUint32(ctx, 1, true);
+    c.view.setUint32(ctx + 4, model, true);
+    c.view.setUint32(ctx + 0x54, model, true);
+    c.view.setUint32(ctx + 0x34, joints, true);
+    c.view.setUint8(ctx + 0xa8, 1);
+    const at = c.view.getUint32(chip.gDrawing.value, true);
+    const before = c.view.getUint32(at, true);
+    for (let i = 0; i < 2; i++) chip.BeginModel(model, ctx, -1, -1, 0);
+    expect(local.missingArt).toBe(2);
+    expect(local.missingModels.size).toBe(1);
+    expect(c.view.getUint32(at, true)).toBe(before);
+    drawList(c)(0x10, 2);
+    expect(c.view.getUint32(at, true)).toBe(before + 2);
+    c.models.prune();
+    expect(c.models.sources.has(joints)).toBe(true);
+    c.view.setUint32(ctx + 0x34, 0, true);
+    c.models.prune();
+    expect(c.models.sources.size).toBe(0);
+    expect(() => c.frame({ buttons: 0 })).toThrow("Missing art");
+  },
+);

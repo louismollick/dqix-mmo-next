@@ -58,7 +58,7 @@ export class Preview {
     return `http://127.0.0.1:${this.#port}`;
   }
 
-  async start() {
+  async start(site = join(ROOT, "client/dist")) {
     // Keep the port across restarts, since the open pages reconnect to it.
     if (!this.#port) {
       const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
@@ -73,7 +73,7 @@ export class Preview {
         DQIX_BUILD: resolve(process.env.DQIX_BUILD ?? join(ROOT, "game/build")),
         PORT: String(this.#port),
         DQIX_DB: this.#path,
-        DQIX_SITE: join(ROOT, "client/dist"),
+        DQIX_SITE: site,
       },
       stdout: "ignore",
       stderr: "inherit",

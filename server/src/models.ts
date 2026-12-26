@@ -3,13 +3,45 @@ import { MODEL, type ModelResource, readModel } from "@dqix/wire/model";
 import type { Console, Program } from "./console.ts";
 
 export class Models {
-  sources = new Map<number, number[]>();
+  sources = new Map<number, { context: number; field: number; words: number[] }>();
   constructor(
     readonly c: Console,
     readonly program: Program,
   ) {}
 
-  begin(
+  // A pose may survive culling or be shared with clothing. Keep it only
+  // while the originating Model3D still owns the same render array.
+  prune() {
+    const { view } = this.c;
+    for (const [key, { context, field, words }] of this.sources) {
+      if (
+        !(view.getUint8(context + 0xa8) & 1) ||
+        view.getUint32(context + 4, true) !== words[0] ||
+        view.getUint32(context + 0x54, true) !== words[0] ||
+        view.getUint32(context + field, true) !== key
+      )
+        this.sources.delete(key);
+    }
+  }
+
+  begin(...args: Parameters<Models["write"]>) {
+    try {
+      return this.write(...args);
+    } catch (error) {
+      // Only a successful return advances the drawing cursor. A missing
+      // source cannot unwind the game or prevent the next bone read.
+      const model = args[0];
+      this.program.missingArt++;
+      if (!this.program.missingModels.has(model)) {
+        this.program.missingModels.add(model);
+        const map = this.c.view.getUint16(0x020fb3f0, true);
+        console.warn(`Missing model 0x${model.toString(16)} on map ${map}: ${error}`);
+      }
+      return 0;
+    }
+  }
+
+  private write(
     model: number,
     context: number,
     material: number,
@@ -26,6 +58,7 @@ export class Models {
     const word = (p: number) => view.getUint32(p, true);
     const field = (off: number) => (context ? word(context + off) : 0);
     if (field(0x28) || field(0x30)) throw Error("Custom model program");
+    if (field(24)) throw Error("Unsupported visibility animation");
     const flags = field(0);
     const defaults = [word(config + 0x94), word(config + 0x98), word(config + 0x9c)];
     const joints = field(0x34),
@@ -35,7 +68,6 @@ export class Models {
       0,
       model,
       flags,
-      word(config + 0xfc),
       +(dma === -1),
       ...defaults,
       part,
@@ -64,21 +96,18 @@ export class Models {
       out[0] = n;
       return out;
     }
-    const source = (key: number, list: number, globals: number[]) => {
+    const source = (offset: number, list: number, globals: number[]) => {
+      const key = field(offset);
       if (key && !(flags & 1)) {
         const cached = this.sources.get(key);
         if (!cached) throw Error(`Missing model cache ${key.toString(16)} flags ${flags}`);
-        return cached;
+        return cached.words;
       }
       const result = [model, ...globals, ...clips(list)];
-      if (key) this.sources.set(key, result);
+      if (key) this.sources.set(key, { context, field: offset, words: result });
       return result;
     };
-    record.push(
-      ...source(joints, field(16), []),
-      ...source(materials, field(8), defaults),
-      ...clips(field(24)),
-    );
+    record.push(...source(0x34, field(16), []), ...source(0x38, field(8), defaults));
     record[0] = MODEL | ((record.length - 1) << 8);
     if (record.length > left) throw Error("Full drawing");
     const out = new Uint32Array(this.c.memory.buffer, at, left);
@@ -91,6 +120,7 @@ export class Models {
       i += ref.changes.length;
     }
     out[0] = MODEL | ((i - 1) << 8);
+    return i;
   }
 
   resources(raw: Uint32Array) {
@@ -128,7 +158,7 @@ export class Models {
     };
     for (const handle of [r.model, r.joints.model, r.materials.model])
       add(handle, view.getUint32(handle, true));
-    for (const clip of [...r.joints.clips, ...r.materials.clips, ...r.visibility]) {
+    for (const clip of [...r.joints.clips, ...r.materials.clips]) {
       add(clip.handle);
       if (clip.texture) add(clip.texture, view.getUint32(clip.texture + 20, true));
     }

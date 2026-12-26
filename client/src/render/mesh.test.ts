@@ -103,6 +103,7 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
   const words = new Uint32Array(bytes.buffer);
   words.set([bytes.length, 72, 80, 144]);
   words.set([4096, 4096], 7);
+  bytes[22] = 3; // the only texture transform in the game
   bytes[72] = 1;
   function item(at: number, offset: number) {
     words.set([256, 8 << 16, 4, offset], at / 4);
@@ -115,7 +116,6 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
     const defaults = [colour, 0, polygon];
     const fields = [
       7,
-      0,
       0,
       1,
       ...defaults,
@@ -131,7 +131,6 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
       0,
       7,
       ...defaults,
-      0,
       0,
       7,
       1,
@@ -178,6 +177,13 @@ test("an inline model mesh restores a slot for equipment and a skipped bind leav
   expect(new Geometry().run({ ...partDrawing, models: loader.resolve(drawing) }).meshes[0]?.mesh).toBe(
     body?.mesh,
   );
+
+  // Returning after a missing picture under a different handle keeps the parsed mesh.
+  loader.resolve(new Uint32Array());
+  const moved = drawing.map((word) => (word === 7 ? 17 : word));
+  expect(
+    new Geometry().run({ ...partDrawing, drawing: moved, models: loader.resolve(moved) }).meshes[0]?.mesh,
+  ).toBe(body?.mesh);
 
   // The same address can be rebound during one picture.
   const changed = drawing.slice();
