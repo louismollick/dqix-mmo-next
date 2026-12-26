@@ -34,6 +34,7 @@ export class Models {
     dma: number,
     at: number,
     left: number,
+    includeResources: number,
   ) {
     const { view } = this.c;
     const word = (p: number) => view.getUint32(p, true);
@@ -94,21 +95,24 @@ export class Models {
     );
     record[0] = MODEL | ((record.length - 1) << 8);
     if (record.length > left) throw Error("Full drawing");
-    new Uint32Array(this.c.memory.buffer, at, record.length).set(record);
+    const out = new Uint32Array(this.c.memory.buffer, at, left);
+    out.set(record);
+    if (includeResources) {
+      let i = record.length;
+      for (const [handle, ref] of this.resources(out.subarray(0, i))) {
+        out.set([handle, ref.file, ref.member, ref.part, ref.offset, ref.length, ref.changes.length], i);
+        i += 7;
+        out.set(ref.changes, i);
+        i += ref.changes.length;
+      }
+      out[0] = MODEL | ((i - 1) << 8);
+    }
     this.#at = at;
     if (this.capture) this.#state.set(new Int32Array(this.c.memory.buffer, state, 1093));
   }
 
-  track(end: number, count: number) {
-    this.#reads.push(end - count * 32, end);
-  }
-
-  end(start: number, count: number) {
-    const reads = this.#reads;
-    this.#reads = [];
-    if (!this.capture) return;
-    const { memory, view } = this.c;
-    const raw = new Uint32Array(memory.buffer, this.#at, (start - this.#at) / 4);
+  resources(raw: Uint32Array) {
+    const { view } = this.c;
     const r = readModel(raw);
     const resources = new Map<number, ModelResource>();
     const add = (handle: number, length?: number) => {
@@ -146,6 +150,20 @@ export class Models {
       add(clip.handle);
       if (clip.texture) add(clip.texture, view.getUint32(clip.texture + 20, true));
     }
+    return resources;
+  }
+
+  track(end: number, count: number) {
+    this.#reads.push(end - count * 32, end);
+  }
+
+  end(start: number, count: number) {
+    const reads = this.#reads;
+    this.#reads = [];
+    if (!this.capture) return;
+    const { memory } = this.c;
+    const raw = new Uint32Array(memory.buffer, this.#at, (start - this.#at) / 4);
+    const resources = this.resources(raw);
     const words = new Uint32Array(memory.buffer, start, count);
     // Each tracking-only read saves and immediately restores the projection.
     let normalized = words;

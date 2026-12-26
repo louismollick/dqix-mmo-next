@@ -930,13 +930,18 @@ void TrackReads(unsigned bone, unsigned count)
     if (count) host_track((unsigned)(gDrawing->words + gDrawing->length), count);
 }
 extern "C" __attribute__((import_module("env"), import_name("host_model"))) void host_model(const Nitro3DModel*, const Nitro3DRenderContext*, int, int, int,
-    const Nitro3DRenderConfig*, const void*, const Vector3fix*, int, int, unsigned*, unsigned);
+    const Nitro3DRenderConfig*, const void*, const Vector3fix*, int, int, unsigned*, unsigned, bool);
 extern "C" __attribute__((import_module("env"), import_name("host_model_end"))) void host_model_end(const unsigned*, unsigned);
 extern "C" unsigned BeginModel(Nitro3DModel* model, Nitro3DRenderContext* context, int material, int mesh, int bind)
 {
     auto* out = gDrawing->words + gDrawing->length;
+#ifdef DUAL
+    const bool resources = false;
+#else
+    const bool resources = true;
+#endif
     host_model(model, context, material, mesh, bind, &g_nitro3DRenderConfig, &geometry, &upright,
-        data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length);
+        data_020ef0e8, data_020f2270, out, sizeof gDrawing->words / 4 - gDrawing->length, resources);
     gDrawing->length += 1 + (*out >> 8);
     return gDrawing->length;
 }

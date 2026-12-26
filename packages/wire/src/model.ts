@@ -2,6 +2,7 @@
  * Header, model, context flags, drawing defaults, part, hook, upright axis,
  * joint/material cache keys, then joint source, material source and visibility.
  * Each source names its own model and clips so a shared pose needs no previous frame.
+ * Resource suffixes carry handle, file, member, part, offset, length, patch word count and patch words.
  * Clip times and weights have 12 fractional bits. Track entries are packed u16 pairs.
  */
 export const MODEL = 0xf1;
@@ -18,7 +19,11 @@ export type ModelResource = {
 
 export type ModelRecord = ReturnType<typeof readModel>;
 
-export function readModel(words: Uint32Array, start = 0) {
+export function readModel(
+  words: Uint32Array,
+  start = 0,
+  resource?: (handle: number, ref: ModelResource) => void,
+) {
   const header = words[start] ?? 0;
   let i = start + 1;
   const end = i + (header >>> 8);
@@ -63,6 +68,25 @@ export function readModel(words: Uint32Array, start = 0) {
   const joints = { model: next(), clips: clips() };
   const materials = { model: next(), ...defaults(), clips: clips() };
   const visibility = clips();
+  while (i < end) {
+    const handle = next(),
+      file = next(),
+      member = next(),
+      part = next(),
+      offset = next(),
+      length = next(),
+      count = next();
+    if (count % 2 || count > end - i) throw Error("Invalid model changes");
+    resource?.(handle, {
+      file,
+      member,
+      part,
+      offset,
+      length,
+      changes: Array.from(words.subarray(i, i + count)),
+    });
+    i += count;
+  }
   if (i !== end) throw Error("Invalid MODEL length");
   return {
     model,
