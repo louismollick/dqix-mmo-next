@@ -4,6 +4,9 @@ import type { Console, Program } from "./console.ts";
 
 export class Models {
   sources = new Map<number, { context: number; field: number; words: number[] }>();
+  // Models and clips stay in place for many ticks. Equal bytes keep their name,
+  // so one native comparison replaces the search and the word by word patch.
+  readonly #named = new Map<number, { length: number | undefined; bytes: Uint8Array; ref: ModelResource }>();
   constructor(
     readonly c: Console,
     readonly program: Program,
@@ -124,11 +127,20 @@ export class Models {
   }
 
   resources(raw: Uint32Array) {
-    const { view } = this.c;
+    const { view, memory } = this.c;
     const r = readModel(raw);
     const resources = new Map<number, ModelResource>();
     const add = (handle: number, length?: number) => {
       if (!handle || resources.has(handle)) return;
+      const named = this.#named.get(handle);
+      if (
+        named &&
+        named.length === length &&
+        !Buffer.compare(named.bytes, memory.subarray(handle, handle + named.bytes.length))
+      ) {
+        resources.set(handle, named.ref);
+        return;
+      }
       const ranges = this.c.origins.ranges;
       const o = ranges[firstEndingAfter(ranges, handle)];
       if (!o || o.start > handle) throw Error(`Missing origin ${handle.toString(16)}`);
@@ -147,13 +159,14 @@ export class Models {
         const value = view.getUint32(handle + j, true);
         if (rom.getUint32(j, true) !== value) changes.push(j / 4, value);
       }
-      resources.set(handle, {
-        file: src.file,
-        member: src.member,
-        part: src.part,
-        offset: pos,
-        length: size,
-        changes,
+      const ref = { file: src.file, member: src.member, part: src.part, offset: pos, length: size, changes };
+      resources.set(handle, ref);
+      if (this.#named.size >= 256) this.#named.clear();
+      this.#named.set(handle, {
+        length,
+        // Unchanged resources share the program's copy of the ROM.
+        bytes: changes.length ? memory.slice(handle, handle + size) : src.data.subarray(pos, pos + size),
+        ref,
       });
     };
     for (const handle of [r.model, r.joints.model, r.materials.model])
