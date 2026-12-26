@@ -237,7 +237,7 @@ withSaves(
     advance(1204, (f) => walkInput(f - 600));
     expect(host.player.memory[0x02108ea8 + 4]).toBe(1);
     advance(1400, fightInput);
-    advance(1704, fightInput);
+    advance(1812, fightInput);
     // The battle owner gets the award two frames before the other players.
     expect(hero(first.player).gold).toBeGreaterThan(first.home.gold);
     expect(hero(second.player).gold).toBe(second.home.gold);
@@ -315,7 +315,8 @@ withSaves(
 
     const restored = Party.restore(program, party.checkpoint());
     for (const run of [party, restored]) {
-      for (let f = 0; f < 60; f++) run.frame([]);
+      // Start the recording after the attack script's additional 96 ticks.
+      for (let f = 0; f < 156; f++) run.frame([]);
       for (const player of run.players.values()) {
         // Defend, the monster's attack and passive HP recovery. No other Hero action.
         expect(battle(player)).toEqual({
@@ -400,7 +401,13 @@ for (const missing of [0, 1]) {
         expect(player.game.party_field_ready()).toBe(Number(slot === present || slot === 1));
         expect(hero(player)).toMatchObject({ slot, gold: home.gold + 20, xp: home.xp + 15 });
       }
-      confirm(party, 700, missing);
+      // The absent guest can already be back in the field. Further presses
+      // there can start another encounter while the host is reading results.
+      for (let f = 0; f < 700 && !players[missing]?.player.game.party_field_ready(); f++) {
+        const inputs: Input[] = [];
+        inputs[missing] = fightInput(f, missing);
+        party.frame(inputs);
+      }
       for (const [slot, { player, home }] of players.entries()) {
         expect(player.game.party_field_ready()).toBe(1);
         expect(hero(player)).toMatchObject({ slot, gold: home.gold + 20, xp: home.xp + 15 });

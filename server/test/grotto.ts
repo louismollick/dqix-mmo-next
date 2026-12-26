@@ -1,6 +1,16 @@
-import { BUTTONS } from "../src/console.ts";
+import { BUTTONS, type Console } from "../src/console.ts";
 import { crc32, resumeSlot, SLOT } from "../src/save.ts";
 import type { Visit } from "../src/visit.ts";
+
+/** The battle recap has opened the skill list and accepts edits. */
+export function skillListOpen(c: Console) {
+  const word = (at: number) => c.view.getUint32(at, true);
+  const manager = word(word(0x020f33d8) + 0x3718);
+  const scene = manager && word(manager + 0x6ac);
+  if (!scene || word(scene + 0xea8) !== 9 || word(scene + 0xeac) !== 8) return false;
+  const windows = word(scene + 0x5574);
+  return !!windows && c.memory[windows + 0x63c] === 1;
+}
 
 /** Resume near the entrance on the reference party's first legacy map. */
 export function atGrotto(save: Uint8Array): Buffer {
