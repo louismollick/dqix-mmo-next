@@ -58,13 +58,6 @@ export class ModelPlayer {
   readonly #scales: Int32Array[] = [];
   readonly #translation = new Int32Array(12);
   readonly #axis = new Int32Array(3);
-  /** Only the reference player records intermediate commands. */
-  protected trace:
-    | {
-        emit(...args: number[]): void;
-        matrix(header: number, m: Int32Array | Uint32Array, offset?: number): void;
-      }
-    | undefined;
   constructor(private readonly resolve: Resolve) {}
 
   command(words: Uint32Array, at: number) {
@@ -83,7 +76,6 @@ export class ModelPlayer {
   }
 
   #scale(x: number, y = x, z = x) {
-    this.trace?.emit(0x31b, x, y, z);
     this.matrices.scale(x, y, z);
   }
   #joint(base: Joint, index: number, parent: number, rule: number, layers: JointLayer[]) {
@@ -113,11 +105,8 @@ export class ModelPlayer {
       r = !!(channels & ROTATION);
     if (inherited && t) {
       for (let i = 0; i < 3; i++) this.#translation[9 + i] = Math.floor((get(m, 9 + i) * get(p, i)) / 4096);
-      this.trace?.matrix(0x31c, this.#translation, 9);
       this.matrices.multiply(this.#translation, true, false);
-      if (r) this.trace?.matrix(0x91a, m);
-    } else if (r) this.trace?.matrix(t ? 0xc19 : 0x91a, m);
-    else if (t) this.trace?.matrix(0x31c, m, 9);
+    }
     this.matrices.multiply(m, t && !inherited, r);
     if (inherited) this.#scale(get(p, 0), get(p, 1), get(p, 2));
     if (local) this.#scale(get(m, 12), get(m, 13), get(m, 14));
@@ -170,11 +159,8 @@ export class ModelPlayer {
         m[8] = z;
       }
     }
-    this.trace?.emit(0x110, 0, 0x11, 0x15, 0x112, 1, 0x110, 2);
-    this.trace?.matrix(0xc17, m);
     normal.set(m);
-    if (r.hook === kind) this.trace?.emit(0x31b, 4096, 4096, 4096);
-    else this.#scale(x, y, z);
+    if (r.hook !== kind) this.#scale(x, y, z);
     return !free && upright;
   }
   #bind(r: ModelRecord, index: number, bind?: Bind) {
@@ -233,7 +219,6 @@ export class ModelPlayer {
           break;
         case 3:
           if (visible) {
-            this.trace?.emit(0x114, cmd.index);
             this.matrices.restore(cmd.index);
           }
           break;
@@ -251,13 +236,11 @@ export class ModelPlayer {
         case 8: {
           if (cmd.kind === 6 && r.flags & 8) {
             if (cmd.store >= 0) {
-              this.trace?.emit(0x114, cmd.store);
               this.matrices.restore(cmd.store);
             }
             break;
           }
           if (cmd.restore >= 0) {
-            this.trace?.emit(0x114, cmd.restore);
             this.matrices.restore(cmd.restore);
           }
           if (cmd.kind === 6) {
@@ -268,18 +251,12 @@ export class ModelPlayer {
               refresh = false;
           }
           if (cmd.store >= 0) {
-            this.trace?.emit(0x113, cmd.store);
             this.matrices.store(cmd.store);
           }
           break;
         }
         case 9: {
           this.matrices.skin(cmd.terms);
-          this.trace?.emit(0x110, 0, 0x113, 1, 0x15, 0x110, 2);
-          this.trace?.matrix(0xc17, this.matrices.current.normal);
-          this.trace?.emit(0x110, 1);
-          this.trace?.matrix(0xc17, this.matrices.current.position);
-          this.trace?.emit(0x110, 0, 0x114, 1, 0x110, 2, 0x113, cmd.index);
           this.matrices.store(cmd.index);
           break;
         }

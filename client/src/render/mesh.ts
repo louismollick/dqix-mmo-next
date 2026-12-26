@@ -207,7 +207,7 @@ function parse(bytes: Uint8Array) {
       }
     }
   }
-  return { vertices, corners, joints, slot, scale, colour, normal, uv, mapping };
+  return { bytes, vertices, corners, joints, slot, scale, colour, normal, uv, mapping };
 }
 
 /** One indexed palette entry: four columns of clip, then three of direction. */
