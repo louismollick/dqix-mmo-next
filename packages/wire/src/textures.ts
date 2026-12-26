@@ -1,3 +1,4 @@
+import { GLYPH_SIZE } from "@dqix/rom/glyph";
 import { type ArtReader, firstEndingAfter, type MessageGlyph } from "./art.ts";
 import { Reader, type Writer } from "./bytes.ts";
 import { PALETTES } from "./ghost.ts";
@@ -137,6 +138,14 @@ export class TextureReader {
       if ((result[i - 1]?.end ?? 0) > (result[i]?.start ?? 0)) throw Error("Overlapping texture bindings");
     return result;
   }
+}
+
+/** A later upload can overwrite just part of a letter. Only a complete
+ * original glyph can be replaced with sharp text. */
+export function textureGlyph(sets: Textures, start: number) {
+  const set = sets[firstEndingAfter(sets, start)];
+  if (!set || set.start > start || set.end < start + GLYPH_SIZE) return;
+  return set.glyphs.find((g) => g.offset === set.offset + start - set.start);
 }
 
 /** Most materials select one slice. Only patched or split textures need a copy. */

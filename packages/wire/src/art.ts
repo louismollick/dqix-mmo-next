@@ -525,13 +525,14 @@ export class ArtReader {
       });
     if (glyphs && index && !member) {
       const font = faces.findIndex((face) => this.#rom.paths.get(`data/pack_lv5/fi_${face}.bin`) === file);
-      if (font >= 0)
-        glyphs.push({
-          offset: address - (start % GLYPH_SIZE),
-          font,
-          glyph: Math.floor(start / GLYPH_SIZE),
-          style: index - 1,
-        });
+      if (font >= 0) {
+        for (
+          let at = Math.ceil(start / GLYPH_SIZE) * GLYPH_SIZE;
+          at + GLYPH_SIZE <= start + length;
+          at += GLYPH_SIZE
+        )
+          glyphs.push({ offset: address + at - start, font, glyph: at / GLYPH_SIZE, style: index - 1 });
+      }
     }
     return part.subarray(start, start + length);
   }

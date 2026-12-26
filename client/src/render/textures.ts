@@ -1,7 +1,7 @@
 /** Materials and immediate draws use the same named texture sets. */
 
 import { BITS, COLOURS, formatOf, heightOf, PALETTES, widthOf } from "@dqix/wire/ghost";
-import { type Textures as Sets, select, textureBytes } from "@dqix/wire/textures";
+import { type Textures as Sets, select, textureBytes, textureGlyph } from "@dqix/wire/textures";
 import type { TextBox } from "../game/reader-text";
 import type { Polygons } from "./geometry.ts";
 import { type Ink, inkTexture } from "./ink.ts";
@@ -53,8 +53,7 @@ function name(sets: Sets, at: number, length: number) {
 function letter(ink: Ink, sets: Sets, image: number, palette: number, by: number) {
   if (!mayBeLetter(image)) return;
   const address = (image & 0xffff) << 3;
-  const [set] = select(sets, address, address + 1);
-  const ref = set?.glyphs.find((g) => g.offset === set.offset);
+  const ref = textureGlyph(sets, address);
   if (!ref) return;
   const [colour = 0] = halves(textureBytes(sets, PALETTES + (palette << 4) + 30, 2));
   return inkTexture(ink, ref, RGB[colour & 0x7fff] ?? 0, by);
